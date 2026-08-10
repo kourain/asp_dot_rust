@@ -1,4 +1,4 @@
-use crate::dependency_injection::DependencyInjectableService;
+use crate::macros::DependencyInjectableService;
 use dashmap::mapref::entry::Entry;
 use std::time::{Duration, Instant};
 
@@ -20,8 +20,9 @@ impl CacheItem {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, DependencyInjectableService)]
 pub struct MemoryCacheService {
+    #[di(default)]
     _inner: dashmap::DashMap<std::any::TypeId, dashmap::DashMap<String, CacheItem>>,
 }
 impl MemoryCacheService {
@@ -98,17 +99,5 @@ impl MemoryCacheService {
         for type_map in self._inner.iter() {
             type_map.value().retain(|_, item| !item.is_expired());
         }
-    }
-}
-#[async_trait::async_trait]
-impl DependencyInjectableService for MemoryCacheService {
-    fn dependencies() -> crate::dependency_injection::Dependency {
-        Default::default()
-    }
-    async fn inject(_service_scope: &crate::services::service_provider::service_provider_scope::ServiceProviderScope) -> Self
-    where
-        Self: Sized,
-    {
-        MemoryCacheService::default()
     }
 }

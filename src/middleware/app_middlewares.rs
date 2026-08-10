@@ -10,7 +10,7 @@ use crate::{
         auto_route::RoutingMiddleware,
         middleware_fn::{MiddlewareFn, MiddlewareFnNext, SendMiddlewareCall},
     },
-    services::service_provider::service_provider_scope::ServiceProviderScope,
+    services::service_provider::ServiceProviderScope,
 };
 
 /// Creates a middleware from the next one, called once when the pipeline is built.
