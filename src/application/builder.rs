@@ -1,7 +1,6 @@
 use crate::{
     Application,
     hosted_service::{ApplicationHostedService, ConfigurationWatcherBackgroundService},
-    http_listener::build_tls_server_config,
     logging::LOGGER,
     middleware::app_middlewares::ApplicationMiddlewaresBuilder,
     services::{
@@ -10,7 +9,7 @@ use crate::{
         service_provider::{ServiceProviderScope, ServiceType},
     },
 };
-use std::{collections::HashSet, net::IpAddr, path::Path, sync::Arc};
+use std::{collections::HashSet, net::IpAddr, sync::Arc};
 
 pub struct ApplicationBuilder {
     pub name: String,
@@ -21,6 +20,7 @@ pub struct ApplicationBuilder {
     pub service: ServiceProviderScope,
     pub(crate) hosted_services: ApplicationHostedService,
     pub(crate) routing_builder: RoutingServiceBuilder,
+    #[cfg(feature = "https")]
     pub(crate) tls_config: Option<Arc<rustls::ServerConfig>>,
 }
 
@@ -35,6 +35,7 @@ impl ApplicationBuilder {
             service: ServiceProviderScope::new(),
             hosted_services: Vec::new(),
             routing_builder: Default::default(),
+            #[cfg(feature = "https")]
             tls_config: None,
         };
         LOGGER::info(format!("Initializing application builder: {}", name));
@@ -90,13 +91,14 @@ impl ApplicationBuilder {
     /// Panics at build time (fail-fast) if the certificate or key file
     /// cannot be read or is malformed, so misconfiguration is caught at
     /// startup instead of on the first incoming HTTPS request.
+    #[cfg(feature = "https")]
     #[track_caller]
-    pub fn with_https_port(&mut self, port: u16, cert_path: impl AsRef<Path>, key_path: impl AsRef<Path>) -> &mut Self {
+    pub fn with_https_port(&mut self, port: u16, cert_path: impl AsRef<std::path::Path>, key_path: impl AsRef<std::path::Path>) -> &mut Self {
         if self.http_port.contains(&port) {
             panic!("Port {} is already in use by HTTP. Please choose a different port for HTTPS.", port);
         }
         self.https_port.insert(port);
-        match build_tls_server_config(cert_path.as_ref(), key_path.as_ref()) {
+        match crate::http_listener::https::build_tls_server_config(cert_path.as_ref(), key_path.as_ref()) {
             Ok(config) => {
                 self.tls_config = Some(config);
             }
@@ -114,14 +116,12 @@ impl ApplicationBuilder {
         service.add_instance::<ConfigurationService>(Arc::new(self.configuration), ServiceType::Singleton);
         service.add_singleton::<RoutingService>();
 
-        if !self.https_port.is_empty() && self.tls_config.is_none() {
-            panic!("with_https_port() was called with a port but no valid TLS certificate/key was loaded");
-        }
         Application {
             name: self.name,
             ip: self.ip,
             http_port: self.http_port,
             https_port: self.https_port,
+            #[cfg(feature = "https")]
             tls_config: self.tls_config,
             service_provider: service,
             _middlewares: ApplicationMiddlewaresBuilder::new(),

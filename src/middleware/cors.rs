@@ -65,7 +65,7 @@ impl CorsMiddleware {
                 http_context.response.headers.insert(header::ACCESS_CONTROL_ALLOW_CREDENTIALS, "true".parse().unwrap());
             }
             if http_context.request.method == http::Method::OPTIONS && http_context.request.headers.contains_key(header::ACCESS_CONTROL_REQUEST_METHOD) {
-                http_context.response.headers.insert_str("Access-Control-Max-Age", &self.configuration.max_age.to_string());
+                http_context.response.headers.insert_str("Access-Control-Max-Age", self.configuration.max_age.to_string());
                 http_context.response.status_code = http::StatusCode::NO_CONTENT;
                 return;
             }

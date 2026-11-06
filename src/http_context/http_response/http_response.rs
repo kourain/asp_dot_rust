@@ -20,9 +20,9 @@ pub(crate) type ResponseHead = http::Response<ResponseBody>;
 #[repr(u8)]
 #[allow(non_camel_case_types)]
 pub enum WritenPhase {
-    NONE = 0,
-    HTTP_HEADERS = 1,
-    HTTP_BODY = 2,
+    None = 0,
+    HttpHeaders = 1,
+    HttpBody = 2,
     END = 255,
 }
 
@@ -68,7 +68,7 @@ impl HttpResponse {
             status_code: StatusCode::NO_CONTENT,
             headers,
             body: Vec::new(),
-            written_phase: WritenPhase::NONE,
+            written_phase: WritenPhase::None,
             is_head_request: *method == http::Method::HEAD,
             head_tx: Some(head_tx),
             pending_body: Some(body_rx),
@@ -100,7 +100,7 @@ impl HttpResponse {
 
     /// `true` once the status and headers are sent (like `HasStarted` of ASP.NET), they can not be changed after that.
     pub fn has_started(&self) -> bool {
-        self.written_phase >= WritenPhase::HTTP_HEADERS
+        self.written_phase >= WritenPhase::HttpHeaders
     }
 
     /// Returns `true` once the response stream has been completed or aborted.
@@ -142,7 +142,7 @@ impl HttpResponse {
             return Err(closed_error());
         }
         self.committed_status = Some(self.status_code);
-        self.written_phase = WritenPhase::HTTP_HEADERS;
+        self.written_phase = WritenPhase::HttpHeaders;
         Ok(())
     }
 
@@ -154,8 +154,8 @@ impl HttpResponse {
             self.body_tx = None;
             return Err(closed_error());
         }
-        if self.written_phase < WritenPhase::HTTP_BODY {
-            self.written_phase = WritenPhase::HTTP_BODY;
+        if self.written_phase < WritenPhase::HttpBody {
+            self.written_phase = WritenPhase::HttpBody;
         }
         Ok(())
     }

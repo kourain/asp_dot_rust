@@ -16,7 +16,7 @@ use std::{convert::Infallible, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use ulid::Ulid;
 
-use super::handle_error::HandleError;
+use super::super::handle_error::HandleError;
 
 /// Size of the headers: name + value + 4 bytes (`: ` and CRLF) for each of them.
 fn headers_size(headers: &http::HeaderMap) -> usize {
@@ -109,15 +109,13 @@ where
         .keep_alive_timeout(Duration::from_secs(hypercfg.http2_keep_alive_timeout))
         .max_header_list_size(u32::try_from(hypercfg.max_request_headers_size).unwrap_or(u32::MAX));
     let io = TokioIo::new(io);
-    if cfg!(feature = "websocket") {
-        let connection = {
-            // HTTP/2 negotiates extended CONNECT before requests reach middleware.
-            builder.http2().enable_connect_protocol();
-            builder.serve_connection_with_upgrades(io, hyper_service)
-        };
-        connection.await.map_err(std::io::Error::other)
-    } else {
-        let connection = builder.serve_connection(io, hyper_service);
-        connection.await.map_err(std::io::Error::other)
-    }
+    #[cfg(feature = "websocket")]
+    let connection = {
+        // HTTP/2 negotiates extended CONNECT before requests reach middleware.
+        builder.http2().enable_connect_protocol();
+        builder.serve_connection_with_upgrades(io, hyper_service)
+    };
+    #[cfg(not(feature = "websocket"))]
+    let connection = builder.serve_connection(io, hyper_service);
+    connection.await.map_err(std::io::Error::other)
 }
