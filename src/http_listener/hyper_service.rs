@@ -59,7 +59,7 @@ pub(crate) async fn hyper_service(
     let local_listen_socket_addr = stream.local_addr().unwrap();
     let connection_id: Arc<Ulid> = Arc::new(Ulid::generate());
     let limits = hypercfg.clone();
-    let hyper_service = service_fn(move |req| {
+    let hyper_service = service_fn(move |req: http::Request<hyper::body::Incoming>| {
         let service_provider = service_provider.clone();
         let middleware_pipeline = middleware_pipeline.clone();
         let limits = limits.clone();
@@ -96,5 +96,15 @@ pub(crate) async fn hyper_service(
         .keep_alive_timeout(Duration::from_secs(hypercfg.http2_keep_alive_timeout))
         .max_header_list_size(u32::try_from(hypercfg.max_request_headers_size).unwrap_or(u32::MAX));
     let io = TokioIo::new(stream);
-    builder.serve_connection(io, hyper_service).await.map_err(std::io::Error::other)
+    if cfg!(feature = "websocket") {
+        let connection = {
+            // HTTP/2 negotiates extended CONNECT before requests reach middleware.
+            builder.http2().enable_connect_protocol();
+            builder.serve_connection_with_upgrades(io, hyper_service)
+        };
+        connection.await.map_err(std::io::Error::other)
+    } else {
+        let connection = builder.serve_connection(io, hyper_service);
+        connection.await.map_err(std::io::Error::other)
+    }
 }

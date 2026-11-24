@@ -2,6 +2,10 @@ mod http_context;
 mod http_header;
 mod http_request;
 mod http_response;
+#[cfg(feature = "websocket")]
+pub(crate) use crate::middleware::web_sockets::WebSocketHandshake;
+#[cfg(feature = "websocket")]
+pub use crate::middleware::web_sockets::{WebSocket, WebSocketAcceptContext, WebSocketCloseFrame, WebSocketManager, WebSocketMessage};
 
 use crate::utils::ShareMutPtr;
 pub use http_context::{HttpContext, USER_CONTEXT_KEY};

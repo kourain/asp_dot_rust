@@ -10,6 +10,8 @@ pub(crate) mod rate_limit;
 pub(crate) mod request_timeout;
 pub(crate) mod static_file;
 pub(crate) mod swagger;
+#[cfg(feature = "websocket")]
+pub(crate) mod web_sockets;
 
 use crate::dependency_injection::{Dependency, DependencyInjectableMiddleware};
 use crate::http_context::HttpContext;

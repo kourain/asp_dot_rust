@@ -7,6 +7,10 @@ mod rate_limit_config;
 mod request_timeout_config;
 mod startup_app_config;
 mod static_file_config;
+#[cfg(feature = "websocket")]
+mod web_socket_options;
+#[cfg(feature = "websocket")]
+pub use web_socket_options::WebSocketOptions;
 
 pub use compression_config::{CompressionConfiguration, CompressionLevel};
 pub use cors_config::CorsConfiguration;
