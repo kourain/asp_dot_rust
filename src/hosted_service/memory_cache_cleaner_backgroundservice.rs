@@ -5,12 +5,12 @@ use crate::{
     dependency_injection::{DependencyInjectableService, Serv}, hosted_service::BackGroundService, logging::LOGGER, services::{memory_cache::MemoryCacheService, service_provider::service_provider_scope::ServiceProviderScope},
 };
 #[derive(Default)]
-pub struct MemoryCacheBackgroundService {
+pub struct MemoryCacheCleanerBackgroundService {
     memcache: Serv<MemoryCacheService>,
     release_after_seconds: AtomicU64,
 }
 #[async_trait]
-impl BackGroundService for MemoryCacheBackgroundService {
+impl BackGroundService for MemoryCacheCleanerBackgroundService {
     async fn invoke_async(&mut self) {
         loop {
             LOGGER::verbose("run memory cache release");
@@ -20,10 +20,10 @@ impl BackGroundService for MemoryCacheBackgroundService {
     }
 }
 #[async_trait::async_trait]
-impl DependencyInjectableService for MemoryCacheBackgroundService {
+impl DependencyInjectableService for MemoryCacheCleanerBackgroundService {
     async fn inject(service_scope: &ServiceProviderScope) -> Self {
         let memcache = service_scope.get_service::<MemoryCacheService>().await;
-        MemoryCacheBackgroundService {
+        MemoryCacheCleanerBackgroundService {
             memcache,
             release_after_seconds: AtomicU64::new(60),
         }
