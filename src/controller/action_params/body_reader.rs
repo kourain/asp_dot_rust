@@ -1,4 +1,4 @@
-use crate::http_context::{HttpHeaderExt, HttpRequest};
+use crate::http_context::{HttpRequest, content_type_media};
 
 use super::error::BindError;
 
@@ -11,20 +11,8 @@ pub(super) async fn read_body_for_binding(request: &mut HttpRequest) -> Result<&
 
 /// A form binder accepts `application/x-www-form-urlencoded`, a missing or blank media type is accepted too.
 pub(super) async fn read_form_text(request: &mut HttpRequest) -> Result<&str, BindError> {
-    let media = content_type_media(request).unwrap_or_default();
-    if !media.is_empty() && media != "application/x-www-form-urlencoded" {
-        return Err(BindError::UnsupportedMediaType(media));
+    if let Some(media) = content_type_media(&request.headers).filter(|media| !media.eq_ignore_ascii_case("application/x-www-form-urlencoded")) {
+        return Err(BindError::UnsupportedMediaType(media.to_ascii_lowercase()));
     }
     std::str::from_utf8(read_body_for_binding(request).await?).map_err(|_| BindError::InvalidUtf8)
-}
-
-/// Return the media type part of Content-Type (without parameters), lowercased.
-pub fn content_type_media(request: &HttpRequest) -> Option<String> {
-    request.headers.content_type().map(|ct| {
-        ct.split(';')
-            .next()
-            .unwrap_or("")
-            .trim()
-            .to_ascii_lowercase()
-    })
 }

@@ -1,12 +1,12 @@
 use http::{
     HeaderMap, Method, StatusCode,
-    header::{ALLOW, CONTENT_TYPE},
+    header::ALLOW,
 };
 
 use crate::{
     controller::{BindError, RoutingError},
     dependency_injection::DependencyInjectableMiddleware,
-    http_context::{HttpContext, HttpContextRef, HttpHeaderExt, HttpResponse},
+    http_context::{HttpContext, HttpContextRef, HttpHeaderExt, HttpResponse, content_type_media},
     logging::LOGGER,
     middleware::{Middleware, MiddlewareNext},
     services::{
@@ -37,9 +37,7 @@ impl Middleware for RoutingMiddleware {
         match &http_context.request.routing_info.router_info {
             Found(controller) => {
                 let is_query = http_context.request.method == Method::QUERY;
-                if is_query
-                    && http_context.request.headers.get(CONTENT_TYPE).and_then(|value| value.to_str().ok()).is_none_or(|value| value.trim().is_empty())
-                {
+                if is_query && content_type_media(&http_context.request.headers).is_none() {
                     set_status_response(&mut http_context.response, StatusCode::BAD_REQUEST);
                     return;
                 }

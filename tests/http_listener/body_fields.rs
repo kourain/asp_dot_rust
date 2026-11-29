@@ -58,6 +58,7 @@ async fn from_body_binds_single_fields_of_json_and_xml() {
     assert_eq!(body_of(&explicit_null), "null");
     for (media, body, expected) in [
         (json, r#"{"name":"Ada","age":36,"tags":["x","y"]}"#, r#"Ada 36 None ["x", "y"]"#),
+        (";charset=utf-8", r#"{"name":"Ada","age":36,"tags":[]}"#, "Ada 36 None []"),
         (json, r#"{"other":{"deep":[1]},"tags":[],"age":1,"name":"ế","nick":"A"}"#, r#"ế 1 Some("A") []"#),
         (json, r#"{"name":"a","age":1,"nick":null,"tags":["t"]}"#, r#"a 1 None ["t"]"#),
         (json, r#"{"name":"a","age":1,"age":2,"tags":[]}"#, "a 2 None []"),
@@ -97,13 +98,17 @@ async fn from_body_binds_single_fields_of_json_and_xml() {
 async fn body_binders_rewind_so_whole_and_field_binders_can_share_a_body() {
     let port = 18719;
     start(port, |_| {}, |_| {}).await;
-    let response = post_with(port, "/whole-and-field-form", FORM, "term=hello&extra=world").await;
-    assert_eq!(status_of(&response), 200, "{response}");
-    assert_eq!(body_of(&response), "hello world");
+    for media in [FORM, ";charset=utf-8"] {
+        let response = post_with(port, "/whole-and-field-form", media, "term=hello&extra=world").await;
+        assert_eq!(status_of(&response), 200, "{response}");
+        assert_eq!(body_of(&response), "hello world");
+    }
     let json = r#"{"term":"t"}"#;
-    let response = post_with(port, "/field-then-raw-body", "application/json", json).await;
-    assert_eq!(status_of(&response), 200, "{response}");
-    assert_eq!(body_of(&response), format!("t|{json}"));
+    for media in ["application/json", ";charset=utf-8"] {
+        let response = post_with(port, "/field-then-raw-body", media, json).await;
+        assert_eq!(status_of(&response), 200, "{response}");
+        assert_eq!(body_of(&response), format!("t|{json}"));
+    }
     let response = post_with(port, "/field-then-action-reads", "application/json", json).await;
     assert_eq!(status_of(&response), 200, "{response}");
     assert_eq!(body_of(&response), format!("t|{json}"));

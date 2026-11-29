@@ -1,13 +1,13 @@
 use serde::de::DeserializeOwned;
 
-use crate::http_context::HttpContext;
+use crate::http_context::{HttpContext, content_type_media};
 
 use super::{
-    body_reader::{content_type_media, read_body_for_binding},
+    body_reader::read_body_for_binding,
     error::BindError,
 };
 
-/// Deserializes the whole JSON or XML body into `T`. A missing Content-Type defaults to JSON.
+/// Deserializes the whole JSON or XML body into `T`. A missing or empty media type defaults to JSON.
 /// `Body<String>` reads raw UTF-8 and also accepts `text/plain`. Invalid data or an unsupported media type returns HTTP 422.
 /// The body stays available to the action and other binders. Use [`FromBody`](super::FromBody) for one field.
 pub struct Body<T>(pub T);
@@ -15,8 +15,7 @@ pub struct Body<T>(pub T);
 impl Body<String> {
     /// Read the request body as a UTF-8 string (no serde).
     pub async fn bind(http_context: &mut HttpContext) -> Result<Self, BindError> {
-        let media = content_type_media(&http_context.request)
-            .unwrap_or_else(|| "text/plain".to_string());
+        let media = content_type_media(&http_context.request.headers).unwrap_or("text/plain").to_ascii_lowercase();
         match media.as_str() {
             "application/json" | "text/json" | "application/xml" | "text/xml" | "text/plain" => {}
             other => return Err(BindError::UnsupportedMediaType(other.to_string())),
@@ -30,8 +29,7 @@ impl Body<String> {
 impl<T: DeserializeOwned> Body<T> {
     /// Read and deserialize the request body into `T` with serde (JSON / XML).
     pub async fn bind_serde(http_context: &mut HttpContext) -> Result<Self, BindError> {
-        let media = content_type_media(&http_context.request)
-            .unwrap_or_else(|| "application/json".to_string());
+        let media = content_type_media(&http_context.request.headers).unwrap_or("application/json").to_ascii_lowercase();
         let bytes = read_body_for_binding(&mut http_context.request).await?;
 
         let value = match media.as_str() {
