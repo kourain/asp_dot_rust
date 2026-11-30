@@ -98,6 +98,20 @@ impl<'a> Validator<'a> {
                     Some(registration) => self.service(id, registration),
                     None => panic!("Invalid dependency graph: {} -> service {name} is not registered", self.path.join(" -> ")),
                 },
+                Dependency::Trait { trait_id, name, key, all } => match self.scope.trait_dependency_targets(&trait_id, key, all) {
+                    Some(targets) => {
+                        for id in targets {
+                            match self.scope.registration(&id) {
+                                Some(registration) => self.service(id, registration),
+                                None => panic!("Invalid dependency graph: {} -> a service bound to {name} is not registered", self.path.join(" -> ")),
+                            }
+                        }
+                    }
+                    None => {
+                        let key = key.map(|key| format!(" with key \"{key}\"")).unwrap_or_default();
+                        panic!("Invalid dependency graph: {} -> trait {name}{key} is not bound", self.path.join(" -> "));
+                    }
+                },
                 Dependency::Configuration { name, problem } => {
                     if let Some(configuration) = self.configuration
                         && let Some(reason) = problem(configuration)

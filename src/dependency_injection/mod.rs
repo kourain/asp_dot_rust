@@ -6,7 +6,7 @@ mod inject_types;
 pub use edge::{Dependency, ServiceDependencies};
 #[allow(deprecated)]
 pub use inject_types::Cfg;
-pub use inject_types::{CfgOption, CfgReload, CfgRequire, Serv};
+pub use inject_types::{CfgOption, CfgReload, CfgRequire, Serv, Servs};
 
 #[async_trait::async_trait]
 pub trait DependencyInjectableService: Send + Sync + 'static {

@@ -5,9 +5,9 @@ use syn::{FnArg, ImplItemFn, ItemImpl, parse_macro_input};
 
 use super::{
     flags::ConstructorInjectOptions,
-    inject::{Constructor, ExtraArgument, InjectedArguments, expand_constructor, find_fn},
+    inject::{Constructor, ExtraArgument, InjectedArguments, expand_constructor, without_di_attributes},
 };
-use crate::utils::{compiler_error::create_compiler_error, find_crate::asp_dot_rust_crate_path};
+use crate::utils::{compiler_error::create_compiler_error, find_crate::asp_dot_rust_crate_path, r#fn::find_fn};
 
 pub(crate) fn expand(args: TokenStream, item: TokenStream) -> TokenStream {
     if !args.is_empty() {
@@ -41,8 +41,9 @@ fn expand_middleware(input: &ItemImpl) -> Result<TokenStream2, TokenStream> {
     };
     let inject = expand_constructor(input, constructor, &main_crate)?;
     let (impl_generics, _, where_clause) = input.generics.split_for_impl();
+    let output = without_di_attributes(input, true, &main_crate);
     Ok(quote! {
-        #input
+        #output
         #inject
         #[#main_crate::third_party::async_trait::async_trait]
         impl #impl_generics #main_crate::middleware::Middleware for #self_ty #where_clause {

@@ -1,30 +1,15 @@
-use super::{dependencies::Dependencies, flags::DIPropOption};
+use super::{dependencies::Dependencies, flags::{DIOptions, get_di_flaged}};
 use crate::utils::compiler_error::create_compiler_error;
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::{Data, DeriveInput, Fields, parse_macro_input};
 
-pub(super) fn extract_di_options(field: &syn::Field) -> DIPropOption {
-    let mut result = DIPropOption::empty();
-    for attr in &field.attrs {
-        if !attr.path().is_ident("di") {
-            continue;
-        }
-
-        _ = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("default") {
-                result.insert(DIPropOption::DEFAULT);
-            }
-            Ok(())
-        });
-    }
-
-    result
-}
-
 pub(crate) fn derive_injectable_service(item: TokenStream) -> TokenStream {
     let main_crate_path = crate::utils::find_crate::asp_dot_rust_crate_path();
     let input = parse_macro_input!(item as DeriveInput);
+    if let Err(error) = get_di_flaged::<bool>(&input.attrs, DIOptions::empty(), DIOptions::empty()) {
+        return error;
+    }
     let ident = &input.ident;
     let ident_str = ident.to_string();
     let mut dependencies = Dependencies::default();
@@ -62,15 +47,15 @@ pub(crate) fn derive_injectable_service(item: TokenStream) -> TokenStream {
 
     for (field_index, field) in named.iter().enumerate() {
         let field_ident = field.ident.as_ref().unwrap();
-        let ty = &field.ty;
-
-        let di_default = extract_di_options(field);
-
-        if let Some(expression) = dependencies.resolve(ty) {
+        let (resolved, is_default_field) = match dependencies.resolve_field(field) {
+            Ok(resolved) => resolved,
+            Err(error) => return error,
+        };
+        if let Some(expression) = resolved {
             field_inits.push(quote! { #field_ident: #expression });
         } else {
             field_inits.push(quote! { #field_ident: Default::default() });
-            if !di_default.contains(DIPropOption::DEFAULT) {
+            if !is_default_field {
                 // A deprecated marker emits a warning without rejecting the derive.
                 let marker_name = syn::Ident::new(&format!("__di_default_field_marker_{}_{}", ident_str, field_index), field_ident.span());
                 let warning_msg = format!(

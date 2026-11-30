@@ -232,6 +232,80 @@ api_controller!(
 derive to suppress the warning. Use `#[di(default)]` on fields initialized
 with `Default::default()`.
 
+## Injecting a trait object (`Serv<dyn Trait>`)
+
+Bind a trait to an already registered service, then inject it with
+`Serv<dyn Trait>`. The trait must have `Send + Sync` as supertraits.
+
+```rs
+pub trait Greeter: Send + Sync {
+    fn greet(&self) -> String;
+}
+
+builder.service.add_singleton::<EnglishGreeter>();
+builder.service.bind_trait::<EnglishGreeter, dyn Greeter>(|service| service);
+
+#[derive(DependencyInjectableService)]
+pub struct GreeterConsumer {
+    pub greeter: Serv<dyn Greeter>,
+}
+```
+
+The lifetime of the concrete service is kept.
+`Serv<dyn Trait + Send + Sync>` is a different type from `Serv<dyn Trait>` and
+is not bound; use the plain `dyn Trait`.
+
+### Multiple implementations
+
+A trait can be bound more than once, like in .NET. `Serv<dyn Trait>` resolves
+the last binding and `Servs<dyn Trait>` resolves all bindings in registration
+order (empty when nothing is bound).
+
+```rs
+builder.service.bind_trait::<EmailNotifier, dyn Notifier>(|service| service);
+builder.service.bind_trait::<SmsNotifier, dyn Notifier>(|service| service);
+
+#[derive(DependencyInjectableService)]
+pub struct Dispatcher {
+    pub last: Serv<dyn Notifier>,   // SmsNotifier
+    pub all: Servs<dyn Notifier>,   // [EmailNotifier, SmsNotifier]
+}
+```
+
+### Keyed services
+
+Bind with a key and request it with `#[di(key = "...")]`, on a field with
+`#[derive(DependencyInjectableService)]` or on a parameter with `#[inject]`,
+`#[controller_inject]` and `#[middleware]`.
+Keyed and non-keyed bindings are separate: `Serv<dyn Trait>` never returns a
+keyed binding. The key works with both `Serv` and `Servs`, and only with
+`dyn Trait`.
+
+```rs
+builder.service.bind_keyed_trait::<SmsNotifier, dyn Notifier>("sms", |service| service);
+
+#[derive(DependencyInjectableService)]
+pub struct AlertService {
+    #[di(key = "sms")]
+    pub sms: Serv<dyn Notifier>,
+}
+
+// with #[inject]
+#[inject]
+impl AlertService {
+    pub fn new(#[di(key = "sms")] sms: Serv<dyn Notifier>) -> Self { Self { sms } }
+}
+```
+
+Not supported: `KeyedService.AnyKey`, keys that are not strings, and keys on
+concrete services (a concrete type is already unique).
+
+Startup validation follows the bindings. `Serv<dyn Trait>` depends on the last
+binding, `Servs<dyn Trait>` on every binding, so a cycle through a trait is
+reported like a concrete cycle and a decorator that depends on the trait it
+implements is valid while another implementation is bound last. A `Serv<dyn Trait>`
+without a binding is reported as `... -> trait <name> is not bound`.
+
 ## Startup dependency validation
 
 Service injection macros submit non-empty constructor dependencies as
@@ -258,10 +332,7 @@ a value when resolved, while `CfgOption<T>` and `CfgReload<T>` allow an empty en
 - Services using `#[inject]` may define `async fn new`. Resolution awaits the constructor. The `#[controller_inject]` and `#[middleware]` constructor macros require a synchronous `fn new`.
 - `get_service::<T>()` panics rather than returning `Option`/`Result` when
   `T` was never registered; there is currently no `try_get_service`.
-- Only a single implementation per concrete type is supported. Registering
-  multiple implementations of the same trait behind `Arc<dyn Trait>` is not
-  built in and requires a manual wrapper service.
-- `fn new` parameters must be one of `Serv<T>`, `CfgOption<T>`, `CfgRequire<T>`,
+- `fn new` parameters must be one of `Serv<T>`, `Servs<dyn Trait>`, `CfgOption<T>`, `CfgRequire<T>`,
   `CfgReload<T>` (or `HttpContextRef` for controllers). Bare `Arc<T>` /
   `Option<Arc<T>>` parameters are **no longer recognized** as of 0.2.1 —
   use `Serv<T>` / `CfgOption<T>` instead.
@@ -277,4 +348,11 @@ a value when resolved, while `CfgOption<T>` and `CfgReload<T>` allow an empty en
 | `get_service::<T>()` | `ServiceProviderScope` | Resolve `T`. Panics if `T` was never registered. |
 | `contains_service::<T>()` | `ServiceProviderScope` | Check whether `T` is registered. |
 | `create_scope()` | `ServiceProviderScope` | Create a new scope that shares Singletons but gets fresh Scope/Transient instances. |
+| `bind_trait::<T, dyn Trait>(cast)` | `ServiceProviderScope` | Bind `dyn Trait` to the registered service `T`. Panics if `T` is not registered. May be called many times. |
+| `bind_keyed_trait::<T, dyn Trait>(key, cast)` | `ServiceProviderScope` | Same as `bind_trait`, under a key. |
+| `get_trait_service::<dyn Trait>()` | `ServiceProviderScope` | Resolve the last non-keyed binding as `Serv<dyn Trait>`. Panics if there is none. |
+| `get_keyed_trait_service::<dyn Trait>(key)` | `ServiceProviderScope` | Resolve the last binding under `key`. Panics if there is none. |
+| `get_trait_services::<dyn Trait>()` | `ServiceProviderScope` | Resolve all non-keyed bindings in registration order as `Servs<dyn Trait>`. |
+| `get_keyed_trait_services::<dyn Trait>(key)` | `ServiceProviderScope` | Resolve all bindings under `key` in registration order. |
+| `contains_trait::<dyn Trait>()` / `contains_keyed_trait::<dyn Trait>(key)` | `ServiceProviderScope` | Check whether a binding exists. |
 | `check_dependency_cycles()` | `ServiceProviderScope` | Check registered service cycles and service registrations. Startup validation runs in `Application::run()`. |

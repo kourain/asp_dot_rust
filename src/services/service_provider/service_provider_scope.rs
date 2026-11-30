@@ -1,5 +1,5 @@
 use std::{
-    any::{TypeId, type_name},
+    any::{Any, TypeId, type_name},
     collections::HashMap,
     sync::Arc,
 };
@@ -7,15 +7,35 @@ use std::{
 use tokio::sync::OnceCell;
 
 use crate::{
-    dependency_injection::{DependencyInjectableService, Serv},
-    services::service_provider::{ServiceInstance, ServiceInstanceType, ServiceType},
+    dependency_injection::{DependencyInjectableService, Serv, Servs},
+    services::service_provider::{ServiceInstance, ServiceInstanceType, ServiceType, TraitBinding, TraitBindings, TraitResolver},
 };
 pub struct ServiceProviderScope {
     _inner_map: HashMap<TypeId, ServiceInstance>,
+    /// `TypeId` of `dyn Trait` -> its bindings. Shared between scopes, only written while registering.
+    _trait_map: Arc<HashMap<TypeId, TraitBindings>>,
+}
+
+/// Resolves `T` from the scope and casts it to `dyn Trait`.
+struct CastResolver<T, Tr: ?Sized> {
+    cast: fn(Arc<T>) -> Arc<Tr>,
+}
+
+#[async_trait::async_trait]
+impl<T, Tr> TraitResolver for CastResolver<T, Tr>
+where
+    T: DependencyInjectableService + Send + Sync + 'static,
+    Tr: ?Sized + Send + Sync + 'static,
+{
+    async fn resolve(&self, scope: &ServiceProviderScope) -> Serv<dyn Any + Send + Sync> {
+        let concrete: Arc<T> = scope.get_service::<T>().await.unwrap();
+        // Wrap the fat pointer in a second Arc so it can be erased to Any
+        Serv(Arc::new((self.cast)(concrete)) as Arc<dyn Any + Send + Sync>)
+    }
 }
 impl ServiceProviderScope {
     pub(crate) fn new() -> Self {
-        Self { _inner_map: HashMap::new() }
+        Self { _inner_map: HashMap::new(), _trait_map: Arc::new(HashMap::new()) }
     }
     pub async fn get_service<T>(&self) -> Serv<T>
     where
@@ -116,7 +136,7 @@ impl ServiceProviderScope {
         self.add::<T>(ServiceType::Transient);
     }
     pub fn create_scope(&self) -> ServiceProviderScope {
-        ServiceProviderScope { _inner_map: self._inner_map.clone() }
+        ServiceProviderScope { _inner_map: self._inner_map.clone(), _trait_map: self._trait_map.clone() }
     }
     pub fn contains_service<T>(&self) -> bool
     where
@@ -130,5 +150,131 @@ impl ServiceProviderScope {
     }
     pub(crate) fn registration(&self, type_id: &TypeId) -> Option<&ServiceInstance> {
         self._inner_map.get(type_id)
+    }
+
+    /// Bind `dyn Trait` to an already registered concrete service `T`.
+    /// Usage: `scope.bind_trait::<MyService, dyn MyTrait>(|service| service)`.
+    /// Binding the same trait more than once is allowed: `get_trait_service` resolves the last binding
+    /// and `get_trait_services` resolves all of them in registration order.
+    /// The trait must have `Send + Sync` as supertraits, because `dyn Trait + Send + Sync` is a different type from `dyn Trait`.
+    #[track_caller]
+    pub fn bind_trait<T, Tr>(&mut self, cast: fn(Arc<T>) -> Arc<Tr>)
+    where
+        T: DependencyInjectableService + Send + Sync + 'static,
+        Tr: ?Sized + Send + Sync + 'static,
+    {
+        self.bind_trait_with_key::<T, Tr>(None, cast);
+    }
+    /// Same as `bind_trait`, but registered under `key`. Keyed and non-keyed bindings are separate:
+    /// a keyed binding is never returned by `get_trait_service`.
+    #[track_caller]
+    pub fn bind_keyed_trait<T, Tr>(&mut self, key: impl Into<String>, cast: fn(Arc<T>) -> Arc<Tr>)
+    where
+        T: DependencyInjectableService + Send + Sync + 'static,
+        Tr: ?Sized + Send + Sync + 'static,
+    {
+        self.bind_trait_with_key::<T, Tr>(Some(key.into()), cast);
+    }
+    #[track_caller]
+    fn bind_trait_with_key<T, Tr>(&mut self, key: Option<String>, cast: fn(Arc<T>) -> Arc<Tr>)
+    where
+        T: DependencyInjectableService + Send + Sync + 'static,
+        Tr: ?Sized + Send + Sync + 'static,
+    {
+        let concrete_id = TypeId::of::<T>();
+        if !self._inner_map.contains_key(&concrete_id) {
+            let trait_name = type_name::<Tr>();
+            let concrete_name = type_name::<T>();
+            panic!("Cann't bind {trait_name} to {concrete_name}: {concrete_name} is not registered in ServiceProviderScope");
+        }
+        let binding = TraitBinding {
+            concrete_id,
+            resolver: Arc::new(CastResolver::<T, Tr> { cast }),
+        };
+        let bindings = Arc::make_mut(&mut self._trait_map).entry(TypeId::of::<Tr>()).or_default();
+        match key {
+            None => bindings.unkeyed.push(binding),
+            Some(key) => bindings.keyed.entry(key).or_default().push(binding),
+        }
+    }
+    fn select_bindings(&self, trait_id: &TypeId, key: Option<&str>) -> &[TraitBinding] {
+        match self._trait_map.get(trait_id) {
+            Some(bindings) => bindings.select(key),
+            None => &[],
+        }
+    }
+    async fn resolve_binding<Tr>(&self, binding: &TraitBinding) -> Serv<Tr>
+    where
+        Tr: ?Sized + Send + Sync + 'static,
+    {
+        let erased = binding.resolver.resolve(self).await;
+        let wrapped = erased.0.downcast::<Arc<Tr>>().unwrap_or_else(|_| panic!("Type mismatch when downcasting trait service: {}", type_name::<Tr>()));
+        Serv((*wrapped).clone())
+    }
+    /// Resolve a service by trait object type (`Serv<dyn Trait>`): the last non-keyed binding.
+    pub async fn get_trait_service<Tr>(&self) -> Serv<Tr>
+    where
+        Tr: ?Sized + Send + Sync + 'static,
+    {
+        match self.select_bindings(&TypeId::of::<Tr>(), None).last() {
+            Some(binding) => self.resolve_binding::<Tr>(binding).await,
+            None => panic!("Trait service {} not found in scope", type_name::<Tr>()),
+        }
+    }
+    /// Resolve a keyed trait service (`#[di(key = "..")] Serv<dyn Trait>`): the last binding under `key`.
+    pub async fn get_keyed_trait_service<Tr>(&self, key: &str) -> Serv<Tr>
+    where
+        Tr: ?Sized + Send + Sync + 'static,
+    {
+        match self.select_bindings(&TypeId::of::<Tr>(), Some(key)).last() {
+            Some(binding) => self.resolve_binding::<Tr>(binding).await,
+            None => panic!("Trait service {} with key \"{}\" not found in scope", type_name::<Tr>(), key),
+        }
+    }
+    /// Resolve every non-keyed binding (`Servs<dyn Trait>`) in registration order. Empty if nothing is bound.
+    pub async fn get_trait_services<Tr>(&self) -> Servs<Tr>
+    where
+        Tr: ?Sized + Send + Sync + 'static,
+    {
+        self.resolve_all_bindings::<Tr>(None).await
+    }
+    /// Resolve every binding under `key` in registration order. Empty if nothing is bound under `key`.
+    pub async fn get_keyed_trait_services<Tr>(&self, key: &str) -> Servs<Tr>
+    where
+        Tr: ?Sized + Send + Sync + 'static,
+    {
+        self.resolve_all_bindings::<Tr>(Some(key)).await
+    }
+    async fn resolve_all_bindings<Tr>(&self, key: Option<&str>) -> Servs<Tr>
+    where
+        Tr: ?Sized + Send + Sync + 'static,
+    {
+        let bindings = self.select_bindings(&TypeId::of::<Tr>(), key);
+        let mut services = Vec::with_capacity(bindings.len());
+        for binding in bindings {
+            services.push(self.resolve_binding::<Tr>(binding).await);
+        }
+        Servs(services)
+    }
+    pub fn contains_trait<Tr>(&self) -> bool
+    where
+        Tr: ?Sized + 'static,
+    {
+        !self.select_bindings(&TypeId::of::<Tr>(), None).is_empty()
+    }
+    pub fn contains_keyed_trait<Tr>(&self, key: &str) -> bool
+    where
+        Tr: ?Sized + 'static,
+    {
+        !self.select_bindings(&TypeId::of::<Tr>(), Some(key)).is_empty()
+    }
+    /// Concrete services a trait dependency resolves to:
+    /// every binding for `Servs<dyn Trait>`, the last binding for `Serv<dyn Trait>` (`None` if unbound).
+    pub(crate) fn trait_dependency_targets(&self, trait_id: &TypeId, key: Option<&str>, all: bool) -> Option<Vec<TypeId>> {
+        let bindings = self.select_bindings(trait_id, key);
+        if all {
+            return Some(bindings.iter().map(|binding| binding.concrete_id).collect());
+        }
+        bindings.last().map(|binding| vec![binding.concrete_id])
     }
 }
