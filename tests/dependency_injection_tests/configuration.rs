@@ -87,7 +87,7 @@ async fn a_configuration_loaded_after_the_service_was_built_reaches_only_the_rel
     let app = builder.build();
 
     // resolved before `reload_all_async`: the snapshot has no value, the handle follows the load
-    let before = app.service_provider.get_service::<OptionalConfigService>().await;
+    let before = app.service_provider.create_scope().get_service::<OptionalConfigService>().await;
     let handle_service = app.service_provider.get_service::<ReloadOnlyService>().await;
     assert!(!before.option.has_value());
     assert!(!handle_service.reload.capture().has_value());

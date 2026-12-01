@@ -22,15 +22,16 @@ pub(crate) fn derive_injectable_service(item: TokenStream) -> TokenStream {
     let named = match &data.fields {
         Fields::Named(f) => &f.named,
         Fields::Unit => {
-            let registration = dependencies.register(&main_crate_path, ident);
+            let registration = dependencies.constructor_metadata(&main_crate_path);
             return quote! {
                 #[#main_crate_path::third_party::async_trait::async_trait]
                 impl #main_crate_path::dependency_injection::DependencyInjectableService for #ident {
+                #registration
                     async fn inject(_service_scope: &#main_crate_path::services::service_provider::service_provider_scope::ServiceProviderScope) -> Self {
                         Self
                     }
                 }
-                #registration
+
             }
             .into();
         }
@@ -74,10 +75,11 @@ pub(crate) fn derive_injectable_service(item: TokenStream) -> TokenStream {
     }
 
     let configuration = dependencies.configuration_binding(&main_crate_path);
-    let registration = dependencies.register(&main_crate_path, ident);
+    let registration = dependencies.constructor_metadata(&main_crate_path);
     quote! {
         #[#main_crate_path::third_party::async_trait::async_trait]
         impl #main_crate_path::dependency_injection::DependencyInjectableService for #ident {
+                #registration
             async fn inject(service_scope: &#main_crate_path::services::service_provider::service_provider_scope::ServiceProviderScope) -> Self {
                 #configuration
                 #(#field_warnings)*
@@ -85,7 +87,6 @@ pub(crate) fn derive_injectable_service(item: TokenStream) -> TokenStream {
             }
         }
 
-        #registration
     }
     .into()
 }

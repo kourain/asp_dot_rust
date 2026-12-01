@@ -10,6 +10,9 @@ pub struct OpenApiService {
 
 #[async_trait::async_trait]
 impl DependencyInjectableService for OpenApiService {
+    fn dependencies() -> crate::dependency_injection::Dependency {
+        Default::default()
+    }
     async fn inject(_: &ServiceProviderScope) -> Self {
         Self { _operations: Default::default() }
     }

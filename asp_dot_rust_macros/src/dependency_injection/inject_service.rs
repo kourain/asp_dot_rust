@@ -17,7 +17,7 @@ pub(crate) fn expand(item: TokenStream) -> TokenStream {
         parameters: quote! { service_scope: &#main_crate::services::service_provider::service_provider_scope::ServiceProviderScope },
         scope_binding: TokenStream2::new(),
         extra_argument: None,
-        options: ConstructorInjectOptions::ALLOW_ASYNC | ConstructorInjectOptions::REGISTER_DEPENDENCIES,
+        options: ConstructorInjectOptions::ALLOW_ASYNC,
     };
     let output = without_di_attributes(&input, false, &main_crate);
     expand_constructor(&input, constructor, &main_crate).map_or_else(|error| error, |inject| quote! { #output #inject }.into())

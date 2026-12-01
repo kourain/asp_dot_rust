@@ -32,8 +32,9 @@ async fn scope_shares_the_instance_within_one_scope_but_not_across_scopes() {
     builder.service.add_scope::<CounterService>();
 
     // Two calls within the same scope must return the same instance.
-    let root_first = builder.service.get_service::<CounterService>().await;
-    let root_second = builder.service.get_service::<CounterService>().await;
+    let first_scope = builder.service.create_scope();
+    let root_first = first_scope.get_service::<CounterService>().await;
+    let root_second = first_scope.get_service::<CounterService>().await;
     assert!(Arc::ptr_eq(&root_first, &root_second), "Scope must share the instance within the same scope");
 
     // A fresh scope (e.g. a new incoming request) must get its own instance.

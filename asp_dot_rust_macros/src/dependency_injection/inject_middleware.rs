@@ -37,7 +37,7 @@ fn expand_middleware(input: &ItemImpl) -> Result<TokenStream2, TokenStream> {
             value: quote! { next },
             rejected_type: None,
         }),
-        options: ConstructorInjectOptions::OPTIONAL,
+        options: ConstructorInjectOptions::OPTIONAL | ConstructorInjectOptions::MIDDLEWARE,
     };
     let inject = expand_constructor(input, constructor, &main_crate)?;
     let (impl_generics, _, where_clause) = input.generics.split_for_impl();
@@ -59,9 +59,11 @@ fn middleware_invoke(invoke: &ImplItemFn, main_crate: &TokenStream2) -> Result<T
     }
     let InjectedArguments { dependencies, bindings, values } = InjectedArguments::resolve(&invoke.sig, inputs, None)?;
     let configuration = dependencies.configuration_binding(main_crate);
-    let metadata = dependencies.request_metadata(main_crate, &format_ident!("invoke_dependencies"));
+    let invoke = dependencies.dependency_edges(main_crate);
     Ok(quote! {
-        #metadata
+        fn dependencies() -> #main_crate::dependency_injection::Dependency {
+            #main_crate::dependency_injection::Dependency { constructor: <Self as #main_crate::dependency_injection::DependencyInjectableMiddleware>::constructor_dependencies(), inject_call: #invoke }
+        }
         async fn inject_invoke_async(&self, http_context: &mut #main_crate::http_context::HttpContext) {
             let service_scope = &http_context.service_provider;
             #configuration

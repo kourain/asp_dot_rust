@@ -12,7 +12,7 @@ use crate::{
 type Factory = Box<dyn for<'a> Fn(&'a ServiceProviderScope, MiddlewareNext) -> Pin<Box<dyn Future<Output = MiddlewareNext> + Send + 'a>> + Send + Sync>;
 
 pub(crate) struct ApplicationMiddlewaresBuilder {
-    pub(crate) dependencies: Vec<(&'static str, fn() -> Vec<crate::dependency_injection::Dependency>)>,
+    pub(crate) dependencies: Vec<(&'static str, fn() -> Vec<crate::dependency_injection::DependencyEdge>)>,
     registered_types: HashSet<TypeId>,
     builder: Vec<Factory>,
 }
@@ -26,7 +26,7 @@ impl ApplicationMiddlewaresBuilder {
     }
     pub fn add<M: Middleware + 'static>(&mut self, factory: Factory) {
         if self.registered_types.insert(TypeId::of::<M>()) {
-            self.dependencies.push((std::any::type_name::<M>(), M::invoke_dependencies));
+            self.dependencies.push((std::any::type_name::<M>(), || M::dependencies().inject_call));
         }
         self.builder.push(factory);
     }

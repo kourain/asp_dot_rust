@@ -1,11 +1,10 @@
 use proc_macro2::TokenStream;
-use quote::{ToTokens, quote};
+use quote::quote;
 use syn::{Field, Type};
 
 use super::flags::{DIOptions, get_di_flaged};
 use crate::utils::{
-    compiler_error::create_compiler_error,
-    extract_type::{extract_wrapper_inner, type_name},
+    compiler_error::create_compiler_error, extract_type::{extract_wrapper_inner, is_trait_object, type_name},
 };
 
 /// `Serv<dyn Trait>` or `Servs<dyn Trait>`, optionally keyed.
@@ -44,7 +43,7 @@ impl Dependencies {
     pub(super) fn resolve(&mut self, ty: &Type, key: Option<String>) -> Result<Option<TokenStream>, proc_macro::TokenStream> {
         let wrapper = type_name(ty).map(ToString::to_string).unwrap_or_default();
         let inner = extract_wrapper_inner(ty, &wrapper);
-        let is_trait_wrapper = matches!(wrapper.as_str(), "Serv" | "Servs") && inner.as_ref().is_some_and(|inner| matches!(inner, Type::TraitObject(_)));
+        let is_trait_wrapper = matches!(wrapper.as_str(), "Serv" | "Servs") && inner.as_ref().is_some_and(is_trait_object);
         if key.is_some() && !is_trait_wrapper {
             return Err(create_compiler_error(ty, "#[di(key = \"..\")] only supports Serv<dyn Trait> and Servs<dyn Trait>"));
         }
@@ -89,39 +88,28 @@ impl Dependencies {
         }
     }
 
-    fn dependency_list(&self, main_crate: &TokenStream) -> TokenStream {
+    pub(super) fn dependency_edges(&self, main_crate: &TokenStream) -> TokenStream {
         let struct_services = &self.struct_services;
         let configurations = self.configurations.iter().map(|(ty, require_value)| {
-            quote! { #main_crate::dependency_injection::Dependency::configuration::<#ty, #require_value>() }
+            quote! { #main_crate::dependency_injection::DependencyEdge::configuration::<#ty, #require_value>() }
         });
         let trait_services = self.traits_service.iter().map(|dependency| {
             let (inner, key, all) = (&dependency.inner, dependency.key_tokens(), dependency.all);
-            quote! { #main_crate::dependency_injection::Dependency::trait_service::<#inner>(#key, #all) }
+            quote! { #main_crate::dependency_injection::DependencyEdge::trait_service::<#inner>(#key, #all) }
         });
         quote! {
-            #( #main_crate::dependency_injection::Dependency::service::<#struct_services>(), )*
-            #( #trait_services, )*
-            #( #configurations, )*
+            vec![
+                #(#main_crate::dependency_injection::DependencyEdge::service::<#struct_services>(),)* #(#trait_services,)*
+                #(#configurations,)*
+            ]
         }
     }
 
-    pub(super) fn request_metadata(&self, main_crate: &TokenStream, method: &syn::Ident) -> TokenStream {
-        let dependencies = self.dependency_list(main_crate);
-        quote! { fn #method() -> Vec<#main_crate::dependency_injection::Dependency> { vec![#dependencies] } }
-    }
-
-    pub(super) fn register(&self, main_crate: &TokenStream, owner: &impl ToTokens) -> TokenStream {
-        if self.struct_services.is_empty() && self.traits_service.is_empty() && self.configurations.is_empty() {
-            return TokenStream::new();
-        }
-        let dependencies = self.dependency_list(main_crate);
+    pub(super) fn constructor_metadata(&self, main_crate: &TokenStream) -> TokenStream {
+        let item = self.dependency_edges(main_crate);
         quote! {
-            #main_crate::third_party::inventory::submit! {
-                #main_crate::dependency_injection::ServiceDependencies {
-                    owner: std::any::TypeId::of::<#owner>,
-                    owner_name: std::any::type_name::<#owner>,
-                    dependencies: || vec![#dependencies],
-                }
+            fn dependencies() -> #main_crate::dependency_injection::Dependency {
+                #main_crate::dependency_injection::Dependency { constructor: #item, ..Default::default() }
             }
         }
     }

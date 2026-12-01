@@ -74,6 +74,10 @@ struct MissingService;
 
 #[async_trait::async_trait]
 impl DependencyInjectableService for MissingService {
+    fn dependencies() -> asp_dot_rust::dependency_injection::Dependency {
+        Default::default()
+    }
+
     async fn inject(_: &asp_dot_rust::services::service_provider::ServiceProviderScope) -> Self {
         Self
     }
@@ -119,9 +123,9 @@ impl RequestMiddleware {
     async fn invoke_async(
         &self,
         ctx: &mut HttpContext,
+        _: CfgOption<OptionalRequestConfiguration>,
         _: Serv<ResolutionProbe>,
         _: Serv<MissingService>,
-        _: CfgOption<OptionalRequestConfiguration>,
         _: CfgRequire<RequiredRequestConfiguration>,
         _: CfgReload<ReloadableRequestConfiguration>,
         _: Cfg<AliasRequestConfiguration>,
@@ -132,6 +136,25 @@ impl RequestMiddleware {
 
 #[derive(serde::Deserialize)]
 struct StartupConfiguration {}
+
+#[test]
+fn macros_emit_service_edges_before_configuration_edges() {
+    use asp_dot_rust::dependency_injection::DependencyEdge::{Configuration, Service, Trait};
+
+    trait Clock: Send + Sync {}
+    #[derive(DependencyInjectableService)]
+    struct Mixed {
+        _settings: CfgOption<OptionalRequestConfiguration>,
+        _clock: Serv<dyn Clock>,
+        _service: Serv<MissingService>,
+    }
+
+    assert!(matches!(Mixed::dependencies().constructor.as_slice(), [Service { .. }, Trait { .. }, Configuration { .. }]));
+    assert!(matches!(
+        RequestMiddleware::dependencies().inject_call.as_slice(),
+        [Service { .. }, Service { .. }, Configuration { .. }, Configuration { .. }, Configuration { .. }, Configuration { .. }]
+    ));
+}
 
 macro_rules! configuration_service {
     ($name:ident, $wrapper:ident) => {
@@ -382,4 +405,106 @@ async fn startup_checks_request_registrations_before_resolving_arguments() {
             "missing {missing}, middleware={with_middleware}: all registrations must be checked before the first argument is resolved"
         );
     }
+}
+#[derive(DependencyInjectableService)]
+struct SingletonHolder {
+    _inner: Serv<IntermediateService>,
+}
+
+#[tokio::test]
+#[should_panic(expected = "Captive dependency")]
+async fn cycle_check_rejects_scoped_dependency_through_previously_visited_transient() {
+    let mut builder = ApplicationBuilder::new("captive_graph");
+    builder.service.add_scope::<MissingService>();
+    builder.service.add_transient::<IntermediateService>();
+    builder.service.add_singleton::<SingletonHolder>();
+    builder.service.check_dependency_cycles();
+}
+
+#[tokio::test]
+async fn startup_rejects_singleton_with_scoped_dependency_before_serving_requests() {
+    let mut builder = ApplicationBuilder::new("captive_resolution");
+    builder.service.add_scope::<MissingService>();
+    builder.service.add_singleton::<IntermediateService>();
+    let error = startup_error(builder.build()).await;
+    assert!(error.contains("Captive dependency") && error.contains("IntermediateService") && error.contains("MissingService"), "{error}");
+}
+
+#[tokio::test]
+async fn hosted_service_cannot_capture_scoped_dependency() {
+    let mut builder = ApplicationBuilder::new("captive_hosted_service");
+    builder.service.add_scope::<MissingService>();
+    builder.add_hosted_service::<HostedWorker>();
+    let error = startup_error(builder.build()).await;
+    assert!(error.contains("from the root provider") && error.contains("MissingService"), "{error}");
+}
+
+#[tokio::test]
+async fn middleware_constructor_cannot_capture_scoped_dependency() {
+    let mut builder = ApplicationBuilder::new("captive_middleware");
+    builder.service.add_scope::<ConstructorService>();
+    builder.service.add_scope::<ResolutionProbe>();
+    builder.service.add_scope::<MissingService>();
+    builder.configuration.insert::<OptionalRequestConfiguration>(|_| {});
+    builder.configuration.insert::<RequiredRequestConfiguration>(|_| {});
+    builder.configuration.insert::<ReloadableRequestConfiguration>(|_| {});
+    builder.configuration.insert::<AliasRequestConfiguration>(|_| {});
+    let mut app = builder.build();
+    app.add_middleware::<RequestMiddleware>();
+    let error = startup_error(app).await;
+    assert!(error.contains("from the root provider") && error.contains("ConstructorService"), "{error}");
+}
+
+struct ManualA;
+struct ManualB;
+
+#[async_trait::async_trait]
+impl DependencyInjectableService for ManualA {
+    fn dependencies() -> asp_dot_rust::dependency_injection::Dependency {
+        use asp_dot_rust::dependency_injection::{Dependency, DependencyEdge};
+        Dependency {
+            constructor: vec![DependencyEdge::service::<ManualB>()],
+            ..Default::default()
+        }
+    }
+
+    async fn inject(scope: &asp_dot_rust::services::service_provider::ServiceProviderScope) -> Self {
+        scope.get_service::<ManualB>().await;
+        Self
+    }
+}
+
+#[async_trait::async_trait]
+impl DependencyInjectableService for ManualB {
+    fn dependencies() -> asp_dot_rust::dependency_injection::Dependency {
+        use asp_dot_rust::dependency_injection::{Dependency, DependencyEdge};
+        Dependency {
+            constructor: vec![DependencyEdge::service::<ManualA>()],
+            ..Default::default()
+        }
+    }
+
+    async fn inject(scope: &asp_dot_rust::services::service_provider::ServiceProviderScope) -> Self {
+        scope.get_service::<ManualA>().await;
+        Self
+    }
+}
+
+#[test]
+#[should_panic(expected = "Found circular dependency")]
+fn handwritten_services_report_cycles_from_trait_metadata() {
+    let mut builder = ApplicationBuilder::new("manual_cycle");
+    builder.service.add_singleton::<ManualA>();
+    builder.service.add_singleton::<ManualB>();
+    builder.service.check_dependency_cycles();
+}
+
+#[test]
+#[should_panic(expected = "Captive dependency")]
+fn handwritten_service_metadata_is_used_for_lifetime_validation() {
+    let mut builder = ApplicationBuilder::new("manual_lifetime");
+    // Use a leaf registration for B so this graph has a lifetime error but no cycle.
+    builder.service.add_scope_as::<ManualB, MissingService>(|_| std::sync::Arc::new(ManualB));
+    builder.service.add_singleton::<ManualA>();
+    builder.service.check_dependency_cycles();
 }

@@ -50,12 +50,14 @@ pub(crate) fn derive_injectable_middleware(item: TokenStream) -> TokenStream {
     }
 
     let main_crate = asp_dot_rust_crate_path();
+    let item = dependencies.dependency_edges(&main_crate);
     let configuration = dependencies.configuration_binding(&main_crate);
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     quote! {
         #[#main_crate::third_party::async_trait::async_trait]
         impl #impl_generics #main_crate::dependency_injection::DependencyInjectableMiddleware for #name #ty_generics #where_clause {
+            fn constructor_dependencies() -> Vec<#main_crate::dependency_injection::DependencyEdge> { #item }
             async fn inject(
                 service_scope: &#main_crate::services::service_provider::service_provider_scope::ServiceProviderScope,
                 next: #main_crate::middleware::MiddlewareNext,

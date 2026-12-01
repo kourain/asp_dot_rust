@@ -70,7 +70,7 @@ pub(crate) fn derive_injectable_controller(item: TokenStream) -> TokenStream {
     };
     let main_crate = asp_dot_rust_crate_path();
     let configuration = dependencies.configuration_binding(&main_crate);
-    let metadata = dependencies.request_metadata(&main_crate, &quote::format_ident!("constructor_dependencies"));
+    let metadata = dependencies.constructor_metadata(&main_crate);
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     quote! {
         #[#main_crate::third_party::async_trait::async_trait]

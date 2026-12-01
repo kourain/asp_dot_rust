@@ -42,3 +42,12 @@ pub fn extract_wrapper_inner(ty: &Type, wrapper_name: &str) -> Option<Type> {
     }
     None
 }
+
+pub fn is_trait_object(ty: &Type) -> bool {
+    match ty {
+        Type::Group(group) => is_trait_object(&group.elem),
+        Type::Paren(paren) => is_trait_object(&paren.elem),
+        Type::TraitObject(_) => true,
+        _ => false,
+    }
+}

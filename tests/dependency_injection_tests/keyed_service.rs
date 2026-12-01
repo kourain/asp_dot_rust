@@ -10,6 +10,49 @@ fn channels(notifiers: &[Serv<dyn Notifier>]) -> Vec<&'static str> {
     notifiers.iter().map(|notifier| notifier.channel()).collect()
 }
 
+#[tokio::test]
+async fn macro_forwarded_trait_type_keeps_its_key_and_arc_identity() {
+    macro_rules! consumer {
+        ($interface:ty) => {
+            #[derive(asp_dot_rust::macros::DependencyInjectableService)]
+            struct ForwardedConsumer {
+                #[di(key = "sms")]
+                notifier: Serv<$interface>,
+            }
+        };
+    }
+    consumer!(dyn Notifier);
+    let mut builder = ApplicationBuilder::new("ForwardedTrait");
+    builder.service.add_singleton::<ForwardedConsumer>();
+    builder.service.add_keyed_singleton_as::<dyn Notifier, SmsNotifier>("sms", |service| service);
+
+    builder.service.check_dependency_cycles();
+    let consumer = builder.service.get_service::<ForwardedConsumer>().await;
+    let direct = builder.service.get_keyed_service::<dyn Notifier>("sms").await;
+    let owned: Arc<dyn Notifier> = consumer.notifier.clone().unwrap();
+    assert!(Arc::ptr_eq(&owned, &direct));
+}
+
+#[tokio::test]
+async fn repeated_keyed_registrations_cache_each_binding_according_to_its_lifetime() {
+    let mut builder = ApplicationBuilder::new("MixedKeyedLifetimes");
+    let root = &mut builder.service;
+    root.add_keyed_singleton_as::<dyn Identified, CounterService>("group", |service| service);
+    root.add_keyed_scope_as::<dyn Identified, CounterService>("group", |service| service);
+    root.add_keyed_transient_as::<dyn Identified, CounterService>("group", |service| service);
+    let scope = root.create_scope();
+    let child = scope.create_scope();
+    let first = scope.get_keyed_services::<dyn Identified>("group").await;
+    let again = scope.get_keyed_services::<dyn Identified>("group").await;
+    let nested = child.get_keyed_services::<dyn Identified>("group").await;
+    assert_eq!((first.len(), again.len(), nested.len()), (3, 3, 3));
+    assert!(!Arc::ptr_eq(&first[0], &first[1]));
+    assert!(Arc::ptr_eq(&first[0], &nested[0]));
+    assert!(Arc::ptr_eq(&first[1], &again[1]));
+    assert!(!Arc::ptr_eq(&first[1], &nested[1]));
+    assert!(!Arc::ptr_eq(&first[2], &again[2]));
+}
+
 fn panic_message(result: std::thread::Result<()>) -> String {
     let payload = result.expect_err("expected a panic");
     payload
@@ -17,6 +60,28 @@ fn panic_message(result: std::thread::Result<()>) -> String {
         .cloned()
         .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
         .expect("panic payload must be a string")
+}
+
+#[tokio::test]
+async fn new_bindings_in_a_child_scope_do_not_change_its_parent_or_sibling() {
+    let mut builder = ApplicationBuilder::new("ChildTraitRegistrations");
+    let root = &mut builder.service;
+    root.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("send", |service| service);
+    let sibling = root.create_scope();
+    let mut child = root.create_scope();
+    child.add_keyed_singleton_as::<dyn Notifier, SmsNotifier>("send", |service| service);
+    child.add_singleton_as::<dyn Notifier, PushNotifier>(|service| service);
+
+    assert_eq!(child.get_keyed_service::<dyn Notifier>("send").await.channel(), "sms");
+    assert_eq!(child.get_service::<dyn Notifier>().await.channel(), "push");
+    let inherited = child.get_keyed_services::<dyn Notifier>("send").await;
+    assert_eq!(channels(&inherited), ["email", "sms"]);
+    for scope in [&*root, &sibling] {
+        assert!(!scope.contains_service::<dyn Notifier>());
+        let send = scope.get_keyed_services::<dyn Notifier>("send").await;
+        assert_eq!(channels(&send), ["email"]);
+        assert!(Arc::ptr_eq(&inherited[0], &send[0]));
+    }
 }
 
 #[tokio::test]
@@ -232,10 +297,11 @@ async fn keys_can_register_the_same_implementation_with_different_lifetimes() {
     root.add_keyed_scope_as::<dyn Identified, CounterService>("local", |service| service);
     let child = root.create_scope();
     let global = root.get_keyed_service::<dyn Identified>("global").await.identity();
-    let local = root.get_keyed_service::<dyn Identified>("local").await.identity();
+    let first_scope = root.create_scope();
+    let local = first_scope.get_keyed_service::<dyn Identified>("local").await.identity();
     assert_ne!(global, local);
     assert_eq!(global, child.get_keyed_service::<dyn Identified>("global").await.identity());
-    assert_eq!(local, root.get_keyed_service::<dyn Identified>("local").await.identity());
+    assert_eq!(local, first_scope.get_keyed_service::<dyn Identified>("local").await.identity());
     assert_ne!(local, child.get_keyed_service::<dyn Identified>("local").await.identity());
     assert!(!root.contains_service::<CounterService>());
 }

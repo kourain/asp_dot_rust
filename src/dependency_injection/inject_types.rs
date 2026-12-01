@@ -50,6 +50,9 @@ macro_rules! define_service_wrapper {
             {
                 value.0.clone().downcast::<T>().map($name)
             }
+        }
+
+        impl<T: ?Sized> $name<T> {
             /// the inner `Arc<T>`
             #[inline]
             pub fn unwrap(self) -> Arc<T> {

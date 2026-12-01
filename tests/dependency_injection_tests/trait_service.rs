@@ -44,8 +44,9 @@ async fn scope_bound_to_trait_is_shared_inside_one_scope_only() {
     let mut builder = ApplicationBuilder::new("TestTraitScope");
     builder.service.add_scope_as::<dyn Identified, CounterService>(|service| service);
 
-    let root_first = builder.service.get_service::<dyn Identified>().await;
-    let root_second = builder.service.get_service::<dyn Identified>().await;
+    let first_scope = builder.service.create_scope();
+    let root_first = first_scope.get_service::<dyn Identified>().await;
+    let root_second = first_scope.get_service::<dyn Identified>().await;
     assert!(Arc::ptr_eq(&*root_first, &*root_second), "Scope must share the instance within the same scope");
 
     let child_scope = builder.service.create_scope();
@@ -130,4 +131,52 @@ async fn single_resolution_prefers_trait_map_and_collection_excludes_concrete_re
     assert_ne!(concrete.id, preferred.id);
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].id, preferred.id);
+}
+
+#[test]
+#[should_panic(expected = "Found circular dependency")]
+fn cycle_takes_precedence_over_a_scoped_capture() {
+    let mut builder = ApplicationBuilder::new("cycle_before_lifetime");
+    builder.service.add_singleton::<CycleServiceX>();
+    builder.service.add_scope::<CycleServiceY>();
+    builder.service.check_dependency_cycles();
+}
+
+#[tokio::test]
+async fn transient_can_resolve_a_scoped_dependency_in_a_child_scope() {
+    let mut builder = ApplicationBuilder::new("transient_in_scope");
+    builder.service.add_transient::<WrapperService>();
+    builder.service.add_scope::<CounterService>();
+    builder.service.check_dependency_cycles();
+    let child = builder.service.create_scope();
+    let wrapper = child.get_service::<WrapperService>().await;
+    assert!(Arc::ptr_eq(&wrapper.inner, &*child.get_service::<CounterService>().await));
+}
+
+#[tokio::test]
+#[should_panic(expected = "from the root provider")]
+async fn transient_cannot_resolve_a_scoped_dependency_from_root() {
+    let mut builder = ApplicationBuilder::new("transient_from_root");
+    builder.service.add_transient::<WrapperService>();
+    builder.service.add_scope::<CounterService>();
+    builder.service.check_dependency_cycles();
+    builder.service.get_service::<WrapperService>().await;
+}
+
+#[test]
+#[should_panic(expected = "Captive dependency")]
+fn singleton_cannot_capture_a_scoped_trait() {
+    let mut builder = ApplicationBuilder::new("ScopedGreeter");
+    builder.service.add_scope_as::<dyn Greeter, EnglishGreeter>(|service| service);
+    builder.service.add_singleton::<GreeterConsumer>();
+    builder.service.check_dependency_cycles();
+}
+
+#[test]
+#[should_panic(expected = "Captive dependency")]
+fn singleton_cannot_capture_a_keyed_scoped_trait() {
+    let mut builder = ApplicationBuilder::new("ScopedEmail");
+    builder.service.add_keyed_scope_as::<dyn Notifier, EmailNotifier>("email", |service| service);
+    builder.service.add_singleton::<InjectNotifierConsumer>();
+    builder.service.check_dependency_cycles();
 }

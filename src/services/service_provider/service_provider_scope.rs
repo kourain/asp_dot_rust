@@ -15,6 +15,7 @@ struct TraitBindings {
 
 #[derive(Default)]
 pub struct ServiceProviderScope {
+    pub(super) is_child_scope: bool,
     pub(crate) registrations: Vec<ServiceInstance>,
     instance_map: Arc<HashMap<TypeId, usize>>,
     trait_map: Arc<HashMap<TypeId, TraitBindings>>,
@@ -94,6 +95,7 @@ impl ServiceProviderScope {
 
     pub fn create_scope(&self) -> Self {
         Self {
+            is_child_scope: true,
             registrations: self.registrations.clone(),
             instance_map: self.instance_map.clone(),
             trait_map: self.trait_map.clone(),

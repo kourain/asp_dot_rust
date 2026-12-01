@@ -21,6 +21,10 @@ impl BackGroundService for MemoryCacheCleanerBackgroundService {
 }
 #[async_trait::async_trait]
 impl DependencyInjectableService for MemoryCacheCleanerBackgroundService {
+    fn dependencies() -> crate::dependency_injection::Dependency {
+        use crate::dependency_injection::{Dependency, DependencyEdge};
+        Dependency { constructor: vec![DependencyEdge::service::<MemoryCacheService>()], ..Default::default() }
+    }
     async fn inject(service_scope: &ServiceProviderScope) -> Self {
         let memcache = service_scope.get_service::<MemoryCacheService>().await;
         MemoryCacheCleanerBackgroundService {

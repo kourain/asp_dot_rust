@@ -145,16 +145,10 @@ pub(super) fn expand_constructor(input: &ItemImpl, constructor: Constructor, mai
     };
     let InjectedArguments { dependencies, bindings, values } = InjectedArguments::resolve(&new.sig, new.sig.inputs.iter(), extra_argument)?;
     let configuration = dependencies.configuration_binding(main_crate);
-    let metadata = if options.contains(ConstructorInjectOptions::CONTROLLER_DEPENDENCIES) {
-        dependencies.request_metadata(main_crate, &format_ident!("constructor_dependencies"))
-    } else {
-        TokenStream2::new()
-    };
-    let registration = if options.contains(ConstructorInjectOptions::REGISTER_DEPENDENCIES) {
-        dependencies.register(main_crate, self_ty)
-    } else {
-        TokenStream2::new()
-    };
+    let metadata = if options.contains(ConstructorInjectOptions::MIDDLEWARE) {
+        let item = dependencies.dependency_edges(main_crate);
+        quote! { fn constructor_dependencies() -> Vec<#main_crate::dependency_injection::DependencyEdge> { #item } }
+    } else { dependencies.constructor_metadata(main_crate) };
     let (impl_generics, _, where_clause) = input.generics.split_for_impl();
     // Finish borrowing the scope before moving any constructor arguments.
     Ok(quote! {
@@ -168,6 +162,5 @@ pub(super) fn expand_constructor(input: &ItemImpl, constructor: Constructor, mai
                 Self::new(#(#values),*) #await_call
             }
         }
-        #registration
     })
 }
