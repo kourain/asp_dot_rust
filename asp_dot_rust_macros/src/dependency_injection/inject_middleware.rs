@@ -59,12 +59,12 @@ fn middleware_invoke(invoke: &ImplItemFn, main_crate: &TokenStream2) -> Result<T
     }
     let InjectedArguments { dependencies, bindings, values } = InjectedArguments::resolve(&invoke.sig, inputs, None)?;
     let configuration = dependencies.configuration_binding(main_crate);
-    let registration_check = dependencies.check_registrations(&quote! { Self });
+    let metadata = dependencies.request_metadata(main_crate, &format_ident!("invoke_dependencies"));
     Ok(quote! {
+        #metadata
         async fn inject_invoke_async(&self, http_context: &mut #main_crate::http_context::HttpContext) {
             let service_scope = &http_context.service_provider;
             #configuration
-            #registration_check
             #(#bindings)*
             self.invoke_async(http_context #(, #values)*).await;
         }

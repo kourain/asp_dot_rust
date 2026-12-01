@@ -1,8 +1,10 @@
-use std::{any::{Any, TypeId}, collections::HashMap, sync::Arc};
+use super::ServiceProviderScope;
+use crate::dependency_injection::DependencyInjectableService;
+use std::{
+    any::{Any, TypeId},
+    sync::Arc,
+};
 use tokio::sync::OnceCell;
-
-use crate::dependency_injection::Serv;
-use crate::services::service_provider::ServiceProviderScope;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ServiceType {
@@ -10,51 +12,56 @@ pub enum ServiceType {
     Scope,
     Transient,
 }
-pub(crate) type ServiceInstanceType = OnceCell<Serv<dyn Any + Send + Sync>>;
-pub(crate) struct ServiceInstance {
-    pub service_type: ServiceType,
-    pub instance: Arc<ServiceInstanceType>,
+
+type Erased = Arc<dyn Any + Send + Sync>;
+
+#[async_trait::async_trait]
+trait Factory: Send + Sync {
+    async fn create(&self, scope: &ServiceProviderScope) -> Erased;
 }
-impl Clone for ServiceInstance {
-    fn clone(&self) -> Self {
-        if self.service_type == ServiceType::Singleton {
-            return ServiceInstance {
-                service_type: self.service_type,
-                instance: self.instance.clone(),
-            };
-        }
-        ServiceInstance {
-            service_type: self.service_type,
-            instance: Arc::new(OnceCell::new()),
-        }
+
+struct CastFactory<I: ?Sized, T>(fn(Arc<T>) -> Arc<I>);
+
+#[async_trait::async_trait]
+impl<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService> Factory for CastFactory<I, T> {
+    async fn create(&self, scope: &ServiceProviderScope) -> Erased {
+        Arc::new((self.0)(Arc::new(T::inject(scope).await)))
     }
 }
 
-/// Resolves the concrete service of a binding and returns it as an erased `Arc<Arc<dyn Trait>>`.
-#[async_trait::async_trait]
-pub(crate) trait TraitResolver: Send + Sync {
-    async fn resolve(&self, scope: &ServiceProviderScope) -> Serv<dyn Any + Send + Sync>;
-}
-
-/// Binding from a trait object type (`dyn Trait`) to the concrete service that implements it.
-#[derive(Clone)]
-pub(crate) struct TraitBinding {
+pub(crate) struct ServiceInstance {
     pub concrete_id: TypeId,
-    pub resolver: Arc<dyn TraitResolver>,
+    pub service_type: ServiceType,
+    pub instance: Arc<OnceCell<Erased>>,
+    factory: Arc<dyn Factory>,
 }
 
-/// All bindings of one `dyn Trait`: non-keyed and keyed ones are separate tables, each in registration order.
-#[derive(Clone, Default)]
-pub(crate) struct TraitBindings {
-    pub unkeyed: Vec<TraitBinding>,
-    pub keyed: HashMap<String, Vec<TraitBinding>>,
+impl ServiceInstance {
+    pub fn new<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(lifetime: ServiceType, cast: fn(Arc<T>) -> Arc<I>) -> Self {
+        Self {
+            concrete_id: TypeId::of::<T>(),
+            service_type: lifetime,
+            instance: Default::default(),
+            factory: Arc::new(CastFactory(cast)),
+        }
+    }
+
+    pub async fn resolve<I: ?Sized + Send + Sync + 'static>(&self, scope: &ServiceProviderScope) -> Arc<I> {
+        let value = match self.service_type {
+            ServiceType::Transient => self.factory.create(scope).await,
+            _ => self.instance.get_or_init(|| self.factory.create(scope)).await.clone(),
+        };
+        value.downcast_ref::<Arc<I>>().expect("Registration type mismatch").clone()
+    }
 }
 
-impl TraitBindings {
-    pub fn select(&self, key: Option<&str>) -> &[TraitBinding] {
-        match key {
-            None => &self.unkeyed,
-            Some(key) => self.keyed.get(key).map(Vec::as_slice).unwrap_or(&[]),
+impl Clone for ServiceInstance {
+    fn clone(&self) -> Self {
+        Self {
+            concrete_id: self.concrete_id,
+            factory: self.factory.clone(),
+            service_type: self.service_type,
+            instance: if self.service_type == ServiceType::Singleton { self.instance.clone() } else { Default::default() },
         }
     }
 }

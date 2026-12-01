@@ -145,8 +145,8 @@ pub(super) fn expand_constructor(input: &ItemImpl, constructor: Constructor, mai
     };
     let InjectedArguments { dependencies, bindings, values } = InjectedArguments::resolve(&new.sig, new.sig.inputs.iter(), extra_argument)?;
     let configuration = dependencies.configuration_binding(main_crate);
-    let registration_check = if options.contains(ConstructorInjectOptions::CHECK_REGISTRATIONS) {
-        dependencies.check_registrations(self_ty)
+    let metadata = if options.contains(ConstructorInjectOptions::CONTROLLER_DEPENDENCIES) {
+        dependencies.request_metadata(main_crate, &format_ident!("constructor_dependencies"))
     } else {
         TokenStream2::new()
     };
@@ -160,10 +160,10 @@ pub(super) fn expand_constructor(input: &ItemImpl, constructor: Constructor, mai
     Ok(quote! {
         #[#main_crate::third_party::async_trait::async_trait]
         impl #impl_generics #main_crate::dependency_injection::#trait_name for #self_ty #where_clause {
+            #metadata
             async fn inject(#parameters) -> Self {
                 #scope_binding
                 #configuration
-                #registration_check
                 #(#bindings)*
                 Self::new(#(#values),*) #await_call
             }

@@ -5,22 +5,21 @@ use asp_dot_rust::ApplicationBuilder;
 use crate::dependency_injection_tests::services::*;
 
 #[tokio::test]
-async fn singleton_resolved_by_trait_is_the_same_instance_as_the_concrete_one() {
+async fn singleton_resolved_by_trait_is_independent_of_the_concrete_one() {
     let mut builder = ApplicationBuilder::new("TestTraitSingleton");
     builder.service.add_singleton::<CounterService>();
-    builder.service.bind_trait::<CounterService, dyn Identified>(|service| service);
+    builder.service.add_singleton_as::<dyn Identified, CounterService>(|service| service);
 
-    let by_trait = builder.service.get_trait_service::<dyn Identified>().await;
+    let by_trait = builder.service.get_service::<dyn Identified>().await;
     let concrete = builder.service.get_service::<CounterService>().await;
 
-    assert_eq!(by_trait.identity(), concrete.id, "Trait and concrete resolution must share the Singleton");
+    assert_ne!(by_trait.identity(), concrete.id);
 }
 
 #[tokio::test]
 async fn serv_dyn_trait_field_is_injected_through_the_binding() {
     let mut builder = ApplicationBuilder::new("TestServDynTrait");
-    builder.service.add_singleton::<EnglishGreeter>();
-    builder.service.bind_trait::<EnglishGreeter, dyn Greeter>(|service| service);
+    builder.service.add_singleton_as::<dyn Greeter, EnglishGreeter>(|service| service);
     builder.service.add_singleton::<GreeterConsumer>();
 
     let consumer = builder.service.get_service::<GreeterConsumer>().await;
@@ -32,11 +31,10 @@ async fn serv_dyn_trait_field_is_injected_through_the_binding() {
 #[tokio::test]
 async fn transient_bound_to_trait_creates_a_new_instance_on_every_call() {
     let mut builder = ApplicationBuilder::new("TestTraitTransient");
-    builder.service.add_transient::<CounterService>();
-    builder.service.bind_trait::<CounterService, dyn Identified>(|service| service);
+    builder.service.add_transient_as::<dyn Identified, CounterService>(|service| service);
 
-    let first = builder.service.get_trait_service::<dyn Identified>().await;
-    let second = builder.service.get_trait_service::<dyn Identified>().await;
+    let first = builder.service.get_service::<dyn Identified>().await;
+    let second = builder.service.get_service::<dyn Identified>().await;
 
     assert_ne!(first.identity(), second.identity(), "Transient must construct a fresh instance every time");
 }
@@ -44,15 +42,14 @@ async fn transient_bound_to_trait_creates_a_new_instance_on_every_call() {
 #[tokio::test]
 async fn scope_bound_to_trait_is_shared_inside_one_scope_only() {
     let mut builder = ApplicationBuilder::new("TestTraitScope");
-    builder.service.add_scope::<CounterService>();
-    builder.service.bind_trait::<CounterService, dyn Identified>(|service| service);
+    builder.service.add_scope_as::<dyn Identified, CounterService>(|service| service);
 
-    let root_first = builder.service.get_trait_service::<dyn Identified>().await;
-    let root_second = builder.service.get_trait_service::<dyn Identified>().await;
+    let root_first = builder.service.get_service::<dyn Identified>().await;
+    let root_second = builder.service.get_service::<dyn Identified>().await;
     assert!(Arc::ptr_eq(&*root_first, &*root_second), "Scope must share the instance within the same scope");
 
     let child_scope = builder.service.create_scope();
-    let child = child_scope.get_trait_service::<dyn Identified>().await;
+    let child = child_scope.get_service::<dyn Identified>().await;
     assert_ne!(root_first.identity(), child.identity(), "A new scope must not reuse the instance of another scope");
 }
 
@@ -61,31 +58,22 @@ async fn contains_trait_reflects_binding_state() {
     let mut builder = ApplicationBuilder::new("TestContainsTrait");
     assert!(!builder.service.contains_trait::<dyn Greeter>());
 
-    builder.service.add_singleton::<EnglishGreeter>();
-    builder.service.bind_trait::<EnglishGreeter, dyn Greeter>(|service| service);
+    builder.service.add_singleton_as::<dyn Greeter, EnglishGreeter>(|service| service);
     assert!(builder.service.contains_trait::<dyn Greeter>());
 }
 
 #[tokio::test]
-#[should_panic(expected = "is not registered in ServiceProviderScope")]
-async fn bind_trait_panics_when_the_concrete_service_is_not_registered() {
-    let mut builder = ApplicationBuilder::new("TestBindUnregistered");
-    builder.service.bind_trait::<EnglishGreeter, dyn Greeter>(|service| service);
-}
-
-#[tokio::test]
 #[should_panic(expected = "not found in scope")]
-async fn get_trait_service_panics_when_the_trait_was_never_bound() {
+async fn get_service_panics_when_the_trait_was_never_bound() {
     let builder = ApplicationBuilder::new("TestUnboundTrait");
-    let _ = builder.service.get_trait_service::<dyn Greeter>().await;
+    let _ = builder.service.get_service::<dyn Greeter>().await;
 }
 
 #[tokio::test]
 async fn build_panics_on_cycle_that_goes_through_a_trait() {
     let mut builder = ApplicationBuilder::new("TestTraitCycle");
     builder.service.add_singleton::<TraitCycleA>();
-    builder.service.add_singleton::<TraitCycleBImpl>();
-    builder.service.bind_trait::<TraitCycleBImpl, dyn TraitCycleB>(|service| service);
+    builder.service.add_singleton_as::<dyn TraitCycleB, TraitCycleBImpl>(|service| service);
 
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
         builder.service.check_dependency_cycles();
@@ -105,8 +93,7 @@ async fn build_panics_on_cycle_that_goes_through_a_trait() {
 #[should_panic(expected = "Found circular dependency")]
 async fn build_panics_when_a_service_depends_on_the_trait_it_implements() {
     let mut builder = ApplicationBuilder::new("TestTraitSelfCycle");
-    builder.service.add_singleton::<SelfReferencingImpl>();
-    builder.service.bind_trait::<SelfReferencingImpl, dyn SelfReferencing>(|service| service);
+    builder.service.add_singleton_as::<dyn SelfReferencing, SelfReferencingImpl>(|service| service);
 
     builder.service.check_dependency_cycles();
 }
@@ -115,11 +102,10 @@ async fn build_panics_when_a_service_depends_on_the_trait_it_implements() {
 #[should_panic(expected = "not found in scope")]
 async fn dyn_trait_with_extra_auto_traits_is_a_different_type_and_is_not_bound() {
     let mut builder = ApplicationBuilder::new("TestTraitAutoTraits");
-    builder.service.add_singleton::<EnglishGreeter>();
-    builder.service.bind_trait::<EnglishGreeter, dyn Greeter>(|service| service);
+    builder.service.add_singleton_as::<dyn Greeter, EnglishGreeter>(|service| service);
 
     // `dyn Greeter + Send + Sync` has a different TypeId from `dyn Greeter`
-    let _ = builder.service.get_trait_service::<dyn Greeter + Send + Sync>().await;
+    let _ = builder.service.get_service::<dyn Greeter + Send + Sync>().await;
 }
 
 #[tokio::test]
@@ -129,4 +115,19 @@ async fn validation_panics_when_a_serv_dyn_trait_dependency_is_not_bound() {
     builder.service.add_singleton::<GreeterConsumer>();
 
     builder.service.check_dependency_cycles();
+}
+
+#[tokio::test]
+async fn single_resolution_prefers_trait_map_and_collection_excludes_concrete_registration() {
+    let mut builder = ApplicationBuilder::new("LookupOrder");
+    let scope = &mut builder.service;
+    scope.add_singleton::<CounterService>();
+    let concrete = scope.get_service::<CounterService>().await;
+    assert!(scope.get_services::<CounterService>().await.is_empty());
+    scope.add_singleton_as::<CounterService, CounterService>(|service| service);
+    let preferred = scope.get_service::<CounterService>().await;
+    let all = scope.get_services::<CounterService>().await;
+    assert_ne!(concrete.id, preferred.id);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].id, preferred.id);
 }

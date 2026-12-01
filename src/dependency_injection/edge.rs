@@ -13,7 +13,7 @@ inventory::collect!(ServiceDependencies);
 
 #[doc(hidden)]
 pub enum Dependency {
-    Service(TypeId, &'static str),
+    Service(TypeId, &'static str, fn() -> String),
     /// `Serv<dyn Trait>` (the last binding) or `Servs<dyn Trait>` (every binding), optionally keyed
     Trait {
         trait_id: TypeId,
@@ -28,8 +28,8 @@ pub enum Dependency {
 }
 
 impl Dependency {
-    pub fn service<T: 'static>() -> Self {
-        Self::Service(TypeId::of::<T>(), std::any::type_name::<T>())
+    pub fn service<T: super::DependencyInjectableService>() -> Self {
+        Self::Service(TypeId::of::<T>(), std::any::type_name::<T>(), T::forgot_register_message)
     }
 
     pub fn trait_service<Tr: ?Sized + 'static>(key: Option<&'static str>, all: bool) -> Self {
@@ -44,15 +44,7 @@ impl Dependency {
     pub fn configuration<T: Send + Sync + 'static, const REQUIRE_VALUE: bool>() -> Self {
         Self::Configuration {
             name: std::any::type_name::<T>(),
-            problem: |configuration| {
-                if !configuration.contains::<T>() {
-                    Some("is not registered")
-                } else if REQUIRE_VALUE && !configuration.get::<T>().capture().has_value() {
-                    Some("has no value")
-                } else {
-                    None
-                }
-            },
+            problem: ConfigurationService::registration_problem::<T, REQUIRE_VALUE>,
         }
     }
 }

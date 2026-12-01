@@ -4,9 +4,9 @@
 
 ### Unreleased New
 
-- `Serv<dyn Trait>` is supported. Bind a trait with `ServiceProviderScope::bind_trait::<T, dyn Trait>(|service| service)` and inject it with `#[inject]`, `#[controller_inject]`, `#[middleware]` or `#[derive(DependencyInjectableService)]`. `get_trait_service::<dyn Trait>()` resolves it directly.
+- `Serv<dyn Trait>` is supported. Register a trait implementation with `ServiceProviderScope::add_singleton_as::<dyn Trait, T>(|service| service)` and inject it with `#[inject]`, `#[controller_inject]`, `#[middleware]` or `#[derive(DependencyInjectableService)]`. `get_service::<dyn Trait>()` resolves it directly.
 - Multiple implementations: a trait can be bound many times. `Serv<dyn Trait>` resolves the last binding and the new `Servs<dyn Trait>` resolves all of them in registration order.
-- Keyed services: `bind_keyed_trait` and `#[di(key = "...")]` on a `Serv<dyn Trait>` or `Servs<dyn Trait>` field or parameter. Keyed and non-keyed bindings are separate.
+- Keyed services: `add_keyed_singleton_as` and `#[di(key = "...")]` on a `Serv<dyn Trait>` or `Servs<dyn Trait>` field or parameter. Keyed and non-keyed bindings are separate.
 - Startup dependency validation follows trait bindings, keys and `Servs`. A `Serv<dyn Trait>` without a binding is reported as an unbound trait.
 
 ## 0.2.12

@@ -66,7 +66,7 @@ define_service_wrapper!(
 );
 
 /// Every implementation bound to `dyn Trait`, in registration order (like `IEnumerable<T>` in .NET).
-/// Resolved via `ServiceProviderScope::get_trait_services::<dyn Trait>()`, empty if nothing is bound.
+/// Resolved via `ServiceProviderScope::get_services::<dyn Trait>()`, empty if nothing is bound.
 pub struct Servs<T: ?Sized>(pub(crate) Vec<Serv<T>>);
 
 impl<T: ?Sized> Servs<T> {

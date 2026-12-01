@@ -23,13 +23,6 @@ impl TraitDependency {
             None => quote! { None },
         }
     }
-    fn service_getter(&self) -> TokenStream {
-        let inner = &self.inner;
-        match &self.key {
-            Some(key) => quote! { service_scope.contains_keyed_trait::<#inner>(#key) },
-            None => quote! { service_scope.contains_trait::<#inner>() },
-        }
-    }
 }
 
 #[derive(Default)]
@@ -52,21 +45,21 @@ impl Dependencies {
         let wrapper = type_name(ty).map(ToString::to_string).unwrap_or_default();
         let inner = extract_wrapper_inner(ty, &wrapper);
         let is_trait_wrapper = matches!(wrapper.as_str(), "Serv" | "Servs") && inner.as_ref().is_some_and(|inner| matches!(inner, Type::TraitObject(_)));
+        if key.is_some() && !is_trait_wrapper {
+            return Err(create_compiler_error(ty, "#[di(key = \"..\")] only supports Serv<dyn Trait> and Servs<dyn Trait>"));
+        }
         let Some(inner) = inner else { return Ok(None) };
         if !is_trait_wrapper {
-            if key.is_some() {
-                return Err(create_compiler_error(ty, "#[di(key = \"..\")] only supports Serv<dyn Trait> and Servs<dyn Trait>"));
-            }
             if wrapper == "Servs" {
                 return Err(create_compiler_error(ty, "Servs<T> only supports trait objects, use Servs<dyn Trait>"));
             }
         } else {
             let all = wrapper == "Servs";
             let expression = match (all, key.as_deref()) {
-                (false, None) => quote! { service_scope.get_trait_service::<#inner>().await },
-                (false, Some(key)) => quote! { service_scope.get_keyed_trait_service::<#inner>(#key).await },
-                (true, None) => quote! { service_scope.get_trait_services::<#inner>().await },
-                (true, Some(key)) => quote! { service_scope.get_keyed_trait_services::<#inner>(#key).await },
+                (false, None) => quote! { service_scope.get_service::<#inner>().await },
+                (false, Some(key)) => quote! { service_scope.get_keyed_service::<#inner>(#key).await },
+                (true, None) => quote! { service_scope.get_services::<#inner>().await },
+                (true, Some(key)) => quote! { service_scope.get_keyed_services::<#inner>(#key).await },
             };
             self.traits_service.push(TraitDependency { inner, key, all });
             return Ok(Some(expression));
@@ -112,35 +105,9 @@ impl Dependencies {
         }
     }
 
-    pub(super) fn check_registrations(&self, owner: &impl ToTokens) -> TokenStream {
-        let struct_services = &self.struct_services;
-        let configurations = self.configurations.iter().map(|(ty, _)| ty);
-        // `Servs` accepts an empty list, only `Serv<dyn Trait>` needs a binding
-        let traits_services = self.traits_service.iter().filter(|dependency| !dependency.all).map(|dependency| dependency.service_getter());
-        let trait_service_names = self.traits_service.iter().filter(|dependency| !dependency.all).map(|dependency| &dependency.inner);
-        quote! {
-            #(
-                assert!(
-                    service_scope.contains_service::<#struct_services>(),
-                    "Invalid dependency: {} -> service {} is not registered",
-                    std::any::type_name::<#owner>(), std::any::type_name::<#struct_services>()
-                );
-            )*
-            #(
-                assert!(
-                    #traits_services,
-                    "Invalid dependency: {} -> service {} is not bound",
-                    std::any::type_name::<#owner>(), std::any::type_name::<#trait_service_names>()
-                );
-            )*
-            #(
-                assert!(
-                    configuration_service.contains::<#configurations>(),
-                    "Invalid dependency: {} -> configuration {} is not registered",
-                    std::any::type_name::<#owner>(), std::any::type_name::<#configurations>()
-                );
-            )*
-        }
+    pub(super) fn request_metadata(&self, main_crate: &TokenStream, method: &syn::Ident) -> TokenStream {
+        let dependencies = self.dependency_list(main_crate);
+        quote! { fn #method() -> Vec<#main_crate::dependency_injection::Dependency> { vec![#dependencies] } }
     }
 
     pub(super) fn register(&self, main_crate: &TokenStream, owner: &impl ToTokens) -> TokenStream {

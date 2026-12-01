@@ -23,6 +23,7 @@ pub trait DependencyInjectableService: Send + Sync + 'static {
 
 #[async_trait::async_trait]
 pub trait DependencyInjectableController: Send + Sync + 'static {
+    fn constructor_dependencies() -> Vec<Dependency> where Self: Sized { Vec::new() }
     async fn inject(http_context: crate::http_context::HttpContextRef) -> Self
     where
         Self: Sized;

@@ -19,112 +19,104 @@ fn panic_message(result: std::thread::Result<()>) -> String {
         .expect("panic payload must be a string")
 }
 
-fn builder_with_notifiers(name: &str) -> ApplicationBuilder {
-    let mut builder = ApplicationBuilder::new(name);
-    builder.service.add_singleton::<EmailNotifier>();
-    builder.service.add_singleton::<SmsNotifier>();
-    builder.service.add_singleton::<PushNotifier>();
-    builder
-}
-
 #[tokio::test]
 async fn single_resolution_returns_the_last_binding() {
-    let mut builder = builder_with_notifiers("TestLastWins");
-    builder.service.bind_trait::<EmailNotifier, dyn Notifier>(|service| service);
-    builder.service.bind_trait::<SmsNotifier, dyn Notifier>(|service| service);
-    builder.service.bind_trait::<PushNotifier, dyn Notifier>(|service| service);
+    let mut builder = ApplicationBuilder::new("TestLastWins");
+    builder.service.add_singleton_as::<dyn Notifier, EmailNotifier>(|service| service);
+    builder.service.add_singleton_as::<dyn Notifier, SmsNotifier>(|service| service);
+    builder.service.add_singleton_as::<dyn Notifier, PushNotifier>(|service| service);
 
-    assert_eq!(builder.service.get_trait_service::<dyn Notifier>().await.channel(), "push");
+    assert_eq!(builder.service.get_service::<dyn Notifier>().await.channel(), "push");
 }
 
 #[tokio::test]
 async fn all_resolution_returns_every_binding_in_registration_order() {
-    let mut builder = builder_with_notifiers("TestAllInOrder");
-    builder.service.bind_trait::<SmsNotifier, dyn Notifier>(|service| service);
-    builder.service.bind_trait::<EmailNotifier, dyn Notifier>(|service| service);
-    builder.service.bind_trait::<PushNotifier, dyn Notifier>(|service| service);
+    let mut builder = ApplicationBuilder::new("TestAllInOrder");
+    builder.service.add_singleton_as::<dyn Notifier, SmsNotifier>(|service| service);
+    builder.service.add_singleton_as::<dyn Notifier, EmailNotifier>(|service| service);
+    builder.service.add_singleton_as::<dyn Notifier, PushNotifier>(|service| service);
 
-    let all = builder.service.get_trait_services::<dyn Notifier>().await;
+    let all = builder.service.get_services::<dyn Notifier>().await;
     assert_eq!(channels(&all), vec!["sms", "email", "push"]);
 }
 
 #[tokio::test]
 async fn all_resolution_is_empty_when_nothing_is_bound() {
     let builder = ApplicationBuilder::new("TestAllEmpty");
-    assert!(builder.service.get_trait_services::<dyn Notifier>().await.is_empty());
-    assert!(builder.service.get_keyed_trait_services::<dyn Notifier>("none").await.is_empty());
+    assert!(builder.service.get_services::<dyn Notifier>().await.is_empty());
+    assert!(builder.service.get_keyed_services::<dyn Notifier>("none").await.is_empty());
 }
 
 #[tokio::test]
 async fn keyed_resolution_returns_the_binding_of_that_key() {
-    let mut builder = builder_with_notifiers("TestKeyed");
-    builder.service.bind_keyed_trait::<EmailNotifier, dyn Notifier>("email", |service| service);
-    builder.service.bind_keyed_trait::<SmsNotifier, dyn Notifier>("sms", |service| service);
+    let mut builder = ApplicationBuilder::new("TestKeyed");
+    builder.service.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("email", |service| service);
+    builder.service.add_keyed_singleton_as::<dyn Notifier, SmsNotifier>("sms", |service| service);
 
-    assert_eq!(builder.service.get_keyed_trait_service::<dyn Notifier>("email").await.channel(), "email");
-    assert_eq!(builder.service.get_keyed_trait_service::<dyn Notifier>("sms").await.channel(), "sms");
+    assert_eq!(builder.service.get_keyed_service::<dyn Notifier>("email").await.channel(), "email");
+    assert_eq!(builder.service.get_keyed_service::<dyn Notifier>("sms").await.channel(), "sms");
     assert!(builder.service.contains_keyed_trait::<dyn Notifier>("sms"));
     assert!(!builder.service.contains_keyed_trait::<dyn Notifier>("push"));
 }
 
 #[tokio::test]
 async fn keyed_all_resolution_returns_only_bindings_of_that_key() {
-    let mut builder = builder_with_notifiers("TestKeyedAll");
-    builder.service.bind_keyed_trait::<EmailNotifier, dyn Notifier>("group", |service| service);
-    builder.service.bind_keyed_trait::<SmsNotifier, dyn Notifier>("group", |service| service);
-    builder.service.bind_keyed_trait::<PushNotifier, dyn Notifier>("other", |service| service);
+    let mut builder = ApplicationBuilder::new("TestKeyedAll");
+    builder.service.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("group", |service| service);
+    builder.service.add_keyed_singleton_as::<dyn Notifier, SmsNotifier>("group", |service| service);
+    builder.service.add_keyed_singleton_as::<dyn Notifier, PushNotifier>("other", |service| service);
 
-    let group = builder.service.get_keyed_trait_services::<dyn Notifier>("group").await;
+    let group = builder.service.get_keyed_services::<dyn Notifier>("group").await;
     assert_eq!(channels(&group), vec!["email", "sms"]);
     // last binding of the key wins for a single resolution
-    assert_eq!(builder.service.get_keyed_trait_service::<dyn Notifier>("group").await.channel(), "sms");
+    assert_eq!(builder.service.get_keyed_service::<dyn Notifier>("group").await.channel(), "sms");
 }
 
 #[tokio::test]
 async fn keyed_and_non_keyed_bindings_are_separate() {
-    let mut builder = builder_with_notifiers("TestSeparate");
-    builder.service.bind_keyed_trait::<EmailNotifier, dyn Notifier>("email", |service| service);
-    builder.service.bind_trait::<PushNotifier, dyn Notifier>(|service| service);
+    let mut builder = ApplicationBuilder::new("TestSeparate");
+    builder.service.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("email", |service| service);
+    builder.service.add_singleton_as::<dyn Notifier, PushNotifier>(|service| service);
 
-    assert_eq!(builder.service.get_trait_service::<dyn Notifier>().await.channel(), "push");
-    assert_eq!(channels(&builder.service.get_trait_services::<dyn Notifier>().await), vec!["push"]);
-    assert_eq!(channels(&builder.service.get_keyed_trait_services::<dyn Notifier>("email").await), vec!["email"]);
+    assert_eq!(builder.service.get_service::<dyn Notifier>().await.channel(), "push");
+    assert_eq!(channels(&builder.service.get_services::<dyn Notifier>().await), vec!["push"]);
+    assert_eq!(channels(&builder.service.get_keyed_services::<dyn Notifier>("email").await), vec!["email"]);
     assert!(builder.service.contains_trait::<dyn Notifier>());
 }
 
 #[tokio::test]
 #[should_panic(expected = "not found in scope")]
 async fn non_keyed_resolution_panics_when_only_keyed_bindings_exist() {
-    let mut builder = builder_with_notifiers("TestOnlyKeyed");
-    builder.service.bind_keyed_trait::<EmailNotifier, dyn Notifier>("email", |service| service);
-    let _ = builder.service.get_trait_service::<dyn Notifier>().await;
+    let mut builder = ApplicationBuilder::new("TestOnlyKeyed");
+    builder.service.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("email", |service| service);
+    let _ = builder.service.get_service::<dyn Notifier>().await;
 }
 
 #[tokio::test]
 #[should_panic(expected = "with key \"missing\" not found in scope")]
 async fn keyed_resolution_panics_when_the_key_is_unknown() {
-    let mut builder = builder_with_notifiers("TestMissingKey");
-    builder.service.bind_keyed_trait::<EmailNotifier, dyn Notifier>("email", |service| service);
-    let _ = builder.service.get_keyed_trait_service::<dyn Notifier>("missing").await;
+    let mut builder = ApplicationBuilder::new("TestMissingKey");
+    builder.service.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("email", |service| service);
+    let _ = builder.service.get_keyed_service::<dyn Notifier>("missing").await;
 }
 
 #[tokio::test]
 async fn singleton_instances_are_shared_between_all_and_single_resolution() {
-    let mut builder = builder_with_notifiers("TestSharedSingleton");
-    builder.service.bind_trait::<EmailNotifier, dyn Notifier>(|service| service);
-    builder.service.bind_trait::<SmsNotifier, dyn Notifier>(|service| service);
+    let mut builder = ApplicationBuilder::new("TestSharedSingleton");
+    builder.service.add_singleton_as::<dyn Notifier, EmailNotifier>(|service| service);
+    builder.service.add_singleton_as::<dyn Notifier, SmsNotifier>(|service| service);
 
-    let all = builder.service.get_trait_services::<dyn Notifier>().await;
-    let last = builder.service.get_trait_service::<dyn Notifier>().await;
+    let all = builder.service.get_services::<dyn Notifier>().await;
+    let last = builder.service.get_service::<dyn Notifier>().await;
     assert!(Arc::ptr_eq(&*all[1], &*last), "Singleton must be the same instance however it is resolved");
 }
 
 #[tokio::test]
 async fn derive_injects_keyed_default_and_all() {
-    let mut builder = builder_with_notifiers("TestDeriveKeyed");
-    builder.service.bind_keyed_trait::<SmsNotifier, dyn Notifier>("sms", |service| service);
-    builder.service.bind_trait::<EmailNotifier, dyn Notifier>(|service| service);
-    builder.service.bind_trait::<PushNotifier, dyn Notifier>(|service| service);
+    let mut builder = ApplicationBuilder::new("TestDeriveKeyed");
+    builder.service.add_keyed_singleton_as::<dyn Notifier, SmsNotifier>("sms", |service| service);
+    builder.service.add_singleton_as::<dyn Notifier, EmailNotifier>(|service| service);
+    builder.service.add_singleton_as::<dyn Notifier, PushNotifier>(|service| service);
     builder.service.add_singleton::<NotifierConsumer>();
 
     let consumer = builder.service.get_service::<NotifierConsumer>().await;
@@ -136,10 +128,10 @@ async fn derive_injects_keyed_default_and_all() {
 
 #[tokio::test]
 async fn inject_attribute_injects_keyed_parameters() {
-    let mut builder = builder_with_notifiers("TestInjectKeyed");
-    builder.service.bind_keyed_trait::<EmailNotifier, dyn Notifier>("email", |service| service);
-    builder.service.bind_keyed_trait::<SmsNotifier, dyn Notifier>("all", |service| service);
-    builder.service.bind_keyed_trait::<PushNotifier, dyn Notifier>("all", |service| service);
+    let mut builder = ApplicationBuilder::new("TestInjectKeyed");
+    builder.service.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("email", |service| service);
+    builder.service.add_keyed_singleton_as::<dyn Notifier, SmsNotifier>("all", |service| service);
+    builder.service.add_keyed_singleton_as::<dyn Notifier, PushNotifier>("all", |service| service);
     builder.service.add_singleton::<InjectNotifierConsumer>();
 
     let consumer = builder.service.get_service::<InjectNotifierConsumer>().await;
@@ -151,9 +143,8 @@ async fn inject_attribute_injects_keyed_parameters() {
 async fn decorator_depending_on_the_same_trait_is_valid_when_it_is_not_the_last_binding() {
     let mut builder = ApplicationBuilder::new("TestDecoratorValid");
     builder.service.add_singleton::<DecoratedLogger>();
-    builder.service.add_singleton::<ConsoleLogger>();
-    builder.service.bind_trait::<DecoratedLogger, dyn Logger>(|service| service);
-    builder.service.bind_trait::<ConsoleLogger, dyn Logger>(|service| service);
+    builder.service.add_singleton_as::<dyn Logger, DecoratedLogger>(|service| service);
+    builder.service.add_singleton_as::<dyn Logger, ConsoleLogger>(|service| service);
 
     // Serv<dyn Logger> resolves to the last binding (ConsoleLogger), so there is no cycle
     assert_eq!(builder.service.get_service::<DecoratedLogger>().await.log(), "decorated(console)");
@@ -164,9 +155,8 @@ async fn decorator_depending_on_the_same_trait_is_valid_when_it_is_not_the_last_
 async fn decorator_depending_on_the_same_trait_is_a_cycle_when_it_is_the_last_binding() {
     let mut builder = ApplicationBuilder::new("TestDecoratorCycle");
     builder.service.add_singleton::<DecoratedLogger>();
-    builder.service.add_singleton::<ConsoleLogger>();
-    builder.service.bind_trait::<ConsoleLogger, dyn Logger>(|service| service);
-    builder.service.bind_trait::<DecoratedLogger, dyn Logger>(|service| service);
+    builder.service.add_singleton_as::<dyn Logger, ConsoleLogger>(|service| service);
+    builder.service.add_singleton_as::<dyn Logger, DecoratedLogger>(|service| service);
 
     let message = panic_message(std::panic::catch_unwind(AssertUnwindSafe(|| {
         builder.service.check_dependency_cycles();
@@ -178,8 +168,7 @@ async fn decorator_depending_on_the_same_trait_is_a_cycle_when_it_is_the_last_bi
 async fn build_panics_on_cycle_through_a_keyed_binding() {
     let mut builder = ApplicationBuilder::new("TestKeyedCycle");
     builder.service.add_singleton::<KeyedCycleA>();
-    builder.service.add_singleton::<KeyedCycleBImpl>();
-    builder.service.bind_keyed_trait::<KeyedCycleBImpl, dyn KeyedCycleTrait>("b", |service| service);
+    builder.service.add_keyed_singleton_as::<dyn KeyedCycleTrait, KeyedCycleBImpl>("b", |service| service);
 
     let message = panic_message(std::panic::catch_unwind(AssertUnwindSafe(|| {
         builder.service.check_dependency_cycles();
@@ -192,12 +181,10 @@ async fn build_panics_on_cycle_through_a_keyed_binding() {
 async fn keyed_dependency_does_not_follow_bindings_of_other_keys() {
     let mut builder = ApplicationBuilder::new("TestKeyedNoFalseCycle");
     builder.service.add_singleton::<KeyedCycleA>();
-    builder.service.add_singleton::<KeyedCycleBImpl>();
-    builder.service.add_singleton::<KeyedHarmlessImpl>();
     // KeyedCycleA asks for key "b", which is bound to a harmless service.
     // KeyedCycleBImpl (which depends on KeyedCycleA) is bound under "other" only, so there is no cycle.
-    builder.service.bind_keyed_trait::<KeyedHarmlessImpl, dyn KeyedCycleTrait>("b", |service| service);
-    builder.service.bind_keyed_trait::<KeyedCycleBImpl, dyn KeyedCycleTrait>("other", |service| service);
+    builder.service.add_keyed_singleton_as::<dyn KeyedCycleTrait, KeyedHarmlessImpl>("b", |service| service);
+    builder.service.add_keyed_singleton_as::<dyn KeyedCycleTrait, KeyedCycleBImpl>("other", |service| service);
 
     builder.service.check_dependency_cycles();
 }
@@ -207,8 +194,7 @@ async fn keyed_dependency_does_not_follow_bindings_of_other_keys() {
 async fn validation_panics_when_the_requested_key_is_not_bound() {
     let mut builder = ApplicationBuilder::new("TestKeyedUnbound");
     builder.service.add_singleton::<KeyedCycleA>();
-    builder.service.add_singleton::<KeyedCycleBImpl>();
-    builder.service.bind_keyed_trait::<KeyedCycleBImpl, dyn KeyedCycleTrait>("other", |service| service);
+    builder.service.add_keyed_singleton_as::<dyn KeyedCycleTrait, KeyedCycleBImpl>("other", |service| service);
 
     builder.service.check_dependency_cycles();
 }
@@ -217,11 +203,9 @@ async fn validation_panics_when_the_requested_key_is_not_bound() {
 async fn build_panics_on_cycle_through_servs() {
     let mut builder = ApplicationBuilder::new("TestServsCycle");
     builder.service.add_singleton::<AllCycleOwner>();
-    builder.service.add_singleton::<AllCycleFirstImpl>();
-    builder.service.add_singleton::<AllCycleSecondImpl>();
     // the cycling implementation is bound first and the harmless one last, so only `Servs` (every binding) sees the cycle
-    builder.service.bind_trait::<AllCycleSecondImpl, dyn AllCycleTrait>(|service| service);
-    builder.service.bind_trait::<AllCycleFirstImpl, dyn AllCycleTrait>(|service| service);
+    builder.service.add_singleton_as::<dyn AllCycleTrait, AllCycleSecondImpl>(|service| service);
+    builder.service.add_singleton_as::<dyn AllCycleTrait, AllCycleFirstImpl>(|service| service);
 
     let message = panic_message(std::panic::catch_unwind(AssertUnwindSafe(|| {
         builder.service.check_dependency_cycles();
@@ -238,4 +222,20 @@ async fn servs_without_bindings_is_valid() {
     let owner = builder.service.get_service::<AllCycleOwner>().await;
     assert!(owner.all.is_empty());
     builder.service.check_dependency_cycles();
+}
+
+#[tokio::test]
+async fn keys_can_register_the_same_implementation_with_different_lifetimes() {
+    let mut builder = ApplicationBuilder::new("IndependentKeyedRegistrations");
+    let root = &mut builder.service;
+    root.add_keyed_singleton_as::<dyn Identified, CounterService>("global", |service| service);
+    root.add_keyed_scope_as::<dyn Identified, CounterService>("local", |service| service);
+    let child = root.create_scope();
+    let global = root.get_keyed_service::<dyn Identified>("global").await.identity();
+    let local = root.get_keyed_service::<dyn Identified>("local").await.identity();
+    assert_ne!(global, local);
+    assert_eq!(global, child.get_keyed_service::<dyn Identified>("global").await.identity());
+    assert_eq!(local, root.get_keyed_service::<dyn Identified>("local").await.identity());
+    assert_ne!(local, child.get_keyed_service::<dyn Identified>("local").await.identity());
+    assert!(!root.contains_service::<CounterService>());
 }

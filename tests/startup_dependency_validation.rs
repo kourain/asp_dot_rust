@@ -16,10 +16,6 @@ use asp_dot_rust::{
     middleware::{Middleware, MiddlewareNext},
     services::routing::RoutingService,
 };
-use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpStream,
-};
 
 static RESOLUTIONS: AtomicUsize = AtomicUsize::new(0);
 
@@ -74,8 +70,18 @@ mod request_controller {
     }
 }
 
-#[derive(DependencyInjectableService)]
 struct MissingService;
+
+#[async_trait::async_trait]
+impl DependencyInjectableService for MissingService {
+    async fn inject(_: &asp_dot_rust::services::service_provider::ServiceProviderScope) -> Self {
+        Self
+    }
+
+    fn forgot_register_message() -> String {
+        "Register MissingService with the application builder.".to_owned()
+    }
+}
 
 #[derive(DependencyInjectableService)]
 struct IntermediateService {
@@ -240,29 +246,36 @@ async fn registered_service_reports_the_full_path_to_a_missing_service() {
         error.contains("IntermediateService -> service startup_dependency_validation::MissingService is not registered"),
         "{error}"
     );
+    assert!(error.contains(&MissingService::forgot_register_message()), "{error}");
 }
 
 #[tokio::test]
 async fn middleware_constructor_dependencies_are_validated() {
-    let mut app = ApplicationBuilder::new("middleware_constructor_dependency").build();
+    let mut builder = ApplicationBuilder::new("middleware_constructor_dependency");
+    builder.service.add_singleton::<ResolutionProbe>();
+    builder.service.add_singleton::<MissingService>();
+    builder.configuration.insert::<OptionalRequestConfiguration>(|_| {});
+    builder.configuration.insert::<RequiredRequestConfiguration>(|_| {});
+    builder.configuration.insert::<ReloadableRequestConfiguration>(|_| {});
+    builder.configuration.insert::<AliasRequestConfiguration>(|_| {});
+    let mut app = builder.build();
     app.add_middleware::<RequestMiddleware>();
     let error = startup_error(app).await;
-    let expected = format!("Service {} not registered", type_name::<ConstructorService>());
+    let expected = format!("Service {} not found in scope", type_name::<ConstructorService>());
     assert!(error.contains(&expected), "{error}");
 }
 
 #[tokio::test]
-async fn swagger_without_registration_names_the_required_builder_call() {
+async fn swagger_without_registration_reports_the_missing_service() {
     let mut app = ApplicationBuilder::new("unregistered_swagger").build();
     app.use_swagger();
     let error = startup_error(app).await;
-    assert!(error.contains("OpenApiService"), "{error}");
-    assert!(error.contains("builder.add_swagger_gen()"), "{error}");
+    assert!(error.contains("OpenApiService not found in scope"), "{error}");
 }
 
 #[tokio::test]
-#[should_panic(expected = "middleware factory was called")]
-async fn middleware_request_dependencies_do_not_block_construction() {
+#[should_panic(expected = "ResolutionProbe is not registered")]
+async fn middleware_request_dependencies_are_checked_before_construction() {
     let mut app = ApplicationBuilder::new("middleware_factory_dependency").build();
     app.add_middleware_factory(|_| -> RequestMiddleware { panic!("middleware factory was called") });
     tokio::time::timeout(Duration::from_secs(5), app.run()).await.expect("application should reach its middleware factory");
@@ -301,7 +314,7 @@ async fn hosted_service_is_validated_before_it_is_spawned() {
     let mut builder = ApplicationBuilder::new("hosted_dependency");
     builder.add_hosted_service::<HostedWorker>();
     let error = startup_error(builder.build()).await;
-    let expected = format!("Service {} not registered", type_name::<MissingService>());
+    let expected = format!("Service {} not found in scope", type_name::<MissingService>());
     assert!(error.contains(&expected), "{error}");
 }
 
@@ -323,17 +336,18 @@ async fn startup_dependencies_are_isolated_by_application() {
 }
 
 #[tokio::test]
-async fn request_injection_checks_all_registrations_before_resolving_arguments() {
+async fn startup_checks_request_registrations_before_resolving_arguments() {
     for (with_middleware, missing) in [false, true]
         .into_iter()
         .flat_map(|with_middleware| ["service", "optional", "required", "reload", "alias"].map(|missing| (with_middleware, missing)))
     {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        drop(listener);
-
         let mut builder = ApplicationBuilder::new("request_registration_check");
-        builder.add_controllers().with_loopback_ip().with_http_port(port);
+        if !with_middleware {
+            builder.add_controllers();
+            if missing != "service" {
+                builder.service.add_singleton::<IntermediateService>();
+            }
+        }
         builder.service.add_transient::<ResolutionProbe>();
         builder.service.add_singleton::<ConstructorService>();
         if missing != "service" {
@@ -359,25 +373,9 @@ async fn request_injection_checks_all_registrations_before_resolving_arguments()
         if with_middleware {
             app.add_middleware::<RequestMiddleware>();
         }
-        let task = tokio::spawn(app.run());
-        let mut stream = tokio::time::timeout(Duration::from_secs(5), async {
-            loop {
-                if let Result::Ok(stream) = TcpStream::connect(("127.0.0.1", port)).await {
-                    break stream;
-                }
-                assert!(!task.is_finished(), "request dependencies should be checked when the request is injected");
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("application should start before checking request registrations");
-        stream.write_all(b"GET /registration-check HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await.unwrap();
-        let mut response = String::new();
-        let result = tokio::time::timeout(Duration::from_secs(5), stream.read_to_string(&mut response)).await;
-        task.abort();
-        let _ = task.await;
-        result.expect("request should complete").unwrap();
-        assert!(response.starts_with("HTTP/1.1 500"), "missing {missing}, middleware={with_middleware}: {response}");
+        let error = startup_error(app).await;
+        assert!(error.contains("is not registered"), "missing {missing}, middleware={with_middleware}: {error}");
+        assert!(error.contains(if with_middleware { "RequestMiddleware ->" } else { "Controller ->" }), "{error}");
         assert_eq!(
             RESOLUTIONS.load(Ordering::SeqCst),
             0,

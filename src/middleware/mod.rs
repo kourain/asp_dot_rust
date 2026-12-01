@@ -30,6 +30,7 @@ impl MiddlewareNext {
 /// A middleware of the chain, `#[middleware]` implements it.
 #[async_trait::async_trait]
 pub trait Middleware: DependencyInjectableMiddleware + Send + Sync {
+    fn invoke_dependencies() -> Vec<crate::dependency_injection::Dependency> where Self: Sized { Vec::new() }
     async fn inject_invoke_async(&self, http_context: &mut HttpContext);
 }
 

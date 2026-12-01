@@ -14,7 +14,7 @@ pub(crate) fn derive_injectable_controller(item: TokenStream) -> TokenStream {
         return create_compiler_error(&input, "#[derive(DependencyInjectableController)] only supports structs");
     };
 
-    let ignore_missing_http_context = match get_di_flaged::<bool>(&input.attrs, DIOptions::IgnoreMissingHttpContext, DIOptions::IgnoreMissingHttpContext | DIOptions::Key) {
+    let ignore_missing_http_context = match get_di_flaged::<bool>(&input.attrs, DIOptions::IgnoreMissingHttpContext, DIOptions::IgnoreMissingHttpContext) {
         Ok(value) => value,
         Err(error) => return error,
     };
@@ -70,16 +70,16 @@ pub(crate) fn derive_injectable_controller(item: TokenStream) -> TokenStream {
     };
     let main_crate = asp_dot_rust_crate_path();
     let configuration = dependencies.configuration_binding(&main_crate);
-    let registration_check = dependencies.check_registrations(&quote! { Self });
+    let metadata = dependencies.request_metadata(&main_crate, &quote::format_ident!("constructor_dependencies"));
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     quote! {
         #[#main_crate::third_party::async_trait::async_trait]
         impl #impl_generics #main_crate::dependency_injection::DependencyInjectableController for #name #ty_generics #where_clause {
+            #metadata
             async fn inject(http_context: #main_crate::http_context::HttpContextRef) -> Self {
                 #warning
                 let service_scope = &http_context.service_provider;
                 #configuration
-                #registration_check
                 #initializer
             }
         }

@@ -23,7 +23,7 @@ pub(crate) fn expand(item: TokenStream) -> TokenStream {
             value: quote! { http_context },
             rejected_type: Some("HttpContext"),
         }),
-        options: ConstructorInjectOptions::OPTIONAL | ConstructorInjectOptions::CHECK_REGISTRATIONS,
+        options: ConstructorInjectOptions::OPTIONAL | ConstructorInjectOptions::CONTROLLER_DEPENDENCIES,
     };
     expand_constructor(&input, constructor, &main_crate).map_or_else(
         |error| error,

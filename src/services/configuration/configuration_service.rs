@@ -232,12 +232,19 @@ impl ConfigurationService {
     where
         T: Send + Sync + 'static,
     {
-        match self._inner.get(std::any::type_name::<T>()) {
-            Some(entry) => entry.downcast::<T>(),
-            None => panic!(
+        self._inner.get(std::any::type_name::<T>()).unwrap_or_else(|| {
+            panic!(
                 "Configuration of type {} was not registered, use `ConfigurationService::configure::<T>(key)`",
                 std::any::type_name::<T>()
-            ),
+            )
+        }).downcast::<T>()
+    }
+
+    pub(crate) fn registration_problem<T: Send + Sync + 'static, const REQUIRE_VALUE: bool>(&self) -> Option<&'static str> {
+        match self._inner.get(std::any::type_name::<T>()) {
+            None => Some("is not registered"),
+            Some(entry) if REQUIRE_VALUE && !entry.downcast::<T>().capture().has_value() => Some("has no value"),
+            Some(_) => None,
         }
     }
 

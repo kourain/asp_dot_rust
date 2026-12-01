@@ -26,8 +26,7 @@ async fn startup_reports_the_path_to_an_unbound_trait() {
 async fn startup_reports_the_key_of_an_unbound_keyed_trait() {
     let mut builder = ApplicationBuilder::new("StartupUnboundKeyedTrait");
     builder.service.add_singleton::<NotifierConsumer>();
-    builder.service.add_singleton::<EmailNotifier>();
-    builder.service.bind_trait::<EmailNotifier, dyn Notifier>(|service| service);
+    builder.service.add_singleton_as::<dyn Notifier, EmailNotifier>(|service| service);
 
     let error = startup_error(builder.build()).await;
     assert!(error.contains("Notifier with key \"sms\" is not bound"), "{error}");
@@ -39,5 +38,5 @@ async fn startup_rejects_a_middleware_with_an_unbound_keyed_trait() {
     app.add_middleware::<NotifierMiddleware>();
 
     let error = startup_error(app).await;
-    assert!(error.contains("not found in scope") && error.contains("with key \"sms\""), "{error}");
+    assert!(error.contains("NotifierMiddleware -> trait") && error.contains("Notifier with key \"email\" is not bound"), "{error}");
 }

@@ -18,6 +18,7 @@ use std::{
 pub struct RoutingServiceBuilder {
     _router: Router<HashMap<http::Method, Arc<Route>>>,
     pub(crate) _registered_controllers: HashSet<TypeId>,
+    pub(crate) dependencies: HashMap<&'static str, fn() -> Vec<crate::dependency_injection::Dependency>>,
     /// Flat list of operations for OpenAPI generation.
     _operations: Vec<RegisteredOperation>,
 }
@@ -39,6 +40,7 @@ impl RoutingServiceBuilder {
     where
         T: DependencyInjectableController + Controller,
     {
+        self.dependencies.insert(std::any::type_name::<T>(), T::constructor_dependencies);
         if !self._registered_controllers.insert(TypeId::of::<T>()) {
             panic!("Registered Controller {} twice", std::any::type_name::<T>());
         }
@@ -68,6 +70,7 @@ impl RoutingServiceBuilder {
     where
         T: DependencyInjectableController + Controller,
     {
+        self.dependencies.insert(std::any::type_name::<T>(), T::constructor_dependencies);
         let route = Self::join_route(root_route, action.route);
         let action_name = action.action_name;
         let controller_name: &'static str = std::any::type_name::<T>().rsplit("::").next().unwrap_or(std::any::type_name::<T>());
