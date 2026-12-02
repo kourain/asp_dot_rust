@@ -13,7 +13,7 @@ controllers.
 | Container | `ServiceProviderScope` | Holds every registered service and resolves them by type. Exposed as the public `service` field on `ApplicationBuilder`. |
 | Injectable service | `#[inject]` on an `impl` block | Marks a type as constructible by the container and records its dependency edges for cycle detection. |
 | Injectable controller | `#[controller_inject]` on an `impl` block or `#[derive(DependencyInjectableController)]` on a struct | Injects request dependencies and can provide an `HttpContextRef`. |
-| Lifetime | `ServiceType::{Singleton, Scope, Transient}` | Controls how long a resolved instance is reused. |
+| Lifetime | `ServiceType::{Singleton, Scoped, Transient}` | Controls how long a resolved instance is reused. |
 
 ## Registering a service
 
@@ -41,16 +41,16 @@ let mut builder = ApplicationBuilder::new("MyApp");
 builder.service.add_singleton::<ExService>();
 ```
 
-`add_singleton`, `add_scope`, and `add_transient` only register the type;
+`add_singleton`, `add_scoped`, and `add_transient` only register the type;
 construction is lazy and happens the first time the service is resolved via
 `get_service::<T>()`.
 
 ## Service lifetimes
 
-- **Singleton** — one instance for the entire application. Built once, on
-  first use, and reused by every subsequent `get_service::<T>()` call and by
-  every scope, including scopes created with `create_scope()`.
-- **Scope** — one instance per `ServiceProviderScope`. Reused for every
+- **Singleton** — one instance per registration. The first scope to resolve it
+  supplies the constructor's dependencies. Every scope inheriting that registration
+  receives the same `Arc`, including the parent when a child initializes it first.
+- **Scoped** — one instance per `ServiceProviderScope`. Reused for every
   `get_service::<T>()` call within the same scope, but `create_scope()`
   produces a fresh, uninitialized instance for the new scope. This is the
   lifetime typically used for per-request state (a new scope is created for
@@ -62,9 +62,17 @@ construction is lazy and happens the first time the service is resolved via
 
 ```rust
 builder.service.add_singleton::<ExService>(); // one for the whole app
-builder.service.add_scope::<RequestIdService>();      // one per request
+builder.service.add_scoped::<RequestIdService>();      // one per request
 builder.service.add_transient::<RandomIdGenerator>(); // new value every call
 ```
+
+`add_instance(value, ServiceType::Scoped)` makes the supplied `Arc` available only
+in the scope receiving the call, including the root. `add_instance(value, ServiceType::Singleton)`
+shares the supplied `Arc` with descendants created from that scope after registration.
+Each child takes a snapshot of the registrations in its parent. A child can supply
+its own instance for an inherited concrete registration. Its parent and siblings
+keep their original registration. A second concrete instance of the same type in
+the same scope is rejected.
 
 ## Injecting dependencies into another service
 
@@ -89,7 +97,7 @@ impl Ex2Service {
 ```
 
 Both `ExService` and `Ex2Service` must be registered
-(`add_singleton`/`add_scope`/`add_transient`) before `Ex2Service` is
+(`add_singleton`/`add_scoped`/`add_transient`) before `Ex2Service` is
 resolved, or `get_service` panics with `Service <name> not found in scope`.
 
 ### Shortcut: `#[derive(DependencyInjectableService)]`
@@ -307,7 +315,7 @@ without a binding is reported as `... -> trait <name> is not bound`.
 
 ## Scoped dependencies in long-lived services
 
-Cycle errors take precedence over lifetime errors during service graph validation. A transient may depend on a scoped service when resolved within a child scope. Resolving a scoped service directly or through a transient from the root provider panics. Use `create_scope()` for these resolutions.
+Cycle errors take precedence over lifetime errors during service graph validation. A transient may depend on a scoped service when resolved within a child scope. Resolving a constructor-registered scoped service directly or through a transient from the root provider panics. Use `create_scope()` for these resolutions. The root can resolve an instance explicitly supplied to it with `add_instance(value, ServiceType::Scoped)`.
 
 A singleton cannot inject a scoped service, including through a transient, keyed binding or collection. Otherwise the singleton would keep the instance from whichever request initialized it first. Both startup validation and `check_dependency_cycles()` reject these paths for constructors with declared DI metadata. When using a provider directly, validate registrations before the first resolution.
 
@@ -353,13 +361,13 @@ For a trait dependency, use `DependencyEdge::trait_service::<dyn Mailer>(Some("e
 `app.run().await` performs these steps in order:
 
 1. **Load configuration and build routing.** The app loads configuration values, compiles the routes and stores the routing service in the provider.
-2. **Validate registered services.** The validator follows constructor dependencies declared by the service injection macros for services registered in this app. It checks service and configuration registrations and reports the dependency path for missing registrations or cycles such as `A -> B -> A`. All configuration wrappers require a registration. `CfgRequire<T>` also requires a value.
-3. **Validate request dependencies.** The validator checks dependencies declared by the constructors of registered controllers and by `invoke_async` on middleware in this app's pipeline. This includes middleware added through a factory. A missing dependency stops startup before the first middleware factory runs. The DI macros supply this metadata. Controller metadata comes from `T::dependencies().constructor`; middleware request metadata comes from `T::dependencies().inject_call`.
-4. **Construct middleware and hosted services.** The app builds the middleware pipeline, creates and starts hosted services, then opens the HTTP listener. Middleware and hosted-service constructors resolve their arguments during construction and report missing dependencies there.
+2. **Validate registered services.** For each registered service, the validator reads constructor dependencies from `DependencyInjectableService::dependencies()`. A handwritten implementation or an injection macro supplies this metadata. It checks service and configuration registrations and reports the dependency path for missing registrations or cycles such as `A -> B -> A`. All configuration wrappers require a registration. `CfgRequire<T>` also requires a value. Once all registrations pass cycle detection, the validator rejects any singleton constructor path that reaches a scoped registration.
+3. **Validate controller and middleware dependencies.** The validator checks dependencies declared by the constructors of registered controllers and by `invoke_async` on middleware in this app's pipeline. This includes middleware added through a factory. A missing dependency stops startup before the first middleware factory runs. For middleware added with `add_middleware`, the validator also checks its declared constructor dependencies and reports the path to any scoped service it would capture. `add_middleware_factory` supplies its own instance, so only invocation dependencies apply to that registration. Controller metadata comes from `T::dependencies().constructor`; middleware request metadata comes from `T::dependencies().inject_call`.
+4. **Construct middleware and hosted services.** The app builds the middleware pipeline, creates and starts hosted services, then opens the HTTP listener. Middleware and hosted-service constructors resolve services according to the [root provider lifetime rules](#scoped-dependencies-in-long-lived-services). Hosted-service construction and lookups omitted from metadata can still fail at this stage.
 
-When the validator finds a missing concrete service(struct register) in step 2 or 3, the error includes the dependency path and the message returned by that service's `DependencyInjectableService::forgot_register_message()`. Override this method to tell callers how to register the service.
+When the validator finds a missing service registered by struct type in step 2 or 3, the error includes the dependency path and the message returned by that service's `DependencyInjectableService::forgot_register_message()`. Override this method to tell callers how to register the service.
 
-Calling `ServiceProviderScope::check_dependency_cycles()` directly checks the registered service graph. The full startup path also validates loaded configuration and the request dependencies in step 3.
+Calling `ServiceProviderScope::check_dependency_cycles()` directly checks the registered service graph. The full startup path also validates loaded configuration and the controller and middleware dependencies in step 3.
 
 ## Known limitations (What not work)
 
@@ -376,14 +384,15 @@ Calling `ServiceProviderScope::check_dependency_cycles()` directly checks the re
 | Method | On | Description |
 | ------ | -- | ----------- |
 | `add_singleton::<T>()` | `ServiceProviderScope` | Register `T` with `Singleton` lifetime. |
-| `add_scope::<T>()` | `ServiceProviderScope` | Register `T` with `Scope` lifetime. |
+| `add_scoped::<T>()` | `ServiceProviderScope` | Register `T` with `Scoped` lifetime. |
 | `add_transient::<T>()` | `ServiceProviderScope` | Register `T` with `Transient` lifetime. |
-| `add_instance::<T>(Arc<T>, ServiceType)` | `ServiceProviderScope` | Register a pre-built instance. Panics if `ServiceType::Transient` is used. |
+| `add_instance::<T>(Arc<T>, ServiceType)` | `ServiceProviderScope` | Supply a local scoped instance or a singleton inherited by new descendants. A transient lifetime panics. |
 | `get_service::<T>()` | `ServiceProviderScope` | Resolve the last unkeyed trait registration, then fall back to the concrete registration. Panics if both are absent. |
 | `contains_service::<T>()` | `ServiceProviderScope` | Check whether `T` is registered. |
-| `create_scope()` | `ServiceProviderScope` | Create a new scope that shares Singletons but gets fresh Scope/Transient instances. |
-| `add_singleton_as::<dyn Trait, T>(cast)` | `ServiceProviderScope` | Register an independent singleton for the trait. Use `add_scope_as` or `add_transient_as` for other lifetimes. |
+| `create_scope()` | `ServiceProviderScope` | Create a new scope that shares Singletons but gets fresh Scoped/Transient instances. |
+| `add_singleton_as::<dyn Trait, T>(cast)` | `ServiceProviderScope` | Register an independent singleton for the trait. Use `add_scoped_as` or `add_transient_as` for other lifetimes. |
 | `add_keyed_singleton_as::<dyn Trait, T>(key, cast)` | `ServiceProviderScope` | Same as `add_singleton_as`, under a key. |
+| `add_keyed_scoped_as::<dyn Trait, T>(key, cast)` | `ServiceProviderScope` | Register a keyed trait binding with one instance per child scope. |
 | `get_service::<dyn Trait>()` | `ServiceProviderScope` | Resolve the last non-keyed binding as `Serv<dyn Trait>`. Panics if there is none. |
 | `get_keyed_service::<dyn Trait>(key)` | `ServiceProviderScope` | Resolve the last binding under `key`. Panics if there is none. |
 | `get_services::<dyn Trait>()` | `ServiceProviderScope` | Resolve all non-keyed bindings in registration order as `Servs<dyn Trait>`. |

@@ -1,30 +1,25 @@
 use super::ServiceProviderScope;
-use crate::dependency_injection::DependencyInjectableService;
-use std::{
-    any::Any,
-    sync::Arc,
-};
+use crate::{ArcAny, dependency_injection::DependencyInjectableService};
+use std::sync::Arc;
 use tokio::sync::OnceCell;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ServiceType {
     Singleton,
-    Scope,
+    Scoped,
     Transient,
 }
 
-type Erased = Arc<dyn Any + Send + Sync>;
-
 #[async_trait::async_trait]
 trait Factory: Send + Sync {
-    async fn create(&self, scope: &ServiceProviderScope) -> Erased;
+    async fn create(&self, scope: &ServiceProviderScope) -> ArcAny;
 }
 
 struct CastFactory<I: ?Sized, T>(fn(Arc<T>) -> Arc<I>);
 
 #[async_trait::async_trait]
 impl<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService> Factory for CastFactory<I, T> {
-    async fn create(&self, scope: &ServiceProviderScope) -> Erased {
+    async fn create(&self, scope: &ServiceProviderScope) -> ArcAny {
         Arc::new((self.0)(Arc::new(T::inject(scope).await)))
     }
 }
@@ -33,7 +28,7 @@ pub(crate) struct ServiceInstance {
     pub concrete_name: &'static str,
     pub dependencies: fn() -> crate::dependency_injection::Dependency,
     pub service_type: ServiceType,
-    pub instance: Arc<OnceCell<Erased>>,
+    pub instance: Arc<OnceCell<ArcAny>>,
     factory: Arc<dyn Factory>,
 }
 
@@ -52,7 +47,7 @@ impl ServiceInstance {
         let value = match self.service_type {
             ServiceType::Transient => self.factory.create(scope).await,
             ServiceType::Singleton => self.instance.get_or_init(|| self.factory.create(scope)).await.clone(),
-            ServiceType::Scope => {
+            ServiceType::Scoped => {
                 if !scope.is_child_scope {
                     panic!("Cannot resolve scoped service {} from the root provider", self.concrete_name);
                 }

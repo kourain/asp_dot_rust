@@ -11,11 +11,30 @@ impl ServiceProviderScope {
         Validator::new(self, None).registered_services();
     }
 
-    pub(crate) fn validate_startup_dependencies(&self, configuration: &ConfigurationService, request_dependencies: impl Iterator<Item = (&'static str, fn() -> Vec<DependencyEdge>)>) {
+    pub(crate) fn validate_startup_dependencies(
+        &self,
+        configuration: &ConfigurationService,
+        controllers: impl Iterator<Item = (&'static str, fn() -> Vec<DependencyEdge>)>,
+        middleware: impl Iterator<Item = (&'static str, super::Dependency)>,
+    ) {
         let mut validator = Validator::new(self, Some(configuration));
+        // Validate the service graph once and remember which services reach a scoped registration.
         validator.registered_services();
-        for (name, dependencies) in request_dependencies {
+
+        // Controllers resolve dependencies per request, so scoped services are valid here.
+        // Only the controller's direct requirements still need checking.
+        for (name, dependencies) in controllers {
             validator.dependencies(name, &dependencies(), false);
+        }
+        for (name, dependencies) in middleware {
+            // Call arguments are resolved per request, just like controller dependencies.
+            validator.dependencies(name, &dependencies.inject_call, false);
+
+            // The pipeline reuses this middleware across requests. A constructor dependency
+            // that holds a scoped service, even indirectly, would outlive its request scope.
+            if let Some(child) = validator.dependencies(name, &dependencies.constructor, true) {
+                validator.captive_dependency(name, child);
+            }
         }
     }
 }
@@ -47,32 +66,37 @@ impl<'a> Validator<'a> {
 
     fn registered_services(&mut self) {
         for id in 0..self.scope.registrations.len() {
-            self.service(id);
+            self.validate_and_check_for_scoped_service(id);
         }
         // Check lifetimes after every component has passed cycle detection.
         for (id, registration) in self.scope.registrations.iter().enumerate() {
             if registration.service_type == ServiceType::Singleton
-                && let Visit::Done { next_on_scoped_path: Some(mut child) } = self.visits[id]
+                && let Visit::Done { next_on_scoped_path: Some(child) } = self.visits[id]
             {
-                let mut path = vec![registration.concrete_name];
-                loop {
-                    let dependency = &self.scope.registrations[child];
-                    path.push(dependency.concrete_name);
-                    if dependency.service_type == ServiceType::Scope {
-                        break;
-                    }
-                    let Visit::Done { next_on_scoped_path: Some(next) } = self.visits[child] else { unreachable!() };
-                    child = next;
-                }
-                panic!("Captive dependency: {}", path.join(" -> "));
+                self.captive_dependency(registration.concrete_name, child);
             }
         }
     }
 
-    /// Returns whether this registration is scoped or reaches a scoped registration.
-    fn service(&mut self, id: usize) -> bool {
+    fn captive_dependency(&self, owner: &'static str, mut child: usize) -> ! {
+        let mut path = vec![owner];
+        loop {
+            let dependency = &self.scope.registrations[child];
+            path.push(dependency.concrete_name);
+            if dependency.service_type == ServiceType::Scoped {
+                break;
+            }
+            let Visit::Done { next_on_scoped_path: Some(next) } = self.visits[child] else { unreachable!() };
+            child = next;
+        }
+        panic!("Captive dependency: {}", path.join(" -> "));
+    }
+
+    /// Validates the constructor graph and returns true if it contains a scoped service,
+    /// including the registration itself.
+    fn validate_and_check_for_scoped_service(&mut self, id: usize) -> bool {
         let registration = &self.scope.registrations[id];
-        let scoped = registration.service_type == ServiceType::Scope;
+        let scoped = registration.service_type == ServiceType::Scoped;
         match self.visits[id] {
             Visit::Done { next_on_scoped_path } => return scoped || next_on_scoped_path.is_some(),
             Visit::Visiting => panic!("Found circular dependency: {} -> {}", self.path.join(" -> "), registration.concrete_name),
@@ -88,6 +112,8 @@ impl<'a> Validator<'a> {
         scoped || next_on_scoped_path.is_some()
     }
 
+    /// Checks the owner's declared requirements. With `follow_services` enabled, also returns
+    /// the first direct dependency that is scoped or has a scoped service in its constructor chain.
     fn dependencies(&mut self, name: &'static str, dependencies: &[DependencyEdge], follow_services: bool) -> Option<usize> {
         let mut next_on_scoped_path = None;
         self.path.push(name);
@@ -98,7 +124,7 @@ impl<'a> Validator<'a> {
                     name,
                     forgot_register_message,
                 } => match self.scope.registration_id(&id) {
-                    Some(registration) if follow_services && self.service(registration) => {
+                    Some(registration) if follow_services && self.validate_and_check_for_scoped_service(registration) => {
                         next_on_scoped_path.get_or_insert(registration);
                     }
                     Some(_) => {}
@@ -115,12 +141,12 @@ impl<'a> Validator<'a> {
                     let ids = self.scope.select_bindings(&trait_id, key);
                     if all {
                         for &id in ids {
-                            if self.service(id) {
+                            if self.validate_and_check_for_scoped_service(id) {
                                 next_on_scoped_path.get_or_insert(id);
                             }
                         }
                     } else if let Some(&id) = ids.last() {
-                        if follow_services && self.service(id) {
+                        if follow_services && self.validate_and_check_for_scoped_service(id) {
                             next_on_scoped_path.get_or_insert(id);
                         }
                     } else {

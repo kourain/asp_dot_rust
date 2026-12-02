@@ -1,4 +1,4 @@
-use crate::{services::routing::ResolvedRoute, utils::ReadOnly};
+use crate::{services::routing::ResolvedRoute, utils::ReadOnlyInternal};
 use http::{HeaderMap, Uri};
 use hyper::body::Incoming;
 use std::sync::Arc;
@@ -8,7 +8,7 @@ use super::request_body::RequestBody;
 
 pub struct HttpRequest {
     pub connection_id: Arc<Ulid>,
-    pub request_id: ReadOnly<Ulid>,
+    pub request_id: ReadOnlyInternal<Ulid>,
     pub http_version: http::Version,
     pub keep_alive: bool,
     pub method: http::Method,
@@ -35,7 +35,7 @@ impl HttpRequest {
         let (part, body) = http.into_parts();
         Self {
             connection_id,
-            request_id: ReadOnly::new(Ulid::generate()),
+            request_id: ReadOnlyInternal::new(Ulid::generate()),
             method: part.method,
             uri: part.uri,
             http_version: part.version,

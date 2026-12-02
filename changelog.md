@@ -9,6 +9,16 @@
 - Keyed services: `add_keyed_singleton_as` and `#[di(key = "...")]` on a `Serv<dyn Trait>` or `Servs<dyn Trait>` field or parameter. Keyed and non-keyed bindings are separate.
 - Startup dependency validation follows trait bindings, keys and `Servs`. A `Serv<dyn Trait>` without a binding is reported as an unbound trait.
 
+### Unreleased Breaking Change
+
+| Old | New | Note |
+| --- | --- | --- |
+| `ServiceType::Scope`, `add_scope`, `add_scope_as`, `add_keyed_scope_as` | `ServiceType::Scoped`, `add_scoped`, `add_scoped_as`, `add_keyed_scoped_as` | Update scoped lifetime registrations and matches on `ServiceType`. |
+| Manual `DependencyInjectableService` implementations could omit dependency metadata. | Every implementation must define `fn dependencies() -> Dependency`. | Declare all constructor dependencies. Use `Dependency::default()` for a service with none. |
+| The root provider could resolve scoped services. | Resolving a scoped service from the root panics, including through a transient. | Resolve it from a child scope created with `create_scope()`. |
+| A singleton could capture a scoped service. | Startup rejects direct and transitive singleton-to-scoped constructor paths. | Acquire a child scope per operation when scoped work is needed. |
+| The hidden metadata API exposed `ServiceDependencies` and a `Dependency` enum. | `ServiceDependencies` was removed. `Dependency` is a struct with `constructor` and `inject_call` lists of `DependencyEdge`. | Update manual metadata declarations and consumers. |
+
 ## 0.2.12
 
 ### 0.2.12 New

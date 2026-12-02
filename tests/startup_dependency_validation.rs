@@ -284,7 +284,7 @@ async fn middleware_constructor_dependencies_are_validated() {
     let mut app = builder.build();
     app.add_middleware::<RequestMiddleware>();
     let error = startup_error(app).await;
-    let expected = format!("Service {} not found in scope", type_name::<ConstructorService>());
+    let expected = format!("RequestMiddleware -> service {} is not registered", type_name::<ConstructorService>());
     assert!(error.contains(&expected), "{error}");
 }
 
@@ -293,7 +293,7 @@ async fn swagger_without_registration_reports_the_missing_service() {
     let mut app = ApplicationBuilder::new("unregistered_swagger").build();
     app.use_swagger();
     let error = startup_error(app).await;
-    assert!(error.contains("OpenApiService not found in scope"), "{error}");
+    assert!(error.contains("OpenApiService is not registered"), "{error}");
 }
 
 #[tokio::test]
@@ -311,7 +311,7 @@ async fn every_configuration_wrapper_requires_registration_at_startup() {
         app.add_middleware::<M>();
 
         let error = startup_error(app).await;
-        let expected = format!("Configuration of type {} was not registered", type_name::<StartupConfiguration>());
+        let expected = format!("configuration {} is not registered", type_name::<StartupConfiguration>());
         assert!(error.contains(&expected), "{error}");
     }
 
@@ -415,7 +415,7 @@ struct SingletonHolder {
 #[should_panic(expected = "Captive dependency")]
 async fn cycle_check_rejects_scoped_dependency_through_previously_visited_transient() {
     let mut builder = ApplicationBuilder::new("captive_graph");
-    builder.service.add_scope::<MissingService>();
+    builder.service.add_scoped::<MissingService>();
     builder.service.add_transient::<IntermediateService>();
     builder.service.add_singleton::<SingletonHolder>();
     builder.service.check_dependency_cycles();
@@ -424,7 +424,7 @@ async fn cycle_check_rejects_scoped_dependency_through_previously_visited_transi
 #[tokio::test]
 async fn startup_rejects_singleton_with_scoped_dependency_before_serving_requests() {
     let mut builder = ApplicationBuilder::new("captive_resolution");
-    builder.service.add_scope::<MissingService>();
+    builder.service.add_scoped::<MissingService>();
     builder.service.add_singleton::<IntermediateService>();
     let error = startup_error(builder.build()).await;
     assert!(error.contains("Captive dependency") && error.contains("IntermediateService") && error.contains("MissingService"), "{error}");
@@ -433,7 +433,7 @@ async fn startup_rejects_singleton_with_scoped_dependency_before_serving_request
 #[tokio::test]
 async fn hosted_service_cannot_capture_scoped_dependency() {
     let mut builder = ApplicationBuilder::new("captive_hosted_service");
-    builder.service.add_scope::<MissingService>();
+    builder.service.add_scoped::<MissingService>();
     builder.add_hosted_service::<HostedWorker>();
     let error = startup_error(builder.build()).await;
     assert!(error.contains("from the root provider") && error.contains("MissingService"), "{error}");
@@ -442,9 +442,9 @@ async fn hosted_service_cannot_capture_scoped_dependency() {
 #[tokio::test]
 async fn middleware_constructor_cannot_capture_scoped_dependency() {
     let mut builder = ApplicationBuilder::new("captive_middleware");
-    builder.service.add_scope::<ConstructorService>();
-    builder.service.add_scope::<ResolutionProbe>();
-    builder.service.add_scope::<MissingService>();
+    builder.service.add_scoped::<ConstructorService>();
+    builder.service.add_scoped::<ResolutionProbe>();
+    builder.service.add_scoped::<MissingService>();
     builder.configuration.insert::<OptionalRequestConfiguration>(|_| {});
     builder.configuration.insert::<RequiredRequestConfiguration>(|_| {});
     builder.configuration.insert::<ReloadableRequestConfiguration>(|_| {});
@@ -452,7 +452,7 @@ async fn middleware_constructor_cannot_capture_scoped_dependency() {
     let mut app = builder.build();
     app.add_middleware::<RequestMiddleware>();
     let error = startup_error(app).await;
-    assert!(error.contains("from the root provider") && error.contains("ConstructorService"), "{error}");
+    assert!(error.contains(&format!("{} -> {}", type_name::<RequestMiddleware>(), type_name::<ConstructorService>())), "{error}");
 }
 
 struct ManualA;
@@ -504,7 +504,7 @@ fn handwritten_services_report_cycles_from_trait_metadata() {
 fn handwritten_service_metadata_is_used_for_lifetime_validation() {
     let mut builder = ApplicationBuilder::new("manual_lifetime");
     // Use a leaf registration for B so this graph has a lifetime error but no cycle.
-    builder.service.add_scope_as::<ManualB, MissingService>(|_| std::sync::Arc::new(ManualB));
+    builder.service.add_scoped_as::<ManualB, MissingService>(|_| std::sync::Arc::new(ManualB));
     builder.service.add_singleton::<ManualA>();
     builder.service.check_dependency_cycles();
 }

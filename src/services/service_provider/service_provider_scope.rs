@@ -1,5 +1,8 @@
 use super::{ServiceInstance, ServiceType};
-use crate::dependency_injection::{DependencyInjectableService, Serv, Servs};
+use crate::{
+    ArcAny,
+    dependency_injection::{DependencyInjectableService, Serv, Servs},
+};
 use std::{
     any::{TypeId, type_name},
     collections::HashMap,
@@ -43,14 +46,14 @@ impl ServiceProviderScope {
         self.registrations.push(ServiceInstance::new(lifetime, cast));
     }
 
-    pub fn add_scope<T: DependencyInjectableService>(&mut self) {
-        self.add_struct::<T>(ServiceType::Scope);
+    pub fn add_scoped<T: DependencyInjectableService>(&mut self) {
+        self.add_struct::<T>(ServiceType::Scoped);
     }
-    pub fn add_scope_as<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(&mut self, cast: fn(Arc<T>) -> Arc<I>) {
-        self.add_trait(None, ServiceType::Scope, cast);
+    pub fn add_scoped_as<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(&mut self, cast: fn(Arc<T>) -> Arc<I>) {
+        self.add_trait(None, ServiceType::Scoped, cast);
     }
-    pub fn add_keyed_scope_as<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(&mut self, key: impl Into<String>, cast: fn(Arc<T>) -> Arc<I>) {
-        self.add_trait(Some(key.into()), ServiceType::Scope, cast);
+    pub fn add_keyed_scoped_as<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(&mut self, key: impl Into<String>, cast: fn(Arc<T>) -> Arc<I>) {
+        self.add_trait(Some(key.into()), ServiceType::Scoped, cast);
     }
     pub fn add_singleton<T: DependencyInjectableService>(&mut self) {
         self.add_struct::<T>(ServiceType::Singleton);
@@ -81,7 +84,7 @@ impl ServiceProviderScope {
         let id = self.instance_map.get(&TypeId::of::<T>()).unwrap_or_else(|| panic!("{}", T::forgot_register_message()));
         let registration = &mut self.registrations[*id];
         assert!(registration.service_type != ServiceType::Transient, "Cannot store a transient service {}", type_name::<T>());
-        let value: Arc<dyn std::any::Any + Send + Sync> = Arc::new(service);
+        let value: ArcAny = Arc::new(service);
         if registration.instance.set(value.clone()).is_err() {
             registration.instance = Arc::new(OnceCell::from(value));
         }

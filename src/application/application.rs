@@ -58,7 +58,7 @@ impl Application {
         let (routing_sv, open_api_sv) = routing_builder.build();
         service_provider.store_instance(Arc::new(routing_sv));
         service_provider.store_instace_if_exist(Arc::new(open_api_sv));
-        service_provider.validate_startup_dependencies(&configuration, controllers.into_iter().chain(middleware_builder.dependencies.iter().copied()));
+        service_provider.validate_startup_dependencies(&configuration, controllers.into_iter(), middleware_builder.declared_dependencies());
         drop(configuration);
 
         let middleware_pipeline = middleware_builder.build_pipeline(&service_provider).await;

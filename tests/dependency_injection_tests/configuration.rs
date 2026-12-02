@@ -82,7 +82,7 @@ async fn inject_attribute_injects_every_configuration_wrapper() {
 async fn a_configuration_loaded_after_the_service_was_built_reaches_only_the_reload_handle() {
     let mut builder = ApplicationBuilder::new("TestDiConfigLoadedLate");
     builder.configuration.add_toml_file("tests/fixtures/app_settings.toml", false).configure::<DiSettings>("app_setting");
-    builder.service.add_scope::<OptionalConfigService>();
+    builder.service.add_scoped::<OptionalConfigService>();
     builder.service.add_singleton::<ReloadOnlyService>();
     let app = builder.build();
 

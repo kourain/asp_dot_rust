@@ -29,7 +29,7 @@ async fn transient_returns_a_new_instance_on_every_call() {
 #[tokio::test]
 async fn scope_shares_the_instance_within_one_scope_but_not_across_scopes() {
     let mut builder = ApplicationBuilder::new("TestScope");
-    builder.service.add_scope::<CounterService>();
+    builder.service.add_scoped::<CounterService>();
 
     // Two calls within the same scope must return the same instance.
     let first_scope = builder.service.create_scope();

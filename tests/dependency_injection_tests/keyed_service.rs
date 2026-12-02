@@ -38,7 +38,7 @@ async fn repeated_keyed_registrations_cache_each_binding_according_to_its_lifeti
     let mut builder = ApplicationBuilder::new("MixedKeyedLifetimes");
     let root = &mut builder.service;
     root.add_keyed_singleton_as::<dyn Identified, CounterService>("group", |service| service);
-    root.add_keyed_scope_as::<dyn Identified, CounterService>("group", |service| service);
+    root.add_keyed_scoped_as::<dyn Identified, CounterService>("group", |service| service);
     root.add_keyed_transient_as::<dyn Identified, CounterService>("group", |service| service);
     let scope = root.create_scope();
     let child = scope.create_scope();
@@ -294,7 +294,7 @@ async fn keys_can_register_the_same_implementation_with_different_lifetimes() {
     let mut builder = ApplicationBuilder::new("IndependentKeyedRegistrations");
     let root = &mut builder.service;
     root.add_keyed_singleton_as::<dyn Identified, CounterService>("global", |service| service);
-    root.add_keyed_scope_as::<dyn Identified, CounterService>("local", |service| service);
+    root.add_keyed_scoped_as::<dyn Identified, CounterService>("local", |service| service);
     let child = root.create_scope();
     let global = root.get_keyed_service::<dyn Identified>("global").await.identity();
     let first_scope = root.create_scope();

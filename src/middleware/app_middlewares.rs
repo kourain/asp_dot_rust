@@ -1,4 +1,4 @@
-use std::{any::TypeId, collections::HashSet, future::Future, pin::Pin, sync::Arc};
+use std::{future::Future, pin::Pin, sync::Arc};
 
 use crate::{
     Application,
@@ -11,33 +11,38 @@ use crate::{
 /// The factory is async so that `DependencyInjectableMiddleware::inject` can resolve services.
 type Factory = Box<dyn for<'a> Fn(&'a ServiceProviderScope, MiddlewareNext) -> Pin<Box<dyn Future<Output = MiddlewareNext> + Send + 'a>> + Send + Sync>;
 
+struct MiddlewareBuilder {
+    type_name: &'static str,
+    dependencies: fn() -> crate::dependency_injection::Dependency,
+    factory: Factory,
+}
+
 pub(crate) struct ApplicationMiddlewaresBuilder {
-    pub(crate) dependencies: Vec<(&'static str, fn() -> Vec<crate::dependency_injection::DependencyEdge>)>,
-    registered_types: HashSet<TypeId>,
-    builder: Vec<Factory>,
+    item: Vec<MiddlewareBuilder>,
 }
 impl ApplicationMiddlewaresBuilder {
     pub fn new() -> Self {
-        Self {
-            builder: Vec::new(),
-            dependencies: Vec::new(),
-            registered_types: HashSet::new(),
-        }
+        Self { item: Vec::new() }
     }
     pub fn add<M: Middleware + 'static>(&mut self, factory: Factory) {
-        if self.registered_types.insert(TypeId::of::<M>()) {
-            self.dependencies.push((std::any::type_name::<M>(), || M::dependencies().inject_call));
-        }
-        self.builder.push(factory);
+        self.item.push(MiddlewareBuilder {
+            type_name: std::any::type_name::<M>(),
+            dependencies: M::dependencies,
+            factory,
+        });
     }
+    pub(crate) fn declared_dependencies(&self) -> impl Iterator<Item = (&'static str, crate::dependency_injection::Dependency)> + '_ {
+        self.item.iter().map(|builder| (builder.type_name, (builder.dependencies)()))
+    }
+
     /// Creates the middlewares from the last to the first, so each one receives the one after it as `next`.
     /// Must complete before the HTTP server opens any port.
     pub async fn build_pipeline(self, service_scope: &ServiceProviderScope) -> MiddlewareNext {
-        LOGGER::info(format!("Building middleware pipeline {} middlewares", self.builder.len()));
+        LOGGER::info(format!("Building middleware pipeline {} middlewares", self.item.len()));
         let routing = MiddlewareNext::new(RoutingMiddleware);
         let mut root = routing;
-        for factory in self.builder.into_iter().rev() {
-            root = factory(service_scope, root).await;
+        for builder in self.item.into_iter().rev() {
+            root = (builder.factory)(service_scope, root).await;
         }
         root
     }
@@ -66,20 +71,5 @@ impl Application {
             Box::pin(async move { MiddlewareNext::new(factory(next)) })
         }));
         self
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn repeated_middleware_keeps_both_factories_and_one_dependency_list() {
-        let mut pipeline = ApplicationMiddlewaresBuilder::new();
-        for _ in 0..2 {
-            pipeline.add::<RoutingMiddleware>(Box::new(|_, next| Box::pin(async move { next })));
-        }
-        assert_eq!(pipeline.dependencies.len(), 1);
-        assert_eq!(pipeline.builder.len(), 2);
     }
 }
