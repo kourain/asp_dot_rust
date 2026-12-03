@@ -435,6 +435,9 @@ async fn query_routes_bind_body_and_are_discoverable() {
 
     let missing_type = raw_request_with_body(port, method, "/search", &length, body).await;
     assert_eq!(status_of(&missing_type), 400, "{missing_type}");
+    let parameters_only = format!("{length}Content-Type: ;charset=utf-8\r\n");
+    let response = raw_request_with_body(port, method, "/search", &parameters_only, body).await;
+    assert_eq!(status_of(&response), 400, "{response}");
     let text_headers = format!("{length}Content-Type: text/plain\r\n");
     let unsupported = raw_request_with_body(port, method, "/search", &text_headers, body).await;
     assert_eq!(status_of(&unsupported), 415, "{unsupported}");
@@ -482,6 +485,7 @@ async fn controller_validates_only_dtos_that_implement_validate() {
         ("POST", "/limited-form", form, "term=abc", 200, "abc"),
         ("POST", "/limited-form", form, "term=abcd", 422, error),
         ("POST", "/limited-body", json, r#"{"term":"abc"}"#, 200, "abc"),
+        ("POST", "/limited-body", ";charset=utf-8", r#"{"term":"abc"}"#, 200, "abc"),
         ("POST", "/limited-body", json, r#"{"term":"abcd"}"#, 422, error),
         ("POST", "/limited-body", "application/xml", "<root><term>abcd</term></root>", 422, error),
     ] {

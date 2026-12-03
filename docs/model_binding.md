@@ -103,7 +103,7 @@ fn login(&mut self, user: FromForm<String>, remember: FromForm<bool>) -> impl Ac
 | `FromBody<T>` | member `name` of the top-level JSON object, or child element `name` of the XML root element | any serde `Deserialize` type |
 | `FromForm<T>` | field `name` of `application/x-www-form-urlencoded` | any `FromParamValue` (every `FromStr` type) |
 
-- `FromBody` accepts `application/json`, `text/json`, `application/xml` and `text/xml`, JSON is assumed when the header is missing. `FromForm` accepts `application/x-www-form-urlencoded` and also a missing or empty media type. Both ignore media type parameters and compare media types case-insensitively.
+- `FromBody` accepts `application/json`, `text/json`, `application/xml` and `text/xml`. `FromForm` accepts `application/x-www-form-urlencoded`. Both ignore parameters and compare media types case-insensitively. When the media type is missing or empty (for example, `Content-Type: ;charset=utf-8`), `FromBody` assumes JSON and `FromForm` assumes URL-encoded form data.
 - A missing required field is HTTP 422. Both `FromForm<Option<U>>` and `FromBody<Option<U>>` bind a missing field as `None`. A JSON `null` also binds as `None` for an optional body field. A field of the wrong type, a body that is not an object, and a Content-Type mismatch are HTTP 422.
 - Form values are decoded like query values: `+` is a space, `%2B` is a plus, a key without `=` is an empty value (`bool` reads it as `true`) and a value that is not valid UTF-8 is HTTP 422.
 - Use `#[validate(...)]` for an individual field and `Validate` for a whole `Body<Dto>` or `Form<Dto>`.
@@ -119,7 +119,7 @@ Each field binder searches the buffered body for its argument. For many fields p
 | `String`, including aliases and qualified paths | Reads raw UTF-8 text after checking the media type. |
 | Other deserializable types | `Body` uses JSON or XML. `Form` uses form-urlencoded deserialization. |
 
-For `Body<T>`, the serde path accepts `application/json`, `text/json`, `application/xml` and `text/xml`. A missing header defaults to JSON. The raw `Body<String>` path additionally accepts `text/plain` and assumes plain text when the header is absent. For either binder, a type alias of `String` and `std::string::String` also select raw text. Call `bind_serde` explicitly to deserialize a string.
+For `Body<T>`, the serde path accepts `application/json`, `text/json`, `application/xml` and `text/xml`. A missing or empty media type defaults to JSON. The raw `Body<String>` path additionally accepts `text/plain` and assumes plain text when the media type is missing or empty. For either binder, a type alias of `String` and `std::string::String` also select raw text. Call `bind_serde` explicitly to deserialize a string.
 
 `Form<T>` accepts `application/x-www-form-urlencoded` and also attempts binding when the header is missing or the media type is empty.
 
@@ -186,7 +186,7 @@ impl UsersController {
 
 ## Errors
 
-The router writes the `BindError` message as `text/plain`. Route parameter errors return 404, body read failures return 400, and invalid query, body or form values normally return 422. For a matched HTTP `QUERY` action, the router returns 400 before binding if `Content-Type` is missing or blank. An unsupported media type reported by a binder on `QUERY` returns 415.
+The router writes the `BindError` message as `text/plain`. Route parameter errors return 404, body read failures return 400, and invalid query, body or form values normally return 422. For a matched HTTP `QUERY` action, the router returns 400 before binding if the media type is missing or empty. An unsupported media type reported by a binder on `QUERY` returns 415.
 
 ## Body buffering (multiple reads)
 

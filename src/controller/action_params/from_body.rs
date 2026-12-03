@@ -2,15 +2,15 @@ use std::fmt;
 
 use serde::de::{self, DeserializeOwned, Deserializer, IgnoredAny, MapAccess, Visitor};
 
-use crate::http_context::HttpContext;
+use crate::http_context::{HttpContext, content_type_media};
 
 use super::{
-    body_reader::{content_type_media, read_body_for_binding},
+    body_reader::read_body_for_binding,
     error::BindError,
 };
 
 /// Binds the top-level JSON member or XML child element named after the action argument.
-/// A missing Content-Type defaults to JSON. Invalid data or an unsupported media type returns HTTP 422.
+/// A missing or empty media type defaults to JSON. Invalid data or an unsupported media type returns HTTP 422.
 /// [`FromOptionBody<T>`] accepts a missing field or JSON `null`.
 ///
 /// Each occurrence of a repeated field must parse as `T`. The last value wins.
@@ -30,7 +30,7 @@ impl<T: DeserializeOwned> FromBody<T> {
 
     #[doc(hidden)]
     pub async fn bind_with_default(name: &str, http_context: &mut HttpContext, default: Option<impl FnOnce() -> T>) -> Result<(Self, bool), BindError> {
-        let media = content_type_media(&http_context.request).unwrap_or_else(|| "application/json".to_string());
+        let media = content_type_media(&http_context.request.headers).unwrap_or("application/json").to_ascii_lowercase();
         let bytes = read_body_for_binding(&mut http_context.request).await?;
         let mut value = None;
         let field = NamedField { name, value: &mut value };

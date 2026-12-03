@@ -37,8 +37,11 @@ fn is_own_path(path: &syn::Path) -> bool {
 /// Whether the attribute is the macro `name` of this crate. A path of one segment (`#[get]`) is taken as ours, a macro can not see what a name
 /// was imported from. A longer path has to start at this crate, so `#[other_crate::get(...)]` is left to the other crate.
 pub(crate) fn attr_named(attr: &Attribute, name: &str) -> bool {
-    let path = attr.path();
-    attr_name(attr).is_some_and(|ident| ident == name) && (path.segments.len() == 1 || is_own_path(path))
+    attr_path_named(attr.path(), name)
+}
+
+pub(crate) fn attr_path_named(path: &syn::Path, name: &str) -> bool {
+    path.segments.last().is_some_and(|segment| segment.ident == name) && (path.segments.len() == 1 || is_own_path(path))
 }
 
 fn alias_of(attr: &Attribute) -> Option<&'static AttrAlias> {
