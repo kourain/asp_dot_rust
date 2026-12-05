@@ -39,13 +39,17 @@ impl CorsMiddleware {
             }
 
             let allow_origin = if self.configuration.is_origin_allowed(&origin) { &origin } else { "" };
-            let route_method = self.routing_service.get_allowed_methods(http_context.request.path());
-            let route_method = self.configuration.allowed_methods.intersection(&route_method).cloned().collect::<Vec<http::Method>>();
+            let policy = &self.configuration.allowed_methods;
+            let methods = match self.routing_service.get_allowed_methods(http_context.request.path()) {
+                None => Vec::new(),
+                Some(methods) if methods.is_empty() => policy.iter().map(|m| m.as_str()).collect(),
+                Some(methods) => policy.iter().filter(|m| methods.contains(*m)).map(|m| m.as_str()).collect(),
+            };
 
             http_context.response.headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, allow_origin.parse().unwrap());
             http_context.response.headers.insert(
                 header::ACCESS_CONTROL_ALLOW_METHODS,
-                route_method.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(", ").parse().unwrap(),
+                methods.join(", ").parse().unwrap(),
             );
             http_context.response.headers.insert(
                 header::ACCESS_CONTROL_ALLOW_HEADERS,

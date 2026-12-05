@@ -392,7 +392,7 @@ async fn startup_checks_request_registrations_before_resolving_arguments() {
         assert!(app.service_provider.contains_service::<RoutingService>());
         // Startup must replace an already cached empty router with the compiled routes.
         let empty_routing = app.service_provider.get_service::<RoutingService>().await;
-        assert!(empty_routing.get_allowed_methods("/registration-check").is_empty());
+        assert!(empty_routing.get_allowed_methods("/registration-check").is_none());
         if with_middleware {
             app.add_middleware::<RequestMiddleware>();
         }

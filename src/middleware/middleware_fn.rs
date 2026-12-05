@@ -10,21 +10,6 @@ use crate::{
 
 pub type MiddlewareFnNext = dyn for<'a> Fn(&'a mut HttpContext) -> BoxFuture<'a, ()> + Send + Sync;
 
-#[doc(hidden)]
-pub trait SendEndpointCall<'a> {
-    fn call(self, ctx: &'a mut HttpContext) -> impl Future<Output = ()> + Send + 'a;
-}
-
-impl<'a, F, Fut> SendEndpointCall<'a> for F
-where
-    F: FnOnce(&'a mut HttpContext) -> Fut,
-    Fut: Future<Output = ()> + Send + 'a,
-{
-    fn call(self, ctx: &'a mut HttpContext) -> impl Future<Output = ()> + Send + 'a {
-        self(ctx)
-    }
-}
-
 // Calling a clone by value lets the future own its captures and borrow the request.
 #[doc(hidden)]
 pub trait SendMiddlewareCall<'a> {
