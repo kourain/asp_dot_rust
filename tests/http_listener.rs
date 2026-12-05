@@ -707,3 +707,29 @@ async fn start(port: u16, configure: impl FnOnce(&mut ApplicationBuilder), setup
     }
     panic!("server on port {port} did not start");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn inline_middleware_wraps_and_can_short_circuit() {
+    let port = 18769;
+    start(port, |_| {}, |app| {
+        app.Use(async |ctx, next| {
+            next(ctx).await;
+            ctx.response.headers.insert_str("x-outer", "returned");
+        });
+        let body = String::from("handled");
+        app.Use(async move |ctx, next| {
+            if ctx.request.path() == "/inline" {
+                ctx.response.status_code = http::StatusCode::OK;
+                ctx.response.body = body.as_bytes().to_vec();
+                return;
+            }
+            next(ctx).await;
+        });
+    }).await;
+
+    for (path, expected) in [("/inline", "handled"), ("/listener", "listening")] {
+        let response = raw_request(port, "GET", path, "").await;
+        assert_eq!(body_of(&response), expected);
+        assert_eq!(header_of(&response, "x-outer").as_deref(), Some("returned"));
+    }
+}

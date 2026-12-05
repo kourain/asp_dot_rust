@@ -2,8 +2,13 @@ use std::{future::Future, pin::Pin, sync::Arc};
 
 use crate::{
     Application,
+    http_context::HttpContext,
     logging::LOGGER,
-    middleware::{Middleware, MiddlewareNext, auto_route::RoutingMiddleware},
+    middleware::{
+        Middleware, MiddlewareNext,
+        auto_route::RoutingMiddleware,
+        middleware_fn::{MiddlewareFn, MiddlewareFnNext, SendMiddlewareCall},
+    },
     services::service_provider::service_provider_scope::ServiceProviderScope,
 };
 
@@ -57,5 +62,22 @@ impl Application {
             Box::pin(async move { MiddlewareNext::new(factory(next)) })
         }));
         self
+    }
+    /// Registers inline middleware. Await next(ctx) to continue down the pipeline.
+    ///
+    /// ```no_run
+    /// # async fn serve(mut app: asp_dot_rust::Application) {
+    /// app.Use(async |ctx, next| {
+    ///     next(ctx).await;
+    /// });
+    /// app.run().await;
+    /// # }
+    /// ```
+    #[allow(non_snake_case)]
+    pub fn Use<F>(&mut self, handler: F) -> &mut Self
+    where
+        F: AsyncFnOnce(&mut HttpContext, &MiddlewareFnNext) + for<'a> SendMiddlewareCall<'a> + Clone + Send + Sync + 'static,
+    {
+        self.add_middleware_factory(move |next| MiddlewareFn::new(handler.clone(), next))
     }
 }

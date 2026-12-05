@@ -4,6 +4,8 @@ pub use authorize::AuthUser;
 pub(crate) mod auto_route;
 pub(crate) mod compression;
 pub(crate) mod cors;
+pub(crate) mod middleware_fn;
+pub use middleware_fn::MiddlewareFnNext;
 pub(crate) mod rate_limit;
 pub(crate) mod request_timeout;
 pub(crate) mod static_file;
