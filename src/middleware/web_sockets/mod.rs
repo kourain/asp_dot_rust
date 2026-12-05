@@ -1,12 +1,8 @@
 mod socket;
 
 use crate::http_context::{HttpContext, HttpRequest, HttpResponse};
-use crate::{
-    Application,
-    configuration::WebSocketOptions,
-    macros::{DependencyInjectableMiddleware, middleware},
-    middleware::MiddlewareNext,
-};
+use crate::services::configuration::ConfigurationService;
+use crate::{Application, configuration::WebSocketOptions, dependency_injection::CfgRequire, middleware::MiddlewareNext};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, Version, header};
 use hyper::upgrade::OnUpgrade;
@@ -18,11 +14,9 @@ use tokio_tungstenite::tungstenite::{handshake::derive_accept_key, protocol::Web
 pub use socket::WebSocket;
 pub use tokio_tungstenite::tungstenite::{Message as WebSocketMessage, protocol::CloseFrame as WebSocketCloseFrame};
 
-#[derive(DependencyInjectableMiddleware)]
 pub struct WebSocketMiddleware {
     next: MiddlewareNext,
-    #[di(default)]
-    options: Arc<WebSocketOptions>,
+    options: CfgRequire<WebSocketOptions>,
 }
 
 fn origin_allowed(headers: &HeaderMap, allowed: &[String]) -> bool {
@@ -34,35 +28,43 @@ fn origin_allowed(headers: &HeaderMap, allowed: &[String]) -> bool {
     origins.next().is_none() && origin.to_str().is_ok_and(|value| allowed.iter().any(|origin| origin.eq_ignore_ascii_case(value)))
 }
 
-#[middleware]
-impl WebSocketMiddleware {
-    async fn invoke_async(&self, ctx: &mut HttpContext) {
-        if ctx.web_socket_handshake.is_none()
-            && let Some(handshake) = WebSocketHandshake::from_request(&mut ctx.request, &self.options)
+#[async_trait::async_trait]
+impl crate::dependency_injection::DependencyInjectableMiddleware for WebSocketMiddleware {
+    async fn inject(_service_scope: &crate::services::service_provider::service_provider_scope::ServiceProviderScope, next: MiddlewareNext) -> Self {
+        let configuration_service = _service_scope.get_service::<ConfigurationService>().await;
+        let options = if configuration_service.contains::<WebSocketOptions>() {
+            configuration_service.get::<WebSocketOptions>().capture().unwrap_or_default()
+        } else {
+            CfgRequire(Arc::new(WebSocketOptions::default()))
+        };
+        Self { next, options }
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::middleware::Middleware for WebSocketMiddleware {
+    async fn inject_invoke_async(&self, ctx: &mut HttpContext) {
+        if ctx.get_item::<WebSocketManager>(WEB_SOCKET_MANAGER_CONTEXT_KEY).is_none()
+            && let Some(manager) = WebSocketManager::from_request(&mut ctx.request, &self.options)
         {
             if !origin_allowed(&ctx.request.headers, &self.options.allowed_origins) {
                 ctx.response.status_code = StatusCode::FORBIDDEN;
                 return;
             }
-            ctx.web_socket_handshake = Some(handshake);
+            ctx.set_item(WEB_SOCKET_MANAGER_CONTEXT_KEY, manager);
         }
         self.next.next_async(ctx).await;
     }
 }
 
 impl Application {
-    pub fn use_web_sockets(&mut self) -> &mut Self {
-        self.use_web_sockets_with_options(|_| {})
+    pub fn use_web_sockets_with_options(&mut self, options: WebSocketOptions) -> &mut Self {
+        let options = Arc::new(options);
+        self.add_middleware_factory(move |next| WebSocketMiddleware { next, options: CfgRequire(options.clone()) })
     }
 
-    pub fn use_web_sockets_with_options<F>(&mut self, options: F) -> &mut Self
-    where
-        F: Fn(&mut WebSocketOptions),
-    {
-        let mut ws_option = Default::default();
-        options(&mut ws_option);
-        let options = Arc::new(ws_option);
-        self.add_middleware_factory(move |next| WebSocketMiddleware { next, options: options.clone() })
+    pub fn use_web_sockets(&mut self) -> &mut Self {
+        self.add_middleware::<WebSocketMiddleware>()
     }
 }
 
@@ -73,7 +75,10 @@ struct PendingUpgrade {
     accept_key: Option<HeaderValue>,
 }
 
-pub(crate) struct WebSocketHandshake {
+pub const WEB_SOCKET_MANAGER_CONTEXT_KEY: &str = "web_socket_manager";
+
+/// Owns the upgrade and active socket for this request.
+pub struct WebSocketManager {
     pending: Option<PendingUpgrade>,
     options: Arc<WebSocketOptions>,
     active_socket: Option<AbortHandle>,
@@ -89,7 +94,7 @@ fn tokens(headers: &HeaderMap, name: header::HeaderName) -> impl Iterator<Item =
         .filter(|token| !token.is_empty())
 }
 
-impl WebSocketHandshake {
+impl WebSocketManager {
     fn from_request(req: &mut HttpRequest, options: &Arc<WebSocketOptions>) -> Option<Self> {
         let headers = &req.headers;
         if !tokens(headers, header::SEC_WEBSOCKET_VERSION).any(|version| version == "13") {
@@ -125,7 +130,7 @@ impl WebSocketHandshake {
     }
 }
 
-impl Drop for WebSocketHandshake {
+impl Drop for WebSocketManager {
     fn drop(&mut self) {
         self.abort_socket();
     }
@@ -141,21 +146,29 @@ pub struct WebSocketAcceptContext<'a> {
 }
 
 /// The current request's WebSocket feature, analogous to HttpContext.WebSockets.
-pub struct WebSocketManager<'a>(&'a mut HttpContext);
+pub struct WebSocketManagerRef<'a> {
+    manager: Option<&'a mut WebSocketManager>,
+    headers: &'a HeaderMap,
+    response: &'a mut HttpResponse,
+}
 
 impl HttpContext {
-    pub fn web_sockets(&mut self) -> WebSocketManager<'_> {
-        WebSocketManager(self)
+    pub fn web_sockets(&mut self) -> WebSocketManagerRef<'_> {
+        WebSocketManagerRef {
+            manager: self.context_data.get_mut(WEB_SOCKET_MANAGER_CONTEXT_KEY).and_then(|item| item.downcast_mut()),
+            headers: &self.request.headers,
+            response: &mut self.response,
+        }
     }
 }
 
-impl WebSocketManager<'_> {
+impl WebSocketManagerRef<'_> {
     pub fn is_web_socket_request(&self) -> bool {
-        self.0.web_socket_handshake.is_some()
+        self.manager.is_some()
     }
 
     pub fn requested_protocols(&self) -> impl Iterator<Item = &str> {
-        tokens(&self.0.request.headers, header::SEC_WEBSOCKET_PROTOCOL)
+        tokens(self.headers, header::SEC_WEBSOCKET_PROTOCOL)
     }
 
     pub async fn accept_web_socket_async(&mut self) -> io::Result<WebSocket> {
@@ -163,14 +176,28 @@ impl WebSocketManager<'_> {
     }
 
     pub async fn accept_web_socket_with_context_async(&mut self, context: WebSocketAcceptContext<'_>) -> io::Result<WebSocket> {
-        if self.0.response.has_started() {
+        if self.response.has_started() {
             return Err(io::Error::other("HTTP response already started"));
         }
         let protocol = self.select_protocol(context.sub_protocol)?;
-        let HttpContext { web_socket_handshake, response, .. } = &mut *self.0;
-        let Some(WebSocketHandshake { options, pending, active_socket }) = web_socket_handshake.as_mut() else {
-            return Err(io::Error::other("WebSocket upgrade unavailable"));
-        };
+        let manager = self.manager.as_deref_mut().ok_or_else(|| io::Error::other("WebSocket upgrade unavailable"))?;
+        manager.accept(self.response, protocol, context).await
+    }
+
+    /// Validates the subprotocol chosen by the application against the client's offers.
+    fn select_protocol(&self, selected: Option<&str>) -> io::Result<Option<HeaderValue>> {
+        let Some(protocol) = selected else { return Ok(None) };
+        // A subprotocol uses the HTTP token grammar and is case-sensitive.
+        if header::HeaderName::from_bytes(protocol.as_bytes()).is_err() || !self.requested_protocols().any(|offered| offered == protocol) {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid or unoffered WebSocket subprotocol"));
+        }
+        HeaderValue::from_str(protocol).map(Some).map_err(io::Error::other)
+    }
+}
+
+impl WebSocketManager {
+    async fn accept(&mut self, response: &mut HttpResponse, protocol: Option<HeaderValue>, context: WebSocketAcceptContext<'_>) -> io::Result<WebSocket> {
+        let Self { options, pending, active_socket } = self;
         let keep_alive = KeepAlive {
             interval: context.keep_alive_interval.unwrap_or(options.keep_alive_interval),
             timeout: context.keep_alive_timeout.or(options.keep_alive_timeout).filter(|timeout| !timeout.is_zero()),
@@ -182,16 +209,6 @@ impl WebSocketManager<'_> {
         let (socket, abort_handle) = WebSocket::new(transport, keep_alive, config, options.close_timeout).await;
         *active_socket = Some(abort_handle);
         Ok(socket)
-    }
-
-    /// Validates the subprotocol chosen by the application against the client's offers.
-    fn select_protocol(&self, selected: Option<&str>) -> io::Result<Option<HeaderValue>> {
-        let Some(protocol) = selected else { return Ok(None) };
-        // A subprotocol uses the HTTP token grammar and is case-sensitive.
-        if header::HeaderName::from_bytes(protocol.as_bytes()).is_err() || !self.requested_protocols().any(|offered| offered == protocol) {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid or unoffered WebSocket subprotocol"));
-        }
-        HeaderValue::from_str(protocol).map(Some).map_err(io::Error::other)
     }
 
     /// Writes the handshake response: 101 with an accept key on HTTP/1.1, 200 on HTTP/2.

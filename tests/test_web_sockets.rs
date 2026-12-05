@@ -2,7 +2,7 @@ use asp_dot_rust::{
     Application, ApplicationBuilder, api_controller,
     configuration::{RequestTimeoutConfiguration, WebSocketOptions},
     controller::{ActionResult, results, route},
-    http_context::{HttpContextRef, WebSocketAcceptContext, WebSocketMessage},
+    http_context::{HttpContextRef, WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSocketAcceptContext, WebSocketManager, WebSocketMessage},
     macros::controller,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -38,40 +38,6 @@ impl SocketController {
         Self { http_context }
     }
 
-    #[route(["GET", "CONNECT"], "/ws")]
-    async fn echo(&mut self) -> impl ActionResult {
-        let mut manager = self.http_context.web_sockets();
-        if !manager.is_web_socket_request() {
-            return results::bad_request(());
-        }
-        let protocol = manager.requested_protocols().find(|p| *p == "chat").map(str::to_owned);
-        let context = WebSocketAcceptContext {
-            sub_protocol: protocol.as_deref(),
-            ..Default::default()
-        };
-        let mut socket = manager.accept_web_socket_with_context_async(context).await.unwrap();
-        assert!(manager.accept_web_socket_async().await.is_err());
-        while let Ok(Some(message)) = socket.receive_async().await {
-            if message.is_close() {
-                break;
-            }
-            if message == WebSocketMessage::text("close") {
-                socket
-                    .close_async(Some(CloseFrame {
-                        code: CloseCode::Normal,
-                        reason: "done".into(),
-                    }))
-                    .await
-                    .unwrap();
-                break;
-            }
-            if socket.send_async(message).await.is_err() {
-                break;
-            }
-        }
-        results::ok(())
-    }
-
     #[route(["GET", "CONNECT"], "/optional-protocol")]
     async fn optional_protocol(&mut self) -> impl ActionResult {
         let mut ws = self.http_context.web_sockets();
@@ -99,20 +65,36 @@ impl SocketController {
 
     #[route(["GET"], "/request-lifetime")]
     async fn request_lifetime(&mut self) -> impl ActionResult {
+        assert!(self.http_context.get_item::<WebSocketManager>(WEB_SOCKET_MANAGER_CONTEXT_KEY).is_some());
         let mut socket = self.http_context.web_sockets().accept_web_socket_async().await.unwrap();
         tokio::spawn(async move { socket.receive_async().await });
         results::ok(())
     }
 }
 
-async fn server(register: impl FnOnce(&mut Application) -> &mut Application) -> u16 {
+async fn server(configure: impl FnOnce(&mut ApplicationBuilder), register: impl FnOnce(&mut Application) -> &mut Application) -> u16 {
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let mut builder = ApplicationBuilder::new("WebSocketTest");
     builder.with_loopback_ip().with_http_port(port).add_controllers();
     builder.configuration.insert::<RequestTimeoutConfiguration>(|cfg| cfg.timeout_seconds = 1);
+    configure(&mut builder);
     let mut app = builder.build();
     app.use_request_timeout();
     register(&mut app);
+    app.map("/ws", async |ctx| {
+        let mut manager = ctx.web_sockets();
+        if !manager.is_web_socket_request() {
+            ctx.response.status_code = StatusCode::BAD_REQUEST;
+            return;
+        }
+        let mut socket = manager.accept_web_socket_async().await.unwrap();
+        assert!(manager.accept_web_socket_async().await.is_err());
+        while let Ok(Some(message)) = socket.receive_async().await {
+            if message.is_close() || socket.send_async(message).await.is_err() {
+                break;
+            }
+        }
+    });
     tokio::spawn(app.run());
     timeout(Duration::from_secs(5), async {
         while TcpStream::connect(("127.0.0.1", port)).await.is_err() {
@@ -134,16 +116,16 @@ async fn handshake(port: u16, req: Request<()>) -> Result<(WebSocketStream<TcpSt
 }
 
 #[tokio::test]
-async fn http1_subprotocol_echo_ping_and_close_survive_request_timeout() {
-    let port = server(Application::use_web_sockets).await;
-    let mut req = request(port);
-    req.headers_mut().insert(header::SEC_WEBSOCKET_PROTOCOL, "other, chat".parse().unwrap());
-    let (mut socket, response) = handshake(port, req).await.unwrap();
+async fn http1_echo_ping_and_close_survive_request_timeout() {
+    let port = server(|_| {}, |app| app.use_web_sockets_with_options(WebSocketOptions {
+        keep_alive_interval: Duration::from_secs(120),
+        ..Default::default()
+    })).await;
+    let (mut socket, response) = handshake(port, request(port)).await.unwrap();
     assert_eq!(response.status(), StatusCode::SWITCHING_PROTOCOLS);
-    assert_eq!(response.headers()[header::SEC_WEBSOCKET_PROTOCOL], "chat");
     sleep(Duration::from_millis(1100)).await;
     timeout(Duration::from_secs(5), async {
-        for message in [WebSocketMessage::text("hello"), WebSocketMessage::binary(vec![0, 255])] {
+        for message in [WebSocketMessage::text("close"), WebSocketMessage::binary(vec![255; 8193])] {
             socket.send(message.clone()).await.unwrap();
             assert_eq!(socket.next().await.unwrap().unwrap(), message);
         }
@@ -162,20 +144,29 @@ async fn http1_subprotocol_echo_ping_and_close_survive_request_timeout() {
 
 #[tokio::test]
 async fn handshake_uses_the_headers_at_the_websocket_middleware() {
-    let port = server(|app| {
-        app.Use(async |ctx, next| {
-            ctx.request.headers.remove(header::SEC_WEBSOCKET_VERSION);
-            next(ctx).await;
-        })
-        .use_web_sockets()
-    })
+    let port = server(
+        |_| {},
+        |app| {
+            app.Use(async |ctx, next| {
+                ctx.request.headers.remove(header::SEC_WEBSOCKET_VERSION);
+                next(ctx).await;
+            })
+            .use_web_sockets()
+        },
+    )
     .await;
     assert!(matches!(handshake(port, request(port)).await, Err(Error::Http(resp)) if resp.status() == StatusCode::BAD_REQUEST));
 }
 
 #[tokio::test]
 async fn middleware_is_opt_in_and_only_filters_origins_of_valid_handshakes() {
-    let port = server(|app| app.use_web_sockets_with_options(|options| options.allowed_origins = vec!["https://example.org".into()])).await;
+    let port = server(
+        |builder| {
+            builder.configuration.add_web_sockets(|options| options.allowed_origins = vec!["https://example.org".into()]);
+        },
+        Application::use_web_sockets,
+    )
+    .await;
     let mut req = request(port);
     req.headers_mut().insert(header::ORIGIN, "https://other.test".parse().unwrap());
     assert!(matches!(handshake(port, req.clone()).await, Err(Error::Http(resp)) if resp.status() == StatusCode::FORBIDDEN));
@@ -185,13 +176,13 @@ async fn middleware_is_opt_in_and_only_filters_origins_of_valid_handshakes() {
     allowed.headers_mut().insert(header::ORIGIN, "https://example.org".parse().unwrap());
     assert!(handshake(port, allowed).await.is_ok());
     assert!(handshake(port, request(port)).await.is_ok());
-    let disabled = server(|app| app).await;
+    let disabled = server(|_| {}, |app| app).await;
     assert!(matches!(handshake(disabled, request(disabled)).await, Err(Error::Http(resp)) if resp.status() == StatusCode::BAD_REQUEST));
 }
 
 #[tokio::test]
 async fn returning_from_the_action_terminates_a_socket_held_by_a_background_task() {
-    let port = server(Application::use_web_sockets).await;
+    let port = server(|_| {}, Application::use_web_sockets).await;
     let req = format!("ws://127.0.0.1:{port}/request-lifetime").into_client_request().unwrap();
     let (mut socket, _) = handshake(port, req).await.unwrap();
     assert!(matches!(timeout(Duration::from_secs(3), socket.next()).await.unwrap(), Some(Err(_)) | None));
@@ -199,7 +190,7 @@ async fn returning_from_the_action_terminates_a_socket_held_by_a_background_task
 
 #[tokio::test]
 async fn an_unoffered_subprotocol_can_be_declined_before_the_response_is_committed() {
-    let port = server(Application::use_web_sockets).await;
+    let port = server(|_| {}, Application::use_web_sockets).await;
     let req = format!("ws://127.0.0.1:{port}/optional-protocol").into_client_request().unwrap();
     let (mut socket, response) = handshake(port, req).await.unwrap();
     assert!(!response.headers().contains_key(header::SEC_WEBSOCKET_PROTOCOL));
@@ -208,8 +199,17 @@ async fn an_unoffered_subprotocol_can_be_declined_before_the_response_is_committ
 }
 
 #[tokio::test]
-async fn http2_extended_connect_uses_the_same_action_and_keeps_other_streams_available() {
-    let port = server(Application::use_web_sockets).await;
+async fn offered_subprotocol_is_returned_in_the_handshake() {
+    let port = server(|_| {}, Application::use_web_sockets).await;
+    let mut req = format!("ws://127.0.0.1:{port}/optional-protocol").into_client_request().unwrap();
+    req.headers_mut().insert(header::SEC_WEBSOCKET_PROTOCOL, "other, chat".parse().unwrap());
+    let (_, response) = handshake(port, req).await.unwrap();
+    assert_eq!(response.headers()[header::SEC_WEBSOCKET_PROTOCOL], "chat");
+}
+
+#[tokio::test]
+async fn http2_extended_connect_uses_the_same_endpoint_and_keeps_other_streams_available() {
+    let port = server(|_| {}, Application::use_web_sockets).await;
     let tcp = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
     let (mut sender, connection) = hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(tcp)).await.unwrap();
     tokio::spawn(connection);
@@ -232,15 +232,9 @@ async fn http2_extended_connect_uses_the_same_action_and_keeps_other_streams_ava
         socket.send(message.clone()).await.unwrap();
         assert_eq!(socket.next().await.unwrap().unwrap(), message);
         assert_eq!(sender.send_request(plain_get()).await.unwrap().status(), StatusCode::BAD_REQUEST);
-        socket.send(WebSocketMessage::text("close")).await.unwrap();
-        assert_eq!(
-            socket.next().await.unwrap().unwrap(),
-            WebSocketMessage::Close(Some(CloseFrame {
-                code: CloseCode::Normal,
-                reason: "done".into()
-            }))
-        );
-        socket.flush().await.unwrap();
+        let frame = CloseFrame { code: CloseCode::Away, reason: "done".into() };
+        socket.close(Some(frame.clone())).await.unwrap();
+        assert_eq!(socket.next().await.unwrap().unwrap(), WebSocketMessage::Close(Some(frame)));
     })
     .await
     .unwrap();
@@ -249,12 +243,15 @@ async fn http2_extended_connect_uses_the_same_action_and_keeps_other_streams_ava
 #[tokio::test]
 async fn keep_alive_requires_the_matching_pong_only_when_a_timeout_is_configured() {
     let heartbeat_server = |timeout| {
-        server(move |app| {
-            app.use_web_sockets_with_options(|options| {
-                options.keep_alive_interval = Duration::from_millis(50);
-                options.keep_alive_timeout = timeout;
-            })
-        })
+        server(
+            move |builder| {
+                builder.configuration.add_web_sockets(|options| {
+                    options.keep_alive_interval = Duration::from_millis(50);
+                    options.keep_alive_timeout = timeout;
+                });
+            },
+            Application::use_web_sockets,
+        )
     };
     let port = heartbeat_server(None).await;
     let (mut socket, _) = handshake(port, request(port)).await.unwrap();
@@ -277,7 +274,13 @@ async fn keep_alive_requires_the_matching_pong_only_when_a_timeout_is_configured
 async fn close_async_drops_a_silent_peer_after_the_configured_timeout() {
     assert_eq!(WebSocketOptions::default().close_timeout, Duration::from_secs(1));
     let close_timeout = Duration::from_millis(1500);
-    let port = server(|app| app.use_web_sockets_with_options(|options| options.close_timeout = close_timeout)).await;
+    let port = server(
+        |builder| {
+            builder.configuration.add_web_sockets(|options| options.close_timeout = close_timeout);
+        },
+        Application::use_web_sockets,
+    )
+    .await;
     let req = format!("ws://127.0.0.1:{port}/close-silent").into_client_request().unwrap();
     // The client does not read, so it never answers the Close frame.
     let (mut socket, _) = handshake(port, req).await.unwrap();
@@ -295,12 +298,15 @@ async fn close_async_drops_a_silent_peer_after_the_configured_timeout() {
 
 #[tokio::test]
 async fn messages_above_the_configured_size_limit_end_the_connection() {
-    let port = server(|app| {
-        app.use_web_sockets_with_options(|options| {
-            options.max_message_size = Some(16);
-            options.max_frame_size = Some(16);
-        })
-    })
+    let port = server(
+        |builder| {
+            builder.configuration.add_web_sockets(|options| {
+                options.max_message_size = Some(16);
+                options.max_frame_size = Some(16);
+            });
+        },
+        Application::use_web_sockets,
+    )
     .await;
     let (mut socket, _) = handshake(port, request(port)).await.unwrap();
     timeout(Duration::from_secs(5), async {

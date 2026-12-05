@@ -78,5 +78,9 @@ asp_dot_rust_macros = { version = "0.2.10", path = "asp_dot_rust_macros" }
 name = "test_web_sockets"
 required-features = ["websocket"]
 
+[[example]]
+name = "web_socket_echo"
+required-features = ["websocket"]
+
 [dev-dependencies]
 other_get_macro = { path = "tests/fixtures/other_get_macro" }

@@ -31,3 +31,10 @@ impl Default for WebSocketOptions {
         rs
     }
 }
+
+impl crate::services::configuration::ConfigurationService {
+    /// Configures the options shared by WebSocket connections in this application.
+    pub fn add_web_sockets(&mut self, configure: impl Fn(&mut WebSocketOptions)) -> &mut Self {
+        self.insert(configure)
+    }
+}

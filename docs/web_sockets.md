@@ -4,60 +4,38 @@ The `websocket` Cargo feature is enabled by default. To disable it in your appli
 
 With the feature enabled, Hyper advertises extended CONNECT when it opens an HTTP/2 connection. A request becomes available to `ctx.web_sockets()` only when it reaches the registered WebSocket middleware and passes its handshake and origin checks. Middleware registered earlier can change the headers or end the request before those checks run.
 
-Register the middleware with `app.use_web_sockets()`. The application chooses which endpoints accept a WebSocket. Register both `GET` and `CONNECT` on the same controller action so it handles HTTP/1.1 Upgrade and HTTP/2 extended CONNECT. The handshake commits HTTP 101 on HTTP/1.1 and HTTP 200 on HTTP/2. [WebSockets in ASP.NET Core 10](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/websockets?view=aspnetcore-10.0)
+Register WebSockets after building the application, then map an async handler to `/ws`. The same handler accepts HTTP/1.1 Upgrade and HTTP/2 extended CONNECT. A plain HTTP request to the endpoint receives HTTP 400.
 
 ```rust
-use asp_dot_rust::{
-    ApplicationBuilder, api_controller,
-    controller::{ActionResult, results, route},
-    http_context::HttpContextRef,
-    macros::controller,
-};
-
-api_controller!(pub EchoController {});
-
-#[controller]
-impl EchoController {
-    fn new(http_context: HttpContextRef) -> Self {
-        Self { http_context }
+app.use_web_sockets_with_options(WebSocketOptions {
+    keep_alive_interval: Duration::from_secs(120),
+    ..Default::default()
+});
+app.map("/ws", async |ctx| {
+    let mut manager = ctx.web_sockets();
+    if !manager.is_web_socket_request() {
+        ctx.response.status_code = StatusCode::BAD_REQUEST;
+        return;
     }
-
-    #[route(["GET", "CONNECT"], "/ws")]
-    async fn echo(&mut self) -> impl ActionResult {
-        let mut ws = self.http_context.web_sockets();
-        if !ws.is_web_socket_request() {
-            return results::bad_request(());
-        }
-        let Ok(mut socket) = ws.accept_web_socket_async().await else {
-            return results::internal_server_error(());
-        };
-        while let Ok(Some(message)) = socket.receive_async().await {
-            if message.is_close() || socket.send_async(message).await.is_err() {
-                break;
+    match manager.accept_web_socket_async().await {
+        Ok(socket) => {
+            if let Err(error) = echo(socket).await {
+                eprintln!("WebSocket echo failed: {error}");
             }
         }
-        results::ok(())
+        Err(_) => ctx.response.status_code = StatusCode::INTERNAL_SERVER_ERROR,
     }
-}
-
-#[tokio::main]
-async fn main() {
-    let mut builder = ApplicationBuilder::new("Echo");
-    builder.add_controllers();
-    let mut app = builder.build();
-    app.use_web_sockets();
-    app.run().await;
-}
+});
 ```
 
-Connect to `ws://127.0.0.1:8080/ws` and send a text or binary message. The handler awaits the session, keeping request-scoped services available. The socket acknowledges a peer's Close automatically. To initiate a close, call `socket.close_async(frame).await`. Ending the request or calling `HttpContext::abort()` terminates an active socket. Once the upgrade is committed, the socket owns the wire and the router skips writing the action result.
+Run the [complete echo example](../examples/web_socket_echo.rs) with `cargo run --example web_socket_echo`. The handler awaits the echo loop, which receives complete messages and sends them back with their original text or binary type. The transport reassembles fragmented messages and acknowledges a peer's Close with its status and description. Calling `HttpContext::abort()` or ending the request terminates an active socket.
 
 ## Options
 
 ```rust
 use std::time::Duration;
 
-app.use_web_sockets_with_options(|options| {
+builder.configuration.add_web_sockets(|options| {
     options.allowed_origins = vec!["https://chat.example.com".into()];
     options.keep_alive_interval = Duration::from_secs(30);
     options.keep_alive_timeout = Some(Duration::from_secs(10));
@@ -65,6 +43,9 @@ app.use_web_sockets_with_options(|options| {
     options.max_message_size = Some(1 << 20);
     options.max_frame_size = Some(1 << 20);
 });
+
+let mut app = builder.build();
+app.use_web_sockets();
 ```
 
 - **Origins.** The default list contains `"*"` and allows all origins. To restrict origins, replace the list as shown above. A valid handshake with an unlisted Origin receives HTTP 403. An empty list allows all origins, and clients may omit Origin. Apply authentication and authorization before accepting the socket.

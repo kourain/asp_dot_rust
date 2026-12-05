@@ -17,16 +17,12 @@ pub struct HttpContext {
     /// Per-request bag for middleware and handlers (e.g. authenticated user under `"user"`).
     pub context_data: HashMap<String, Box<dyn Any + Send + Sync>>,
     pub(crate) is_shareable: Arc<AtomicBool>,
-    #[cfg(feature = "websocket")]
-    pub(crate) web_socket_handshake: Option<super::WebSocketHandshake>,
 }
 
 impl HttpContext {
     pub(crate) fn new(request: HttpRequest, response: HttpResponse, service_provider: ServiceProviderScope) -> Self {
         Self {
             request,
-            #[cfg(feature = "websocket")]
-            web_socket_handshake: None,
             response,
             service_provider: ReadOnlyInternal::new(service_provider),
             context_data: HashMap::new(),
@@ -38,8 +34,8 @@ impl HttpContext {
     /// Does nothing when the response has not started, set the status and body instead.
     pub fn abort(&mut self) {
         #[cfg(feature = "websocket")]
-        if let Some(handshake) = &mut self.web_socket_handshake {
-            handshake.abort_socket();
+        if let Some(manager) = self.get_item_mut::<super::WebSocketManager>(super::WEB_SOCKET_MANAGER_CONTEXT_KEY) {
+            manager.abort_socket();
         }
         self.response.abort();
     }
