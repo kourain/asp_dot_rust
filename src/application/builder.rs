@@ -39,6 +39,7 @@ impl ApplicationBuilder {
         app
     }
 
+    #[track_caller]
     pub fn with_ip(&mut self, ip: impl Into<String>) -> &mut Self {
         if self.ip.contains(&"0.0.0.0".parse().unwrap()) || self.ip.contains(&"::".parse().unwrap()) {
             self.ip.clear();
@@ -47,6 +48,7 @@ impl ApplicationBuilder {
         self
     }
 
+    #[track_caller]
     pub fn with_loopback_ip(&mut self) -> &mut Self {
         if self.ip.contains(&"0.0.0.0".parse().unwrap()) || self.ip.contains(&"::".parse().unwrap()) {
             self.ip.clear();
@@ -55,6 +57,7 @@ impl ApplicationBuilder {
         self
     }
     /// Binds the application to all available network interfaces
+    #[track_caller]
     pub fn with_any_ip(&mut self) -> &mut Self {
         self.ip.clear();
         self.ip.insert("0.0.0.0".parse().unwrap());
