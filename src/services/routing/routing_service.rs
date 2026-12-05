@@ -1,16 +1,12 @@
-use crate::services::routing::{Route, RoutingResult, query_string::parse_query_string, routing_result::ResolvedRoute};
+use crate::services::routing::{RouteType, RoutingResult, query_string::parse_query_string, routing_result::ResolvedRoute};
 use asp_dot_rust_macros::DependencyInjectableService;
 use matchit::Router;
-use std::{
-    collections::{HashMap, HashSet},
-    fmt::Debug,
-    sync::Arc,
-};
+use std::collections::HashSet;
 
-#[derive(Clone, Default, Debug, DependencyInjectableService)]
+#[derive(DependencyInjectableService)]
 pub struct RoutingService {
     #[di(default)]
-    pub(crate) _router: Router<HashMap<http::Method, Arc<Route>>>,
+    pub(crate) _router: Router<RouteType>,
 }
 
 impl RoutingService {
@@ -20,13 +16,19 @@ impl RoutingService {
         let Ok(matched) = self._router.at(Self::normalize_path(uri.path())) else {
             return resolved;
         };
-        let route = match *method {
-            http::Method::HEAD => matched.value.get(method).or_else(|| matched.value.get(&http::Method::GET)),
-            _ => matched.value.get(method),
-        };
-        let Some(route) = route else {
-            resolved.router_info = RoutingResult::MethodNotAllowed(matched.value.keys().cloned().collect());
-            return resolved;
+        let route = match matched.value {
+            RouteType::Any(route) => route,
+            RouteType::ByMethod(methods) => {
+                let route = match *method {
+                    http::Method::HEAD => methods.get(method).or_else(|| methods.get(&http::Method::GET)),
+                    _ => methods.get(method),
+                };
+                let Some(route) = route else {
+                    resolved.router_info = RoutingResult::MethodNotAllowed(methods.keys().cloned().collect());
+                    return resolved;
+                };
+                route
+            }
         };
 
         resolved.router_info = RoutingResult::Found(route.clone());
@@ -41,8 +43,14 @@ impl RoutingService {
         let trimmed = path.trim_end_matches('/');
         if trimmed.is_empty() && path.starts_with('/') { "/" } else { trimmed }
     }
-    pub fn get_allowed_methods(&self, path: &str) -> HashSet<http::Method> {
-        let matched = self._router.at(Self::normalize_path(path));
-        if let Ok(matched) = matched { matched.value.keys().cloned().collect() } else { HashSet::new() }
+    /// Returns `None` if no route matches the path. An empty set inside `Some`
+    /// means the endpoint accepts any HTTP method. A nonempty set contains the
+    /// explicitly registered methods and omits implicit HEAD-to-GET fallback.
+    pub fn get_allowed_methods(&self, path: &str) -> Option<HashSet<http::Method>> {
+        match self._router.at(Self::normalize_path(path)).map(|matched| matched.value) {
+            Ok(RouteType::ByMethod(methods)) => Some(methods.keys().cloned().collect()),
+            Ok(RouteType::Any(_)) => Some(HashSet::new()),
+            Err(_) => None,
+        }
     }
 }

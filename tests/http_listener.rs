@@ -206,10 +206,11 @@ async fn cors_preserves_vary_and_routes_ordinary_options() {
         |builder| {
             builder.configuration.insert(|cors: &mut CorsConfiguration| {
                 cors.allow_origin("https://example.test");
+                cors.allowed_methods = [http::Method::GET].into();
             });
         },
         |app| {
-            app.add_middleware::<VaryByLanguage>().use_cors();
+            app.add_middleware::<VaryByLanguage>().use_cors().map("/any-method", async |_| {});
         },
     )
     .await;
@@ -224,6 +225,11 @@ async fn cors_preserves_vary_and_routes_ordinary_options() {
             .flat_map(|(_, value)| value.split(',').map(str::trim))
             .collect();
         assert!(vary.contains(&"Accept-Language") && vary.contains(&"Origin"), "{response}");
+    }
+    for (path, methods) in [("/any-method", "GET"), ("/missing-route", "")] {
+        let response = raw_request(port, "OPTIONS", path, "Origin: https://example.test\r\nAccess-Control-Request-Method: GET\r\n").await;
+        assert_eq!(status_of(&response), 204);
+        assert_eq!(header_of(&response, "access-control-allow-methods").as_deref(), Some(methods));
     }
 }
 

@@ -4,6 +4,8 @@
 
 ### Unreleased New
 
+- `Application::map` registers async handlers in the same router as controller actions. A pattern such as `/users/{id}` accepts any HTTP method and exposes the decoded `id` to the handler. Registering a mapped handler and a controller action for the same pattern is an error. [Routing guide](docs/routing.md)
+- CORS advertises all policy methods for a mapped endpoint, the intersection of policy and registered methods for a controller route, and no methods for an unmatched path.
 - Added WebSocket middleware and `HttpContext::web_sockets()` for HTTP/1.1 Upgrade and HTTP/2 extended CONNECT, with origin restrictions, subprotocol selection and configurable keep-alive and size limits (`max_message_size`, `max_frame_size`). `WebSocket::close_async` drops the connection when `WebSocketOptions::close_timeout` expires (one second by default). [WebSocket guide](docs/web_sockets.md)
 - `Serv<dyn Trait>` is supported. Register a trait implementation with `ServiceProviderScope::add_singleton_as::<dyn Trait, T>(|service| service)` and inject it with `#[inject]`, `#[controller_inject]`, `#[middleware]` or `#[derive(DependencyInjectableService)]`. `get_service::<dyn Trait>()` resolves it directly.
 - Multiple implementations: a trait can be bound many times. `Serv<dyn Trait>` resolves the last binding and the new `Servs<dyn Trait>` resolves all of them in registration order.
@@ -14,6 +16,7 @@
 
 | Old | New | Note |
 | --- | --- | --- |
+| `RoutingService::get_allowed_methods(path)` returned `HashSet<http::Method>`. | It returns `Option<HashSet<http::Method>>`. | Handle `None` for an unmatched path, `Some(empty_set)` for an endpoint accepting any method, and `Some(nonempty_set)` for explicitly registered methods. |
 | `ServiceType::Scope`, `add_scope`, `add_scope_as`, `add_keyed_scope_as` | `ServiceType::Scoped`, `add_scoped`, `add_scoped_as`, `add_keyed_scoped_as` | Update scoped lifetime registrations and matches on `ServiceType`. |
 | Manual `DependencyInjectableService` implementations could omit dependency metadata. | Every implementation must define `fn dependencies() -> Dependency`. | Declare all constructor dependencies. Use `Dependency::default()` for a service with none. |
 | The root provider could resolve scoped services. | Resolving a scoped service from the root panics, including through a transient. | Resolve it from a child scope created with `create_scope()`. |

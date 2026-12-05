@@ -1,7 +1,4 @@
-use http::{
-    HeaderMap, Method, StatusCode,
-    header::ALLOW,
-};
+use http::{HeaderMap, Method, StatusCode, header::ALLOW};
 
 use crate::{
     controller::{BindError, RoutingError},
@@ -35,57 +32,64 @@ impl DependencyInjectableMiddleware for RoutingMiddleware {
 impl Middleware for RoutingMiddleware {
     async fn inject_invoke_async(&self, http_context: &mut HttpContext) {
         match &http_context.request.routing_info.router_info {
-            Found(controller) => {
-                let is_query = http_context.request.method == Method::QUERY;
-                if is_query && content_type_media(&http_context.request.headers).is_none() {
-                    set_status_response(&mut http_context.response, StatusCode::BAD_REQUEST);
-                    return;
-                }
-
-                let activator_async = controller.activator_async;
-                let action_name = controller.action_name;
-                let state = http_context.is_shareable.clone();
-                let ctx_ref = HttpContextRef(ShareMutPtr::new(http_context, state));
-                let mut controller = activator_async(ctx_ref).await;
-                match controller.routing(action_name).await {
-                    Ok(result) => {
-                        if http_context.response.has_finished() {
+            Found(route) => {
+                let route = route.clone();
+                match &route.activator {
+                    crate::services::routing::RouteActivator::ApplicationRoute(handler) => {
+                        handler(http_context).await;
+                    }
+                    crate::services::routing::RouteActivator::Controller(activator_async) => {
+                        let is_query = http_context.request.method == Method::QUERY;
+                        if is_query && content_type_media(&http_context.request.headers).is_none() {
+                            set_status_response(&mut http_context.response, StatusCode::BAD_REQUEST);
                             return;
                         }
-                        if !http_context.response.has_started() {
-                            let status_code = result.status_code();
-                            let mut headers = HeaderMap::new();
-                            result.write_header(&mut headers);
-                            let response = &mut http_context.response;
-                            response.status_code = status_code;
-                            response.headers.extend(headers);
-                        }
-                        let response = &mut http_context.response;
-                        response.body.clear();
-                        let written = result.write_body_async(&http_context.request.headers, response).await;
-                        drop(result);
-                        if let Err(error) = written {
-                            LOGGER::debug(format!("Action result body not fully written: {error}"));
-                            if response.has_started() {
-                                response.abort();
-                            } else {
-                                set_status_response(response, StatusCode::INTERNAL_SERVER_ERROR);
+
+                        let action_name = route.action_name;
+                        let state = http_context.is_shareable.clone();
+                        let ctx_ref = HttpContextRef(ShareMutPtr::new(http_context, state));
+                        let mut controller = activator_async(ctx_ref).await;
+                        match controller.routing(action_name).await {
+                            Ok(result) => {
+                                if http_context.response.has_finished() {
+                                    return;
+                                }
+                                if !http_context.response.has_started() {
+                                    let status_code = result.status_code();
+                                    let mut headers = HeaderMap::new();
+                                    result.write_header(&mut headers);
+                                    let response = &mut http_context.response;
+                                    response.status_code = status_code;
+                                    response.headers.extend(headers);
+                                }
+                                let response = &mut http_context.response;
+                                response.body.clear();
+                                let written = result.write_body_async(&http_context.request.headers, response).await;
+                                drop(result);
+                                if let Err(error) = written {
+                                    LOGGER::debug(format!("Action result body not fully written: {error}"));
+                                    if response.has_started() {
+                                        response.abort();
+                                    } else {
+                                        set_status_response(response, StatusCode::INTERNAL_SERVER_ERROR);
+                                    }
+                                }
+                                response.set_buffered_content_length();
                             }
+                            Err(RoutingError::Bind(error)) => {
+                                let response = &mut http_context.response;
+                                response.status_code = match &error {
+                                    BindError::UnsupportedMediaType(_) if is_query => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                                    _ => error.status_code(),
+                                };
+                                response.body = error.to_string().into_bytes();
+                                response.headers.set_content_type("text/plain");
+                                response.headers.set_content_length(response.body.len());
+                            }
+                            Err(RoutingError::ActionNotFound) => set_status_response(&mut http_context.response, StatusCode::NOT_FOUND),
                         }
-                        response.set_buffered_content_length();
                     }
-                    Err(RoutingError::Bind(error)) => {
-                        let response = &mut http_context.response;
-                        response.status_code = match &error {
-                            BindError::UnsupportedMediaType(_) if is_query => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                            _ => error.status_code(),
-                        };
-                        response.body = error.to_string().into_bytes();
-                        response.headers.set_content_type("text/plain");
-                        response.headers.set_content_length(response.body.len());
-                    }
-                    Err(RoutingError::ActionNotFound) => set_status_response(&mut http_context.response, StatusCode::NOT_FOUND),
-                }
+                };
             }
             MethodNotAllowed(allowed_methods) => {
                 let response = &mut http_context.response;

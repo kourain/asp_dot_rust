@@ -104,7 +104,7 @@ fn identical_parameter_patterns_can_register_different_methods() {
     builder.register_controller::<ControllerA>("user", vec![ActionRoute::new("get", vec!["get"], "{id}")]);
     builder.register_controller::<ControllerB>("user", vec![ActionRoute::new("update", vec!["put"], "{id}")]);
     let (service, _) = builder.build();
-    assert_eq!(service.get_allowed_methods("/user/42"), std::collections::HashSet::from([http::Method::GET, http::Method::PUT]));
+    assert_eq!(service.get_allowed_methods("/user/42"), Some(std::collections::HashSet::from([http::Method::GET, http::Method::PUT])));
 }
 
 #[test]
@@ -115,7 +115,7 @@ fn escaped_braces_can_register_different_methods() {
     let (service, _) = builder.build();
     assert_eq!(
         service.get_allowed_methods("/user/{id}"),
-        std::collections::HashSet::from([http::Method::GET, http::Method::POST])
+        Some(std::collections::HashSet::from([http::Method::GET, http::Method::POST]))
     );
 }
 

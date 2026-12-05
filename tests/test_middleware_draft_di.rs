@@ -42,7 +42,7 @@ impl DerivedMiddleware {
     async fn invoke_async(&self, http_context: &mut HttpContext, routing: Serv<RoutingService>) {
         assert!(self.settings.enabled);
         let startup_methods = self.routing.get_allowed_methods("/ok");
-        assert!(startup_methods.contains(&http::Method::GET));
+        assert!(startup_methods.as_ref().unwrap().contains(&http::Method::GET));
         assert_eq!(startup_methods, routing.get_allowed_methods("/ok"));
         assert_eq!(self.requests.fetch_add(1, SeqCst), DERIVED_REQUESTS.fetch_add(1, SeqCst));
         self.continuation.next_async(http_context).await;
@@ -62,8 +62,7 @@ impl DiMiddleware {
     }
     async fn invoke_async(&self, http_context: &mut HttpContext, request: Serv<RoutingService>, config: CfgReload<DiSettings>) {
         // both services are the same registered service, the second one is resolved on every request
-        let methods = (self.startup.get_allowed_methods("/ok").len(), request.get_allowed_methods("/ok").len());
-        assert_eq!(methods.0, methods.1);
+        assert_eq!(self.startup.get_allowed_methods("/ok"), request.get_allowed_methods("/ok"));
         assert!(config.capture().unwrap().enabled);
         REQUESTS.fetch_add(1, SeqCst);
         self.next.next_async(http_context).await;
@@ -81,7 +80,7 @@ impl DiController {
     }
     #[get("/ok")]
     pub async fn ok(&mut self) -> impl ActionResult {
-        assert!(self.routing.get_allowed_methods(self.http_context.request.path()).contains(&http::Method::GET));
+        assert!(self.routing.get_allowed_methods(self.http_context.request.path()).unwrap().contains(&http::Method::GET));
         results::ok("ok")
     }
 }
@@ -107,7 +106,7 @@ mod derived_controller {
         async fn get(&self) -> impl ActionResult {
             assert!(self.settings.enabled);
             assert!(!self.marker);
-            assert!(self.routing.get_allowed_methods(self.http_context.request.path()).contains(&http::Method::GET));
+            assert!(self.routing.get_allowed_methods(self.http_context.request.path()).unwrap().contains(&http::Method::GET));
             ok("derived")
         }
     }

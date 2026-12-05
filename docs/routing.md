@@ -168,10 +168,14 @@ failure cases instead of collapsing them into one:
 - `RoutingResult::Found(Arc<Route>)` — the path and method both
   matched; `auto_route` invokes the matched controller action.
 
-`RoutingService::get_allowed_methods(path) -> HashSet<http::Method>` answers
-the same "what methods exist at this path" question independently of a
-specific request's method; it's used by the CORS middleware to compute
-`Access-Control-Allow-Methods`.
+`RoutingService::get_allowed_methods(path)` returns an `Option<HashSet<http::Method>>`.
+The CORS middleware uses this result to build `Access-Control-Allow-Methods`.
+
+| Result | Route | Methods advertised by CORS |
+| --- | --- | --- |
+| `None` | No matching path | None |
+| `Some(empty_set)` | An endpoint registered with `app.map` accepts any method | All methods allowed by the CORS policy |
+| `Some(nonempty_set)` | The route has explicitly registered methods | Registered methods allowed by the CORS policy |
 
 ## Route attributes
 

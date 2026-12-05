@@ -7,7 +7,7 @@ use crate::{
     middleware::{
         Middleware, MiddlewareNext,
         auto_route::RoutingMiddleware,
-        middleware_fn::{MiddlewareFn, MiddlewareFnNext, SendEndpointCall, SendMiddlewareCall},
+        middleware_fn::{MiddlewareFn, MiddlewareFnNext, SendMiddlewareCall},
     },
     services::service_provider::service_provider_scope::ServiceProviderScope,
 };
@@ -93,19 +93,5 @@ impl Application {
         F: AsyncFnOnce(&mut HttpContext, &MiddlewareFnNext) + for<'a> SendMiddlewareCall<'a> + Clone + Send + Sync + 'static,
     {
         self.add_middleware_factory(move |next| MiddlewareFn::new(handler.clone(), next))
-    }
-    /// Maps an exact request path to an async endpoint for any HTTP method.
-    pub fn map<F>(&mut self, path: impl Into<String>, handler: F) -> &mut Self
-    where
-        F: AsyncFnOnce(&mut HttpContext) + for<'a> SendEndpointCall<'a> + Clone + Send + Sync + 'static,
-    {
-        let path: Arc<str> = Arc::from(path.into());
-        self.Use(async move |ctx, next| {
-            if ctx.request.path() == path.as_ref() {
-                handler.clone().call(ctx).await;
-            } else {
-                next(ctx).await;
-            }
-        })
     }
 }
