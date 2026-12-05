@@ -4,6 +4,7 @@
 
 ### Unreleased New
 
+- Added WebSocket middleware and `HttpContext::web_sockets()` for HTTP/1.1 Upgrade and HTTP/2 extended CONNECT, with origin restrictions, subprotocol selection and configurable keep-alive and size limits (`max_message_size`, `max_frame_size`). `WebSocket::close_async` drops the connection when `WebSocketOptions::close_timeout` expires (one second by default). [WebSocket guide](docs/web_sockets.md)
 - `Serv<dyn Trait>` is supported. Register a trait implementation with `ServiceProviderScope::add_singleton_as::<dyn Trait, T>(|service| service)` and inject it with `#[inject]`, `#[controller_inject]`, `#[middleware]` or `#[derive(DependencyInjectableService)]`. `get_service::<dyn Trait>()` resolves it directly.
 - Multiple implementations: a trait can be bound many times. `Serv<dyn Trait>` resolves the last binding and the new `Servs<dyn Trait>` resolves all of them in registration order.
 - Keyed services: `add_keyed_singleton_as` and `#[di(key = "...")]` on a `Serv<dyn Trait>` or `Servs<dyn Trait>` field or parameter. Keyed and non-keyed bindings are separate.

@@ -33,6 +33,10 @@ impl HttpContext {
     /// Breaks the response stream when the response has started,
     /// Does nothing when the response has not started, set the status and body instead.
     pub fn abort(&mut self) {
+        #[cfg(feature = "websocket")]
+        if let Some(manager) = self.get_item_mut::<super::WebSocketManager>(super::WEB_SOCKET_MANAGER_CONTEXT_KEY) {
+            manager.abort_socket();
+        }
         self.response.abort();
     }
 

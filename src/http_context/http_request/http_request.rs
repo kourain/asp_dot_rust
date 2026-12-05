@@ -13,6 +13,7 @@ pub struct HttpRequest {
     pub keep_alive: bool,
     pub method: http::Method,
     pub uri: Uri,
+    pub extensions: http::Extensions,
     pub headers: HeaderMap<http::HeaderValue>,
     /// Request body: live stream or in-memory buffer after `enable_buffering`.
     /// Reading more than `max_body_size` bytes from the stream fails with `LengthLimitError`.
@@ -40,6 +41,7 @@ impl HttpRequest {
             uri: part.uri,
             http_version: part.version,
             body: RequestBody::from_incoming(body, max_body_size),
+            extensions: part.extensions,
             headers: part.headers,
             keep_alive: true,
             client_socket_addr,

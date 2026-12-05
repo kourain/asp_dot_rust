@@ -60,7 +60,6 @@ impl Application {
         service_provider.store_instace_if_exist(Arc::new(open_api_sv));
         service_provider.validate_startup_dependencies(&configuration, controllers.into_iter(), middleware_builder.declared_dependencies());
         drop(configuration);
-
         let middleware_pipeline = middleware_builder.build_pipeline(&service_provider).await;
         Self::run_bacground_service(hosted_services, &service_provider).await;
         if let Err(e) = hyper_server(ip, http_port, service_provider, middleware_pipeline).await {

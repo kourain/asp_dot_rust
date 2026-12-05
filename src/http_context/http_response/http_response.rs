@@ -44,6 +44,8 @@ pub struct HttpResponse {
     body_tx: Option<Sender<Bytes, io::Error>>,
     /// The status that was really sent, `status_code` can still be changed after the head is sent.
     committed_status: Option<StatusCode>,
+    #[cfg(feature = "websocket")]
+    upgrade_committed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 fn closed_error() -> io::Error {
@@ -72,6 +74,8 @@ impl HttpResponse {
             pending_body: Some(body_rx),
             body_tx: Some(body_tx),
             committed_status: None,
+            #[cfg(feature = "websocket")]
+            upgrade_committed: None,
         };
         (response, head_rx)
     }
@@ -159,6 +163,24 @@ impl HttpResponse {
     /// Sends the status and headers now (like `StartAsync` of ASP.NET), without a body. The headers are sent as they are, no Content-Length is added.
     pub async fn start_async(&mut self) -> io::Result<()> {
         self.commit(None)
+    }
+
+    #[cfg(feature = "websocket")]
+    pub(crate) fn track_upgrade(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.upgrade_committed.get_or_insert_with(Default::default).clone()
+    }
+
+    #[cfg(feature = "websocket")]
+    /// Commits a protocol switch. All further bytes belong to the upgraded transport.
+    pub(crate) fn commit_upgrade(&mut self) -> io::Result<()> {
+        self.body.clear();
+        self.headers.remove(http::header::CONTENT_LENGTH);
+        self.headers.remove(http::header::TRANSFER_ENCODING);
+        self.commit(None)?;
+        self.track_upgrade().store(true, std::sync::atomic::Ordering::Release);
+        self.body_tx = None;
+        self.written_phase = WritenPhase::END;
+        Ok(())
     }
 
     /// Writes `data` to the stream. The first call sends the status and headers (no Content-Length is added, so the body is chunked unless you set it).

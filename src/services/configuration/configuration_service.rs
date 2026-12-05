@@ -144,6 +144,8 @@ impl ConfigurationService {
         let mut _self = Self::default();
         _self.add_toml_file(r".\appsettings.toml", true);
         _self.insert::<crate::configuration::StartupArgsConfiguration>(|_| {});
+        #[cfg(feature = "websocket")]
+        _self.add_web_sockets(|_| {});
         _self.configure_default_entry::<HyperConfig>(
             "hyper_server",
             CfgEntryAllowReloadFile::AllowedFullPaths(vec![format!("{}\\appsettings.toml", get_executable_folder()).into()]),
