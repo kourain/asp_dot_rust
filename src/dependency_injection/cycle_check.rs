@@ -1,114 +1,169 @@
-use std::{
-    any::TypeId,
-    collections::{HashMap, HashSet},
-};
-
-use super::{Dependency, ServiceDependencies};
+use super::DependencyEdge;
 use crate::services::{
     configuration::ConfigurationService,
-    service_provider::{ServiceInstance, ServiceProviderScope, ServiceType},
+    service_provider::{ServiceProviderScope, ServiceType},
 };
 
 impl ServiceProviderScope {
     /// Checks the declared dependencies of services registered in this provider.
     #[track_caller]
     pub fn check_dependency_cycles(&self) {
-        let graph = DependencyGraph::new(self);
-        Validator::new(&graph, self, None).registered_services();
+        Validator::new(self, None).registered_services();
     }
 
-    pub(crate) fn validate_startup_dependencies(&self, configuration: &ConfigurationService) {
-        let graph = DependencyGraph::new(self);
-        Validator::new(&graph, self, Some(configuration)).registered_services();
-    }
-}
+    pub(crate) fn validate_startup_dependencies(
+        &self,
+        configuration: &ConfigurationService,
+        controllers: impl Iterator<Item = (&'static str, fn() -> Vec<DependencyEdge>)>,
+        middleware: impl Iterator<Item = (&'static str, super::Dependency)>,
+    ) {
+        let mut validator = Validator::new(self, Some(configuration));
+        // Validate the service graph once and remember which services reach a scoped registration.
+        validator.registered_services();
 
-struct DependencyNode {
-    name: &'static str,
-    dependencies: Vec<Dependency>,
-}
+        // Controllers resolve dependencies per request, so scoped services are valid here.
+        // Only the controller's direct requirements still need checking.
+        for (name, dependencies) in controllers {
+            validator.dependencies(name, &dependencies(), false);
+        }
+        for (name, dependencies) in middleware {
+            // Call arguments are resolved per request, just like controller dependencies.
+            validator.dependencies(name, &dependencies.inject_call, false);
 
-/// Only service registrations in this provider participate in cycle validation.
-struct DependencyGraph {
-    nodes: HashMap<TypeId, DependencyNode>,
-}
-
-impl DependencyGraph {
-    fn new(scope: &ServiceProviderScope) -> Self {
-        let mut graph = Self { nodes: HashMap::new() };
-        for entry in inventory::iter::<ServiceDependencies> {
-            let owner = (entry.owner)();
-            if scope.contains_type_id(&owner) {
-                graph.nodes.insert(
-                    owner,
-                    DependencyNode {
-                        name: (entry.owner_name)(),
-                        dependencies: (entry.dependencies)(),
-                    },
-                );
+            // The pipeline reuses this middleware across requests. A constructor dependency
+            // that holds a scoped service, even indirectly, would outlive its request scope.
+            if let Some(child) = validator.dependencies(name, &dependencies.constructor, true) {
+                validator.captive_dependency(name, child);
             }
         }
-        graph
     }
+}
+
+#[derive(Clone, Copy)]
+enum Visit {
+    Unvisited,
+    Visiting,
+    // First edge on a path to a scoped registration, if one exists.
+    Done { next_on_scoped_path: Option<usize> },
 }
 
 struct Validator<'a> {
-    graph: &'a DependencyGraph,
     scope: &'a ServiceProviderScope,
     configuration: Option<&'a ConfigurationService>,
-    visited: HashSet<TypeId>,
-    visiting: HashSet<TypeId>,
+    visits: Vec<Visit>,
     path: Vec<&'static str>,
 }
 
 impl<'a> Validator<'a> {
-    fn new(graph: &'a DependencyGraph, scope: &'a ServiceProviderScope, configuration: Option<&'a ConfigurationService>) -> Self {
+    fn new(scope: &'a ServiceProviderScope, configuration: Option<&'a ConfigurationService>) -> Self {
         Self {
-            graph,
             scope,
             configuration,
-            visited: HashSet::new(),
-            visiting: HashSet::new(),
+            visits: vec![Visit::Unvisited; scope.registrations.len()],
             path: Vec::new(),
         }
     }
 
     fn registered_services(&mut self) {
-        for &owner in self.graph.nodes.keys() {
-            if let Some(registration) = self.scope.registration(&owner) {
-                self.service(owner, registration);
+        for id in 0..self.scope.registrations.len() {
+            self.validate_and_check_for_scoped_service(id);
+        }
+        // Check lifetimes after every component has passed cycle detection.
+        for (id, registration) in self.scope.registrations.iter().enumerate() {
+            if registration.service_type == ServiceType::Singleton
+                && let Visit::Done { next_on_scoped_path: Some(child) } = self.visits[id]
+            {
+                self.captive_dependency(registration.concrete_name, child);
             }
         }
     }
 
-    fn service(&mut self, owner: TypeId, registration: &ServiceInstance) {
-        if self.visited.contains(&owner) || (registration.instance.initialized() && registration.service_type != ServiceType::Scope) {
-            return;
+    fn captive_dependency(&self, owner: &'static str, mut child: usize) -> ! {
+        let mut path = vec![owner];
+        loop {
+            let dependency = &self.scope.registrations[child];
+            path.push(dependency.concrete_name);
+            if dependency.service_type == ServiceType::Scoped {
+                break;
+            }
+            let Visit::Done { next_on_scoped_path: Some(next) } = self.visits[child] else { unreachable!() };
+            child = next;
         }
-        let Some(node) = self.graph.nodes.get(&owner) else {
-            return;
+        panic!("Captive dependency: {}", path.join(" -> "));
+    }
+
+    /// Validates the constructor graph and returns true if it contains a scoped service,
+    /// including the registration itself.
+    fn validate_and_check_for_scoped_service(&mut self, id: usize) -> bool {
+        let registration = &self.scope.registrations[id];
+        let scoped = registration.service_type == ServiceType::Scoped;
+        match self.visits[id] {
+            Visit::Done { next_on_scoped_path } => return scoped || next_on_scoped_path.is_some(),
+            Visit::Visiting => panic!("Found circular dependency: {} -> {}", self.path.join(" -> "), registration.concrete_name),
+            Visit::Unvisited => {}
+        }
+        self.visits[id] = Visit::Visiting;
+        let next_on_scoped_path = if registration.instance.initialized() && !scoped {
+            None
+        } else {
+            self.dependencies(registration.concrete_name, &(registration.dependencies)().constructor, true)
         };
-        if !self.visiting.insert(owner) {
-            panic!("Found circular dependency: {} -> {}", self.path.join(" -> "), node.name);
-        }
-        self.path.push(node.name);
-        for dependency in &node.dependencies {
+        self.visits[id] = Visit::Done { next_on_scoped_path };
+        scoped || next_on_scoped_path.is_some()
+    }
+
+    /// Checks the owner's declared requirements. With `follow_services` enabled, also returns
+    /// the first direct dependency that is scoped or has a scoped service in its constructor chain.
+    fn dependencies(&mut self, name: &'static str, dependencies: &[DependencyEdge], follow_services: bool) -> Option<usize> {
+        let mut next_on_scoped_path = None;
+        self.path.push(name);
+        for dependency in dependencies {
             match *dependency {
-                Dependency::Service(id, name) => match self.scope.registration(&id) {
-                    Some(registration) => self.service(id, registration),
-                    None => panic!("Invalid dependency graph: {} -> service {name} is not registered", self.path.join(" -> ")),
+                DependencyEdge::Service {
+                    type_id: id,
+                    name,
+                    forgot_register_message,
+                } => match self.scope.registration_id(&id) {
+                    Some(registration) if follow_services && self.validate_and_check_for_scoped_service(registration) => {
+                        next_on_scoped_path.get_or_insert(registration);
+                    }
+                    Some(_) => {}
+                    None => panic!(
+                        "Invalid dependency graph: {} -> service {name} is not registered. {}",
+                        self.path.join(" -> "),
+                        forgot_register_message()
+                    ),
                 },
-                Dependency::Configuration { name, problem } => {
+                DependencyEdge::Trait { trait_id, name, key, all } => {
+                    if all && !follow_services {
+                        continue;
+                    }
+                    let ids = self.scope.select_bindings(&trait_id, key);
+                    if all {
+                        for &id in ids {
+                            if self.validate_and_check_for_scoped_service(id) {
+                                next_on_scoped_path.get_or_insert(id);
+                            }
+                        }
+                    } else if let Some(&id) = ids.last() {
+                        if follow_services && self.validate_and_check_for_scoped_service(id) {
+                            next_on_scoped_path.get_or_insert(id);
+                        }
+                    } else {
+                        let key = key.map(|key| format!(" with key \"{key}\"")).unwrap_or_default();
+                        panic!("Invalid dependency graph: {} -> trait {name}{key} is not bound", self.path.join(" -> "));
+                    }
+                }
+                DependencyEdge::Configuration { name, problem, .. } => {
                     if let Some(configuration) = self.configuration
                         && let Some(reason) = problem(configuration)
                     {
-                        panic!("Invalid dependency graph: {} -> configuration {name} {reason}", self.path.join(" -> "));
+                        panic!("Invalid dependency graph: {} -> configuration {} {reason}", self.path.join(" -> "), name);
                     }
                 }
             }
         }
         self.path.pop();
-        self.visiting.remove(&owner);
-        self.visited.insert(owner);
+        next_on_scoped_path
     }
 }

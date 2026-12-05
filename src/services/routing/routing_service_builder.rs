@@ -1,6 +1,5 @@
 use crate::{
     controller::{ActionRoute, Controller},
-    dependency_injection::DependencyInjectableController,
     services::{
         openapi::{OpenApiService, RegisteredOperation},
         routing::{ControllerActivator, Route, RouteAttribute, RoutingService},
@@ -18,6 +17,7 @@ use std::{
 pub struct RoutingServiceBuilder {
     _router: Router<HashMap<http::Method, Arc<Route>>>,
     pub(crate) _registered_controllers: HashSet<TypeId>,
+    pub(crate) dependencies: HashMap<&'static str, fn() -> Vec<crate::dependency_injection::DependencyEdge>>,
     /// Flat list of operations for OpenAPI generation.
     _operations: Vec<RegisteredOperation>,
 }
@@ -26,7 +26,7 @@ impl RoutingServiceBuilder {
     #[track_caller]
     pub fn register_controller<T>(&mut self, root_route: &'static str, action_routes: Vec<ActionRoute>)
     where
-        T: DependencyInjectableController + Controller,
+        T: Controller,
     {
         self.register_controller_type::<T>();
         for action in action_routes {
@@ -37,8 +37,9 @@ impl RoutingServiceBuilder {
     #[track_caller]
     pub fn register_controller_type<T>(&mut self)
     where
-        T: DependencyInjectableController + Controller,
+        T: Controller,
     {
+        self.dependencies.insert(std::any::type_name::<T>(), || T::dependencies().constructor);
         if !self._registered_controllers.insert(TypeId::of::<T>()) {
             panic!("Registered Controller {} twice", std::any::type_name::<T>());
         }
@@ -47,27 +48,20 @@ impl RoutingServiceBuilder {
     pub fn join_route(root_route: &str, action_route: &str) -> String {
         let root = root_route.trim_matches('/');
         let action = action_route.trim_matches('/');
-
-        if root.is_empty() && action.is_empty() {
-            return "/".into();
+        match (root.is_empty(), action.is_empty()) {
+            (true, true) => "/".into(),
+            (true, false) => format!("/{action}"),
+            (false, true) => format!("/{root}"),
+            (false, false) => format!("/{root}/{action}"),
         }
-
-        if root.is_empty() {
-            return format!("/{action}");
-        }
-
-        if action.is_empty() {
-            return format!("/{root}");
-        }
-
-        format!("/{root}/{action}")
     }
 
     #[track_caller]
     pub fn add_controller_route<T>(&mut self, root_route: &str, action: ActionRoute)
     where
-        T: DependencyInjectableController + Controller,
+        T: Controller,
     {
+        self.dependencies.insert(std::any::type_name::<T>(), || T::dependencies().constructor);
         let route = Self::join_route(root_route, action.route);
         let action_name = action.action_name;
         let controller_name: &'static str = std::any::type_name::<T>().rsplit("::").next().unwrap_or(std::any::type_name::<T>());

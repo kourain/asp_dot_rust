@@ -2,41 +2,55 @@ use std::any::TypeId;
 
 use crate::services::configuration::ConfigurationService;
 
-#[doc(hidden)]
-pub struct ServiceDependencies {
-    pub owner: fn() -> TypeId,
-    pub owner_name: fn() -> &'static str,
-    pub dependencies: fn() -> Vec<Dependency>,
+#[derive(Default)]
+pub struct Dependency {
+    pub constructor: Vec<DependencyEdge>,
+    pub inject_call: Vec<DependencyEdge>,
 }
 
-inventory::collect!(ServiceDependencies);
-
-#[doc(hidden)]
-pub enum Dependency {
-    Service(TypeId, &'static str),
+pub enum DependencyEdge {
+    Service {
+        type_id: TypeId,
+        name: &'static str,
+        forgot_register_message: fn() -> String,
+    },
     Configuration {
+        type_id: TypeId,
         name: &'static str,
         problem: fn(&ConfigurationService) -> Option<&'static str>,
     },
+    /// `Serv<dyn Trait>` (the last binding) or `Servs<dyn Trait>` (every binding), optionally keyed
+    Trait {
+        trait_id: TypeId,
+        name: &'static str,
+        key: Option<&'static str>,
+        all: bool,
+    },
 }
 
-impl Dependency {
-    pub fn service<T: 'static>() -> Self {
-        Self::Service(TypeId::of::<T>(), std::any::type_name::<T>())
+impl DependencyEdge {
+    pub fn service<T: super::DependencyInjectableService>() -> Self {
+        Self::Service {
+            type_id: TypeId::of::<T>(),
+            name: std::any::type_name::<T>(),
+            forgot_register_message: T::forgot_register_message,
+        }
+    }
+
+    pub fn trait_service<Tr: ?Sized + 'static>(key: Option<&'static str>, all: bool) -> Self {
+        Self::Trait {
+            trait_id: TypeId::of::<Tr>(),
+            name: std::any::type_name::<Tr>(),
+            key,
+            all,
+        }
     }
 
     pub fn configuration<T: Send + Sync + 'static, const REQUIRE_VALUE: bool>() -> Self {
         Self::Configuration {
+            type_id: TypeId::of::<T>(),
             name: std::any::type_name::<T>(),
-            problem: |configuration| {
-                if !configuration.contains::<T>() {
-                    Some("is not registered")
-                } else if REQUIRE_VALUE && !configuration.get::<T>().capture().has_value() {
-                    Some("has no value")
-                } else {
-                    None
-                }
-            },
+            problem: ConfigurationService::registration_problem::<T, REQUIRE_VALUE>,
         }
     }
 }

@@ -23,6 +23,10 @@ pub struct ConfigurationWatcherBackgroundService {
 
 #[async_trait]
 impl DependencyInjectableService for ConfigurationWatcherBackgroundService {
+    fn dependencies() -> crate::dependency_injection::Dependency {
+        use crate::dependency_injection::{Dependency, DependencyEdge};
+        Dependency { constructor: vec![DependencyEdge::service::<ConfigurationService>()], ..Default::default() }
+    }
     async fn inject(service_scope: &ServiceProviderScope) -> Self {
         Self {
             configuration: service_scope.get_service::<ConfigurationService>().await,

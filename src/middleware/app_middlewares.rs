@@ -16,24 +16,38 @@ use crate::{
 /// The factory is async so that `DependencyInjectableMiddleware::inject` can resolve services.
 type Factory = Box<dyn for<'a> Fn(&'a ServiceProviderScope, MiddlewareNext) -> Pin<Box<dyn Future<Output = MiddlewareNext> + Send + 'a>> + Send + Sync>;
 
+struct MiddlewareBuilder {
+    type_name: &'static str,
+    dependencies: fn() -> crate::dependency_injection::Dependency,
+    factory: Factory,
+}
+
 pub(crate) struct ApplicationMiddlewaresBuilder {
-    builder: Vec<Factory>,
+    item: Vec<MiddlewareBuilder>,
 }
 impl ApplicationMiddlewaresBuilder {
     pub fn new() -> Self {
-        Self { builder: Vec::new() }
+        Self { item: Vec::new() }
     }
-    pub fn add(&mut self, factory: Factory) {
-        self.builder.push(factory);
+    pub fn add<M: Middleware + 'static>(&mut self, factory: Factory) {
+        self.item.push(MiddlewareBuilder {
+            type_name: std::any::type_name::<M>(),
+            dependencies: M::dependencies,
+            factory,
+        });
     }
+    pub(crate) fn declared_dependencies(&self) -> impl Iterator<Item = (&'static str, crate::dependency_injection::Dependency)> + '_ {
+        self.item.iter().map(|builder| (builder.type_name, (builder.dependencies)()))
+    }
+
     /// Creates the middlewares from the last to the first, so each one receives the one after it as `next`.
     /// Must complete before the HTTP server opens any port.
     pub async fn build_pipeline(self, service_scope: &ServiceProviderScope) -> MiddlewareNext {
-        LOGGER::info(format!("Building middleware pipeline {} middlewares", self.builder.len()));
+        LOGGER::info(format!("Building middleware pipeline {} middlewares", self.item.len()));
         let routing = MiddlewareNext::new(RoutingMiddleware);
         let mut root = routing;
-        for factory in self.builder.into_iter().rev() {
-            root = factory(service_scope, root).await;
+        for builder in self.item.into_iter().rev() {
+            root = (builder.factory)(service_scope, root).await;
         }
         root
     }
@@ -46,7 +60,7 @@ impl Application {
     {
         LOGGER::info(format!("Adding middleware: {}", std::any::type_name::<T>()));
         self._middlewares
-            .add(Box::new(|service_scope, next| Box::pin(async move { MiddlewareNext::new(T::inject(service_scope, next).await) })));
+            .add::<T>(Box::new(|service_scope, next| Box::pin(async move { MiddlewareNext::new(T::inject(service_scope, next).await) })));
         self
     }
     /// Adds a middleware created by your own function, `factory` receives the next middleware.
@@ -57,7 +71,7 @@ impl Application {
     {
         LOGGER::info(format!("Adding middleware factory: {}", std::any::type_name::<M>()));
         let factory = Arc::new(factory);
-        self._middlewares.add(Box::new(move |_, next| {
+        self._middlewares.add::<M>(Box::new(move |_, next| {
             let factory = factory.clone();
             Box::pin(async move { MiddlewareNext::new(factory(next)) })
         }));

@@ -102,6 +102,9 @@ impl MemoryCacheService {
 }
 #[async_trait::async_trait]
 impl DependencyInjectableService for MemoryCacheService {
+    fn dependencies() -> crate::dependency_injection::Dependency {
+        Default::default()
+    }
     async fn inject(_service_scope: &crate::services::service_provider::service_provider_scope::ServiceProviderScope) -> Self
     where
         Self: Sized,

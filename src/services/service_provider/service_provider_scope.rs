@@ -1,134 +1,163 @@
+use super::{ServiceInstance, ServiceType};
+use crate::{
+    ArcAny,
+    dependency_injection::{DependencyInjectableService, Serv, Servs},
+};
 use std::{
     any::{TypeId, type_name},
     collections::HashMap,
     sync::Arc,
 };
-
 use tokio::sync::OnceCell;
 
-use crate::{
-    dependency_injection::{DependencyInjectableService, Serv},
-    services::service_provider::{ServiceInstance, ServiceInstanceType, ServiceType},
-};
-pub struct ServiceProviderScope {
-    _inner_map: HashMap<TypeId, ServiceInstance>,
+#[derive(Clone, Default)]
+struct TraitBindings {
+    unkeyed: Vec<usize>,
+    keyed: HashMap<String, Vec<usize>>,
 }
+
+#[derive(Default)]
+pub struct ServiceProviderScope {
+    pub(super) is_child_scope: bool,
+    pub(crate) registrations: Vec<ServiceInstance>,
+    instance_map: Arc<HashMap<TypeId, usize>>,
+    trait_map: Arc<HashMap<TypeId, TraitBindings>>,
+}
+
 impl ServiceProviderScope {
     pub(crate) fn new() -> Self {
-        Self { _inner_map: HashMap::new() }
-    }
-    pub async fn get_service<T>(&self) -> Serv<T>
-    where
-        T: DependencyInjectableService + Sized + Send + Sync + 'static,
-    {
-        let type_id = TypeId::of::<T>();
-        match self._inner_map.get(&type_id) {
-            Some(instance) => match instance.service_type {
-                ServiceType::Singleton | ServiceType::Scope => {
-                    let arc_any = instance
-                        .instance
-                        .get_or_init(|| async {
-                            let sv = T::inject(self).await;
-                            Serv(Arc::new(sv) as Arc<dyn std::any::Any + Send + Sync>)
-                        })
-                        .await;
-                    Serv::<T>::downcast(arc_any).unwrap_or_else(|_| panic!("Type mismatch when downcasting service: {}", std::any::type_name::<T>()))
-                }
-                ServiceType::Transient => {
-                    let sv = T::inject(self).await;
-                    Serv(Arc::new(sv))
-                }
-            },
-            None => {
-                panic!("{}", T::forgot_register_message());
-            }
-        }
-    }
-    #[track_caller]
-    pub fn add_instance<T>(&mut self, service: Arc<T>, service_type: ServiceType)
-    where
-        T: DependencyInjectableService + Send + Sync + 'static,
-    {
-        if service_type == ServiceType::Transient {
-            let type_name = type_name::<T>();
-            panic!("Cann't add {type_name} to ServiceProviderScope as Transient")
-        }
-        let type_id = TypeId::of::<T>();
-        if self.contains_type_id(&type_id) {
-            let type_name = type_name::<T>();
-            panic!("{type_name} already exist in ServiceProviderScope")
-        }
-        let instance: Arc<ServiceInstanceType> = Arc::new(OnceCell::new());
-        let _ = instance.set(Serv(service));
-        self._inner_map.insert(type_id, ServiceInstance { service_type, instance });
+        Self::default()
     }
 
-    /// Stores a built instance in an existing registration, preserving its lifetime.
-    #[track_caller]
-    pub(crate) fn store_instance<T>(&mut self, service: Arc<T>)
-    where
-        T: DependencyInjectableService,
-    {
-        let registration = self._inner_map.get_mut(&TypeId::of::<T>()).unwrap_or_else(|| panic!("{}", T::forgot_register_message()));
+    fn add_struct<T: DependencyInjectableService>(&mut self, lifetime: ServiceType) -> &mut ServiceInstance {
+        let registration = ServiceInstance::new::<T, T>(lifetime, |value| value);
+        Arc::make_mut(&mut self.instance_map).insert(TypeId::of::<T>(), self.registrations.len());
+        self.registrations.push(registration);
+        self.registrations.last_mut().unwrap()
+    }
+
+    fn add_trait<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(&mut self, key: Option<String>, lifetime: ServiceType, cast: fn(Arc<T>) -> Arc<I>) {
+        let bindings = Arc::make_mut(&mut self.trait_map).entry(TypeId::of::<I>()).or_default();
+        let entries = match key {
+            Some(key) => bindings.keyed.entry(key).or_default(),
+            None => &mut bindings.unkeyed,
+        };
+        entries.push(self.registrations.len());
+        self.registrations.push(ServiceInstance::new(lifetime, cast));
+    }
+
+    pub fn add_scoped<T: DependencyInjectableService>(&mut self) {
+        self.add_struct::<T>(ServiceType::Scoped);
+    }
+    pub fn add_scoped_as<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(&mut self, cast: fn(Arc<T>) -> Arc<I>) {
+        self.add_trait(None, ServiceType::Scoped, cast);
+    }
+    pub fn add_keyed_scoped_as<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(&mut self, key: impl Into<String>, cast: fn(Arc<T>) -> Arc<I>) {
+        self.add_trait(Some(key.into()), ServiceType::Scoped, cast);
+    }
+    pub fn add_singleton<T: DependencyInjectableService>(&mut self) {
+        self.add_struct::<T>(ServiceType::Singleton);
+    }
+    pub fn add_singleton_as<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(&mut self, cast: fn(Arc<T>) -> Arc<I>) {
+        self.add_trait(None, ServiceType::Singleton, cast);
+    }
+    pub fn add_keyed_singleton_as<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(&mut self, key: impl Into<String>, cast: fn(Arc<T>) -> Arc<I>) {
+        self.add_trait(Some(key.into()), ServiceType::Singleton, cast);
+    }
+    pub fn add_transient<T: DependencyInjectableService>(&mut self) {
+        self.add_struct::<T>(ServiceType::Transient);
+    }
+    pub fn add_transient_as<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(&mut self, cast: fn(Arc<T>) -> Arc<I>) {
+        self.add_trait(None, ServiceType::Transient, cast);
+    }
+    pub fn add_keyed_transient_as<I: ?Sized + Send + Sync + 'static, T: DependencyInjectableService>(&mut self, key: impl Into<String>, cast: fn(Arc<T>) -> Arc<I>) {
+        self.add_trait(Some(key.into()), ServiceType::Transient, cast);
+    }
+
+    pub fn add_instance<T: DependencyInjectableService>(&mut self, service: Arc<T>, service_type: ServiceType) {
+        assert!(service_type != ServiceType::Transient, "Cannot add {} to ServiceProviderScope as Transient", type_name::<T>());
+        assert!(!self.instance_map.contains_key(&TypeId::of::<T>()), "{} already exist in ServiceProviderScope", type_name::<T>());
+        self.add_struct::<T>(service_type).instance.set(Arc::new(service)).unwrap();
+    }
+
+    pub(crate) fn store_instance<T: DependencyInjectableService>(&mut self, service: Arc<T>) {
+        let id = self.instance_map.get(&TypeId::of::<T>()).unwrap_or_else(|| panic!("{}", T::forgot_register_message()));
+        let registration = &mut self.registrations[*id];
         assert!(registration.service_type != ServiceType::Transient, "Cannot store a transient service {}", type_name::<T>());
-        let service: Serv<dyn std::any::Any + Send + Sync> = Serv(service);
-        if registration.instance.set(service.clone()).is_err() {
-            registration.instance = Arc::new(OnceCell::from(service));
+        let value: ArcAny = Arc::new(service);
+        if registration.instance.set(value.clone()).is_err() {
+            registration.instance = Arc::new(OnceCell::from(value));
         }
     }
-    pub(crate) fn store_instace_if_exist<T>(&mut self, service: Arc<T>)
-    where
-        T: DependencyInjectableService,
-    {
-        if self.contains_service::<T>() {
+
+    pub(crate) fn store_instace_if_exist<T: DependencyInjectableService>(&mut self, service: Arc<T>) {
+        if self.instance_map.contains_key(&TypeId::of::<T>()) {
             self.store_instance(service);
         }
     }
-    fn add<T>(&mut self, service_type: ServiceType)
-    where
-        T: DependencyInjectableService + Send + Sync + 'static,
-    {
-        let type_id = TypeId::of::<T>();
-        self._inner_map.insert(
-            type_id,
-            ServiceInstance {
-                service_type,
-                instance: Arc::new(OnceCell::new()),
-            },
-        );
+
+    pub fn create_scope(&self) -> Self {
+        Self {
+            is_child_scope: true,
+            registrations: self.registrations.clone(),
+            instance_map: self.instance_map.clone(),
+            trait_map: self.trait_map.clone(),
+        }
     }
-    pub fn add_singleton<T>(&mut self)
-    where
-        T: DependencyInjectableService + Send + Sync + 'static,
-    {
-        self.add::<T>(ServiceType::Singleton);
+
+    pub(crate) fn select_bindings(&self, id: &TypeId, key: Option<&str>) -> &[usize] {
+        let Some(bindings) = self.trait_map.get(id) else { return &[] };
+        match key {
+            Some(key) => bindings.keyed.get(key).map(Vec::as_slice).unwrap_or_default(),
+            None => &bindings.unkeyed,
+        }
     }
-    pub fn add_scope<T>(&mut self)
-    where
-        T: DependencyInjectableService + Send + Sync + 'static,
-    {
-        self.add::<T>(ServiceType::Scope);
+
+    pub(crate) fn registration_id(&self, id: &TypeId) -> Option<usize> {
+        self.select_bindings(id, None).last().or_else(|| self.instance_map.get(id)).copied()
     }
-    pub fn add_transient<T>(&mut self)
-    where
-        T: DependencyInjectableService + Send + Sync + 'static,
-    {
-        self.add::<T>(ServiceType::Transient);
+
+    pub fn contains_type_id(&self, id: &TypeId) -> bool {
+        self.registration_id(id).is_some()
     }
-    pub fn create_scope(&self) -> ServiceProviderScope {
-        ServiceProviderScope { _inner_map: self._inner_map.clone() }
+    pub fn contains_service<T: ?Sized + 'static>(&self) -> bool {
+        self.contains_type_id(&TypeId::of::<T>())
     }
-    pub fn contains_service<T>(&self) -> bool
-    where
-        T: 'static,
-    {
-        let type_id = TypeId::of::<T>();
-        self._inner_map.contains_key(&type_id)
+    pub fn contains_trait<T: ?Sized + 'static>(&self) -> bool {
+        !self.select_bindings(&TypeId::of::<T>(), None).is_empty()
     }
-    pub fn contains_type_id(&self, type_id: &TypeId) -> bool {
-        self._inner_map.contains_key(type_id)
+    pub fn contains_keyed_trait<T: ?Sized + 'static>(&self, key: &str) -> bool {
+        !self.select_bindings(&TypeId::of::<T>(), Some(key)).is_empty()
     }
-    pub(crate) fn registration(&self, type_id: &TypeId) -> Option<&ServiceInstance> {
-        self._inner_map.get(type_id)
+
+    pub async fn get_service<T: ?Sized + Send + Sync + 'static>(&self) -> Serv<T> {
+        match self.registration_id(&TypeId::of::<T>()) {
+            Some(id) => Serv(self.registrations[id].resolve(self).await),
+            None => panic!("Service {} not found in scope, did you forget to register it?", type_name::<T>()),
+        }
+    }
+
+    pub async fn get_keyed_service<T: ?Sized + Send + Sync + 'static>(&self, key: &str) -> Serv<T> {
+        let id = self
+            .select_bindings(&TypeId::of::<T>(), Some(key))
+            .last()
+            .unwrap_or_else(|| panic!("Service {} with key {key:?} not found in scope, did you forget to register it?", type_name::<T>()));
+        Serv(self.registrations[*id].resolve(self).await)
+    }
+
+    pub async fn get_services<T: ?Sized + Send + Sync + 'static>(&self) -> Servs<T> {
+        self.resolve_all(None).await
+    }
+    pub async fn get_keyed_services<T: ?Sized + Send + Sync + 'static>(&self, key: &str) -> Servs<T> {
+        self.resolve_all(Some(key)).await
+    }
+
+    async fn resolve_all<T: ?Sized + Send + Sync + 'static>(&self, key: Option<&str>) -> Servs<T> {
+        let ids = self.select_bindings(&TypeId::of::<T>(), key);
+        let mut values = Vec::with_capacity(ids.len());
+        for &id in ids {
+            values.push(Serv(self.registrations[id].resolve(self).await));
+        }
+        Servs(values)
     }
 }

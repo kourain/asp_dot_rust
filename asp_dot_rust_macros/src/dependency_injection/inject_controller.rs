@@ -4,7 +4,7 @@ use syn::ItemImpl;
 
 use super::{
     flags::ConstructorInjectOptions,
-    inject::{Constructor, ExtraArgument, expand_constructor},
+    inject::{Constructor, ExtraArgument, expand_constructor, without_di_attributes},
 };
 use crate::utils::find_crate::asp_dot_rust_crate_path;
 
@@ -23,12 +23,13 @@ pub(crate) fn expand(item: TokenStream) -> TokenStream {
             value: quote! { http_context },
             rejected_type: Some("HttpContext"),
         }),
-        options: ConstructorInjectOptions::OPTIONAL | ConstructorInjectOptions::CHECK_REGISTRATIONS,
+        options: ConstructorInjectOptions::OPTIONAL,
     };
     expand_constructor(&input, constructor, &main_crate).map_or_else(
         |error| error,
         |inject| {
-            let mut output = item;
+            let output = without_di_attributes(&input, false, &main_crate);
+            let mut output = TokenStream::from(quote! { #output });
             output.extend(TokenStream::from(inject));
             output
         },
