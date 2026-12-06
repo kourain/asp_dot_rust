@@ -18,7 +18,7 @@ minimal = []
 default = ["controller"]
 full = ["controller", "basic_auth", "jwt_auth", "https", "websocket"]
 
-controller = []
+controller = ["dep:inventory", "dep:quick-xml", "dep:serde_urlencoded"]
 basic_auth = ["dep:base64"]
 jwt_auth = ["dep:jsonwebtoken"]
 https = ["rustls", "tokio-rustls", "rustls-pemfile"]
@@ -43,7 +43,7 @@ colored = "3.1.1"
 dashmap = "6.2.1"
 futures = "0.3.34"
 futures-util = "0.3.34"
-inventory = "0.3.25"
+inventory = { version = "0.3.25", optional = true }
 jsonwebtoken = { version = "12.0.0", optional = true }
 hyper = { version = "1.13.0", features = [
     "client",
@@ -69,24 +69,24 @@ notify-debouncer-full = "0.8.0"
 regex = "1.13.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-quick-xml = { version = "0.42.0", features = ["serialize"] }
-serde_urlencoded = "0.7.1"
+quick-xml = { version = "0.42.0", optional = true, features = ["serialize"] }
+rustls = { version = "0.23.43", default-features = false, optional = true, features = ["ring", "std", "tls12"] }
+rustls-pemfile = { version = "2.2.0", optional = true }
+serde_urlencoded = { version = "0.7.1", optional = true }
 tokio = { version = "1.54.1", features = ["full"] }
+tokio-rustls = { version = "0.26.4", default-features = false, optional = true, features = ["ring", "tls12"] }
 tokio-tungstenite = { version = "0.30", optional = true, default-features = false, features = ["handshake"] }
 toml = "1.2.3"
 typeid = "1.0.3"
 uuid = { version = "1.29.3", features = ["v7"] }
 ulid = "3.0.0"
 urlencoding = "2.1.3"
-rustls = { version = "0.23.43", default-features = false, optional = true, features = ["ring", "std", "tls12"] }
-tokio-rustls = { version = "0.26.4", default-features = false, optional = true, features = ["ring", "tls12"] }
-rustls-pemfile = { version = "2.2.0", optional = true }
 
 asp_dot_rust_macros = { version = "0.3.0", path = "asp_dot_rust_macros" }
 
 [[test]]
 name = "test_web_sockets"
-required-features = ["websocket"]
+required-features = ["controller", "websocket"]
 
 [[example]]
 name = "web_socket_echo"

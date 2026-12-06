@@ -1,17 +1,18 @@
-use std::{any::Any, collections::HashMap, pin::Pin, sync::Arc};
+use std::{any::Any, collections::HashMap, sync::Arc};
 
-use crate::{
-    controller::Controller,
-    http_context::{HttpContext, HttpContextRef},
-};
+use crate::http_context::HttpContext;
+#[cfg(feature = "controller")]
+use crate::{controller::Controller, http_context::HttpContextRef};
 
-pub(crate) type ControllerActivator = fn(HttpContextRef) -> Pin<Box<dyn Future<Output = Box<dyn Controller>> + Send>>;
+#[cfg(feature = "controller")]
+pub(crate) type ControllerActivator = fn(HttpContextRef) -> std::pin::Pin<Box<dyn Future<Output = Box<dyn Controller>> + Send>>;
 pub type RouteAttributeMap = HashMap<&'static str, Box<dyn Any + Send + Sync + 'static>>;
 
 type EndpointHandler = dyn for<'a> Fn(&'a mut HttpContext) -> futures::future::BoxFuture<'a, ()> + Send + Sync;
 
 pub(crate) enum RouteActivator {
     ApplicationRoute(Box<EndpointHandler>),
+    #[cfg(feature = "controller")]
     Controller(ControllerActivator),
 }
 
@@ -19,12 +20,14 @@ impl std::fmt::Debug for RouteActivator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::ApplicationRoute(_) => "ApplicationRoute",
+            #[cfg(feature = "controller")]
             Self::Controller(_) => "Controller",
         })
     }
 }
 
 pub(crate) enum RouteType {
+    #[cfg(feature = "controller")]
     ByMethod(HashMap<http::Method, Arc<Route>>),
     Any(Arc<Route>),
 }

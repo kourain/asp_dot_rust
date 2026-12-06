@@ -204,6 +204,7 @@ impl HttpResponse {
         self.send_chunk(data).await
     }
 
+    #[cfg(feature = "controller")]
     pub(crate) fn set_buffered_content_length(&mut self) {
         if !self.has_started() && !status_forbids_body(self.status_code) {
             self.set_representation_length(self.body.len());

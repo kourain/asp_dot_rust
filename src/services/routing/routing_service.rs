@@ -10,7 +10,7 @@ pub struct RoutingService {
 }
 
 impl RoutingService {
-    pub fn resolve(&self, uri: &http::Uri, method: &http::Method) -> ResolvedRoute {
+    pub fn resolve(&self, uri: &http::Uri, _method: &http::Method) -> ResolvedRoute {
         let query_params = uri.query().map(parse_query_string).unwrap_or_default();
         let mut resolved = ResolvedRoute { query_params, ..Default::default() };
         let Ok(matched) = self._router.at(Self::normalize_path(uri.path())) else {
@@ -18,10 +18,11 @@ impl RoutingService {
         };
         let route = match matched.value {
             RouteType::Any(route) => route,
+            #[cfg(feature = "controller")]
             RouteType::ByMethod(methods) => {
-                let route = match *method {
-                    http::Method::HEAD => methods.get(method).or_else(|| methods.get(&http::Method::GET)),
-                    _ => methods.get(method),
+                let route = match *_method {
+                    http::Method::HEAD => methods.get(_method).or_else(|| methods.get(&http::Method::GET)),
+                    _ => methods.get(_method),
                 };
                 let Some(route) = route else {
                     resolved.router_info = RoutingResult::MethodNotAllowed(methods.keys().cloned().collect());
@@ -48,6 +49,7 @@ impl RoutingService {
     /// explicitly registered methods and omits implicit HEAD-to-GET fallback.
     pub fn get_allowed_methods(&self, path: &str) -> Option<HashSet<http::Method>> {
         match self._router.at(Self::normalize_path(path)).map(|matched| matched.value) {
+            #[cfg(feature = "controller")]
             Ok(RouteType::ByMethod(methods)) => Some(methods.keys().cloned().collect()),
             Ok(RouteType::Any(_)) => Some(HashSet::new()),
             Err(_) => None,
