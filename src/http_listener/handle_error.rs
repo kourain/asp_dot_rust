@@ -136,11 +136,12 @@ impl HandleError {
         let mut keep_location = false;
         for line in backtrace.lines().skip(after_hook) {
             if let Some(symbol) = frame_symbol(line) {
-                // MSVC uses an impl number where other targets print the HandleError type.
-                if symbol.strip_prefix(handler_module).and_then(|symbol| symbol.split("::").nth(1)) == Some("run") {
+                // The receiver can be an MSVC impl number, HandleError or <HandleError>.
+                let receiver = symbol.strip_prefix('<').unwrap_or(symbol);
+                if receiver.strip_prefix(handler_module).and_then(|symbol| symbol.split("::").nth(1)) == Some("run") {
                     break;
                 }
-                let panic_runtime = ["std::panicking::", "core::panicking::", "std::sys::backtrace::", "std::backtrace::", "rust_begin_unwind"]
+                let panic_runtime = ["std::panicking::", "core::panicking::", "std::sys::backtrace::", "std::backtrace::", "rust_begin_unwind", "__rustc::rust_begin_unwind"]
                     .iter()
                     .any(|prefix| symbol.starts_with(prefix));
                 let future_adapter = (symbol.starts_with("core::future::future::") && symbol.contains("::poll"))
