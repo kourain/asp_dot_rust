@@ -85,9 +85,13 @@ impl Application {
         let http = start_http_listener(&ip, http_port, service_provider.clone(), middleware_pipeline.clone());
         #[cfg(feature = "https")]
         let result = {
-            let tls_config = tls_config.expect("HTTPS ports require a loaded TLS certificate");
-            let https = crate::http_listener::https::start_https_listener(&ip, https_port, service_provider, middleware_pipeline, tls_config);
-            tokio::try_join!(http, https).map(|_| ())
+            if !https_port.is_empty() {
+                let tls_config = tls_config.expect("HTTPS ports require a loaded TLS certificate");
+                let https = crate::http_listener::https::start_https_listener(&ip, https_port, service_provider, middleware_pipeline, tls_config);
+                tokio::try_join!(http, https).map(|_| ())
+            } else {
+                http.await
+            }
         };
         #[cfg(not(feature = "https"))]
         let result = http.await;
