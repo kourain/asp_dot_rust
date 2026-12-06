@@ -2,11 +2,22 @@
 
 ## 0.3.1
 
+### 0.3.1 New
+
+- Static file responses advertise `Accept-Ranges: bytes`. A `GET` with a single bounded, open-ended or suffix byte range can now resume a download or fetch part of a file. The middleware streams the selected bytes with `206 Partial Content` and `Content-Range`. An unsatisfiable range returns `416` with `Content-Range: bytes */<length>`.
+- Malformed ranges, multiple ranges and requests with `If-Range` fall back to the full file on `GET`. `HEAD` reports the full file length even when the request includes `Range`.
+
 ### 0.3.1 Change
 
 - HTTPS listeners now configure the AWS-LC provider on each rustls server configuration. With rustls 0.23.48, TLS 1.3 prefers the hybrid post-quantum key exchange `X25519MLKEM768` when the client supports it.
 - HTTPS listeners now load PEM certificate chains and private keys through `rustls::pki_types`, replacing the unmaintained `rustls-pemfile` crate. [RUSTSEC-2025-0134](https://rustsec.org/advisories/RUSTSEC-2025-0134.html)
 - Removed the unused direct dependency on `memchr` and the unused build dependency on `chrono`. Logging still uses `chrono` at runtime.
+
+### 0.3.1 Fix
+
+- Applications built with `https` or `full` can start with only an HTTP port. The server requires a TLS certificate and key only when an HTTPS port is configured.
+- Enabling `jwt_auth` now selects the AWS-LC cryptographic backend for `jsonwebtoken`. On Windows x86-64 MSVC, the build enables the `prebuilt-nasm` feature of `aws-lc-rs`.
+- Static file read errors now return an empty `500 Internal Server Error` before the response starts. If streaming has already started, the middleware aborts the response.
 
 ## 0.3.0
 
