@@ -1,5 +1,13 @@
 # Change log
 
+## 0.3.1
+
+### 0.3.1 Change
+
+- HTTPS listeners now configure the AWS-LC provider on each rustls server configuration. With rustls 0.23.48, TLS 1.3 prefers the hybrid post-quantum key exchange `X25519MLKEM768` when the client supports it.
+- HTTPS listeners now load PEM certificate chains and private keys through `rustls::pki_types`, replacing the unmaintained `rustls-pemfile` crate. [RUSTSEC-2025-0134](https://rustsec.org/advisories/RUSTSEC-2025-0134.html)
+- Removed the unused direct dependency on `memchr` and the unused build dependency on `chrono`. Logging still uses `chrono` at runtime.
+
 ## 0.3.0
 
 The license for `asp_dot_rust` changed from MIT to MPL-2.0. The `asp_dot_rust_macros` crate uses MIT.

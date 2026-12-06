@@ -1,8 +1,8 @@
 use rustls::ServerConfig;
-use rustls_pemfile::{certs, private_key};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
 use std::{
     fs::File,
-    io::{BufReader, Error, ErrorKind},
+    io::{Error, ErrorKind},
     path::Path,
     sync::Arc,
 };
@@ -13,16 +13,10 @@ use std::{
 /// This is called once at application build time (not per-connection), so the
 /// (small) cost of reading and parsing the files from disk is paid only once.
 pub(crate) fn build_tls_server_config(cert_path: &Path, key_path: &Path) -> Result<Arc<ServerConfig>, Error> {
-    // install the default ring crypto provider, which is required for rustls to work
-    _ = rustls::crypto::ring::default_provider().install_default();
-
     let cert_file = File::open(cert_path).map_err(|e| Error::new(e.kind(), format!("Failed to read certificate file '{}': {}", cert_path.display(), e)))?;
     let key_file = File::open(key_path).map_err(|e| Error::new(e.kind(), format!("Failed to read private key file '{}': {}", key_path.display(), e)))?;
 
-    let mut cert_reader = BufReader::new(cert_file);
-    let mut key_reader = BufReader::new(key_file);
-
-    let cert_chain = certs(&mut cert_reader)
+    let cert_chain = CertificateDer::pem_reader_iter(cert_file)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| Error::new(ErrorKind::InvalidData, format!("Failed to parse TLS certificate in '{}': {}", cert_path.display(), e)))?;
 
@@ -30,11 +24,15 @@ pub(crate) fn build_tls_server_config(cert_path: &Path, key_path: &Path) -> Resu
         return Err(Error::new(ErrorKind::InvalidData, format!("No certificates found in file '{}'", cert_path.display())));
     }
 
-    let key = private_key(&mut key_reader)
+    let key = PrivateKeyDer::pem_reader_iter(key_file)
+        .next()
+        .transpose()
         .map_err(|e| Error::new(ErrorKind::InvalidData, format!("Failed to parse TLS private key in '{}': {}", key_path.display(), e)))?
         .ok_or_else(|| Error::new(ErrorKind::InvalidData, format!("No private key found in file '{}'", key_path.display())))?;
 
-    let mut config = ServerConfig::builder()
+    let mut config = ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(Error::other)?
         .with_no_client_auth()
         .with_single_cert(cert_chain, key)
         .map_err(|e| Error::new(ErrorKind::InvalidData, format!("Invalid TLS certificate/key pair: {}", e)))?;
