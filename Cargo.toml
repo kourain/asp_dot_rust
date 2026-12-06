@@ -14,7 +14,14 @@ exclude = ["tests/"]
 doctest = false
 
 [features]
-default = ["websocket"]
+minimal = []
+default = ["controller"]
+full = ["websocket", "jwt_auth", "basic_auth"]
+
+controller = []
+basic_auth = ["dep:base64"]
+jwt_auth = ["dep:jsonwebtoken"]
+https = []
 websocket = ["dep:tokio-tungstenite"]
 
 [build-dependencies]
@@ -30,14 +37,14 @@ async-compression = { version = "0.4.52", features = [
     "zstd",
 ] }
 async-trait = "0.1.92"
-base64 = "0.23.1"
+base64 = { version = "0.23.1", optional = true }
 chrono = "0.4.45"
 colored = "3.1.1"
 dashmap = "6.2.1"
 futures = "0.3.34"
 futures-util = "0.3.34"
 inventory = "0.3.25"
-jsonwebtoken = { version = "12.0.0", default-features = true }
+jsonwebtoken = { version = "12.0.0", optional = true }
 hyper = { version = "1.13.0", features = [
     "client",
     "server",

@@ -1,0 +1,5 @@
+{
+    "rust-analyzer.testExplorer": true,
+    "rust-analyzer.runnables.extraTestBinaryArgs": [],
+    "rust-analyzer.cargo.features": ["full"]
+}

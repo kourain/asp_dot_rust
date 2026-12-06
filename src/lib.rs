@@ -36,7 +36,10 @@ pub mod third_party {
     pub use http_body;
     pub use http_body_util;
     pub use inventory;
+    #[cfg(feature = "jwt_auth")]
     pub use jsonwebtoken;
+    #[cfg(feature = "basic_auth")]
+    pub use base64;
     pub use matchit;
     pub use quick_xml;
     pub use regex;
