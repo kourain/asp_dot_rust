@@ -2,10 +2,13 @@
 
 ## 0.3.0
 
+The license for `asp_dot_rust` changed from MIT to MPL-2.0. The `asp_dot_rust_macros` crate uses MIT.
+
 ### 0.3.0 New
 
 - `Application::Use` registers inline async middleware. Call `next(ctx).await` to continue the pipeline or write a response and return early. [Middleware guide](docs/middleware.md)
-- Controller actions can register `CONNECT` with `#[route(["GET", "CONNECT"], "/ws")]`. The `websocket` Cargo feature is enabled by default. Incoming HTTP extensions are available through `HttpRequest::extensions`.
+- HTTPS listeners support PEM certificate chains and private keys. Enable `https` and call `with_https_port(port, cert_path, key_path)`, or configure `--https-port`, `--tls-cert` and `--tls-key`. [Server guide](docs/hyper_server.md)
+- Controller actions can register `CONNECT` with `#[route(["GET", "CONNECT"], "/ws")]`. Incoming HTTP extensions are available through `HttpRequest::extensions`.
 - `Application::map` registers async handlers in the same router as controller actions. A pattern such as `/users/{id}` accepts any HTTP method and exposes the decoded `id` to the handler. Registering a mapped handler and a controller action for the same pattern is an error. [Routing guide](docs/routing.md)
 - CORS advertises all policy methods for a mapped endpoint, the intersection of policy and registered methods for a controller route, and no methods for an unmatched path.
 - Added WebSocket middleware and `HttpContext::web_sockets()` for HTTP/1.1 Upgrade and HTTP/2 extended CONNECT, with origin restrictions, subprotocol selection and configurable keep-alive and size limits (`max_message_size`, `max_frame_size`). `WebSocket::close_async` drops the connection when `WebSocketOptions::close_timeout` expires (one second by default). [WebSocket guide](docs/web_sockets.md)
@@ -26,6 +29,10 @@
 
 | Old | New | Note |
 | --- | --- | --- |
+| Basic and JWT authentication were included by default. | Enable `basic_auth` or `jwt_auth` for the middleware you use. | Only `controller` is enabled by default. `full` enables controllers, both authentication schemes, HTTPS and WebSockets. |
+| Controller APIs were always available. | Controller registration, macros and body binders require `controller`. | With `default-features = false`, use `Application::map` for direct handlers or explicitly enable `controller`. |
+| `with_https_port(port)` | `with_https_port(port, cert_path, key_path)` | Enable `https` and supply both PEM files. |
+| `services::service_provider::service_provider_scope::ServiceProviderScope` | `services::service_provider::ServiceProviderScope` | Update imports that used the nested module. |
 | `Application::add_middleware::<T>()` | `Application::use_middleware::<T>()` | Registers middleware constructed through dependency injection. |
 | `Application::add_middleware_factory` | `Application::use_factory` | Rename the method at each factory registration. |
 | `MemoryCacheBackgroundService` | `MemoryCacheCleanerBackgroundService` | Update direct imports. `add_memory_cache()` registers the cleaner automatically. |
