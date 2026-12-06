@@ -4,6 +4,18 @@ A middleware is created once when the application runs and holds the next middle
 
 ## Write a middleware
 
+### Register an inline handler
+
+Call `Use` on the application after `build()`. Code after `next(ctx).await` runs when the inner middleware returns. To end a request early, set the response and return before calling `next`.
+
+```rust
+app.Use(async |ctx, next| {
+    let started = std::time::Instant::now();
+    next(ctx).await;
+    asp_dot_rust::logging::LOGGER::debug(format!("Request took {:?}", started.elapsed()));
+});
+```
+
 ### Inject struct fields with `#[derive(DependencyInjectableMiddleware)]`
 
 ```rust
@@ -71,7 +83,7 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | `use_cors()` | Applies the origin policy and answers allowed preflight requests. | Register `CorsConfiguration`. An empty entry uses its default. |
 | `use_rate_limit()` | Counts requests per client socket IP and returns 429 when the limit is exceeded. | Requires a populated `RateLimitConfiguration`. |
 | `use_request_timeout()` | Limits the time spent in the inner pipeline. On timeout it returns 408 or aborts a response that has already started. | Requires a populated `RequestTimeoutConfiguration`. |
-| `use_static_files()` | Serves files under the configured directory for GET and HEAD. GET streams a single satisfiable byte range with 206 and returns 416 for an unsatisfiable range. Malformed ranges, multiple ranges and requests with `If-Range` fall back to a full GET. HEAD returns file headers. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
+| `use_static_files()` | GET buffers the whole file and returns 200, including when the request contains a `Range` header. HEAD returns the file headers with an empty body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
 | `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. | No configuration required. |
 | `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Requires a populated `JwtAuthConfiguration`. |
 | `use_swagger()` | Serves the UI and generated API document. | Uses the routing service. [Swagger endpoints](./swagger.md#endpoints) |

@@ -317,7 +317,6 @@ pub fn derive_dependency_injectable_service(item: TokenStream) -> TokenStream {
 /// Selects a keyed dependency for an injected parameter or field, e.g. `#[di(key = "email")]`.
 /// Use `#[di(default)]` on a field to initialize it with `Default::default()`.
 /// Use `#[di(ignore_missing_http_context)]` on a derived controller to suppress the missing `HttpContextRef` warning.
-/// see: [`DIOptions`](crate::dependency_injection::flags::DIOptions) 
 #[proc_macro_attribute]
 pub fn di(_: TokenStream, item: TokenStream) -> TokenStream {
     item

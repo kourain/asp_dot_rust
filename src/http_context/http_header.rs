@@ -24,7 +24,7 @@ pub(crate) fn append_vary(headers: &mut HeaderMap, field: &'static str) {
     }
 }
 
-/// extension for HeaderMap<HeaderValue>
+/// Header helpers for `HeaderMap<HeaderValue>`.
 pub trait HttpHeaderExt {
     /// get the Authorization header value, if present
     fn authorization(&self) -> Option<String>;

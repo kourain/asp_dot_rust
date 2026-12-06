@@ -43,12 +43,12 @@ impl LOGGER {
         }
     }
 
-    // check if logger running
+    /// Returns whether log publishing is enabled process-wide.
     pub fn is_running() -> bool {
         LOG_RUNNING.load(Ordering::Relaxed)
     }
 
-    /// set format of log output, e.g. "[{level}] {requestid} {timestamp} {message}"
+    /// Sets the console output format, for example `"[{level}] {timestamp} {message}"`.
     pub fn with_format(format: impl Into<String>) {
         _ = Self::get_sender().send(LogCommand::SetLogFormat(format.into()));
     }

@@ -1,6 +1,6 @@
 # WebSockets
 
-The `websocket` Cargo feature is enabled by default. To disable it in your application, set `asp_dot_rust = { version = "0.2", default-features = false }` in `Cargo.toml`. To enable WebSockets explicitly with default features disabled, add `features = ["websocket"]` to that dependency.
+The `websocket` Cargo feature is enabled by default. To disable it in your application, set `asp_dot_rust = { version = "0.3", default-features = false }` in `Cargo.toml`. To enable WebSockets explicitly with default features disabled, add `features = ["websocket"]` to that dependency.
 
 With the feature enabled, Hyper advertises extended CONNECT when it opens an HTTP/2 connection. A request becomes available to `ctx.web_sockets()` only when it reaches the registered WebSocket middleware and passes its handshake and origin checks. Middleware registered earlier can change the headers or end the request before those checks run.
 

@@ -1,9 +1,11 @@
 # Change log
 
-## Unreleased
+## 0.3.0
 
-### Unreleased New
+### 0.3.0 New
 
+- `Application::Use` registers inline async middleware. Call `next(ctx).await` to continue the pipeline or write a response and return early. [Middleware guide](docs/middleware.md)
+- Controller actions can register `CONNECT` with `#[route(["GET", "CONNECT"], "/ws")]`. The `websocket` Cargo feature is enabled by default. Incoming HTTP extensions are available through `HttpRequest::extensions`.
 - `Application::map` registers async handlers in the same router as controller actions. A pattern such as `/users/{id}` accepts any HTTP method and exposes the decoded `id` to the handler. Registering a mapped handler and a controller action for the same pattern is an error. [Routing guide](docs/routing.md)
 - CORS advertises all policy methods for a mapped endpoint, the intersection of policy and registered methods for a controller route, and no methods for an unmatched path.
 - Added WebSocket middleware and `HttpContext::web_sockets()` for HTTP/1.1 Upgrade and HTTP/2 extended CONNECT, with origin restrictions, subprotocol selection and configurable keep-alive and size limits (`max_message_size`, `max_frame_size`). `WebSocket::close_async` drops the connection when `WebSocketOptions::close_timeout` expires (one second by default). [WebSocket guide](docs/web_sockets.md)
@@ -12,10 +14,21 @@
 - Keyed services: `add_keyed_singleton_as` and `#[di(key = "...")]` on a `Serv<dyn Trait>` or `Servs<dyn Trait>` field or parameter. Keyed and non-keyed bindings are separate.
 - Startup dependency validation follows trait bindings, keys and `Servs`. A `Serv<dyn Trait>` without a binding is reported as an unbound trait.
 
-### Unreleased Breaking Change
+### 0.3.0 Fix
+
+- The default console logger starts on the next logger call inside Tokio even if the application builder first logged outside a runtime. It can also restart after its previous runtime shuts down. [Logging guide](docs/logging.md)
+- Expired memory-cache entries miss immediately. Async cache factories run outside the cache lock and preserve an unexpired value written while the factory was running.
+- `AppQueueService` keeps the first item enqueued and supports enqueue and dequeue through a shared reference. Each queue marker and value type has its own FIFO queue.
+- Static files handle GET and HEAD and forward other methods to the next middleware. HEAD returns the file length without reading the body.
+- Body binders apply their missing-header defaults to an empty media type, including a parameter-only `Content-Type`. Controller QUERY actions still require a media type. [Model binding](docs/model_binding.md)
+
+### 0.3.0 Breaking Change
 
 | Old | New | Note |
 | --- | --- | --- |
+| `MemoryCacheBackgroundService` | `MemoryCacheCleanerBackgroundService` | Update direct imports. `add_memory_cache()` registers the cleaner automatically. |
+| `HttpRequest::request_id` and `HttpContext::service_provider` used `ReadOnly<T>`. | These fields use `ReadOnlyInternal<T>`. | Read access through dereferencing still works. Update explicit wrapper types. |
+| Manual controllers implemented `Controller` independently of injection. | `Controller` requires `DependencyInjectableController`. | Implement the injector or use a controller injection macro. |
 | `RoutingService::get_allowed_methods(path)` returned `HashSet<http::Method>`. | It returns `Option<HashSet<http::Method>>`. | Handle `None` for an unmatched path, `Some(empty_set)` for an endpoint accepting any method, and `Some(nonempty_set)` for explicitly registered methods. |
 | `ServiceType::Scope`, `add_scope`, `add_scope_as`, `add_keyed_scope_as` | `ServiceType::Scoped`, `add_scoped`, `add_scoped_as`, `add_keyed_scoped_as` | Update scoped lifetime registrations and matches on `ServiceType`. |
 | Manual `DependencyInjectableService` implementations could omit dependency metadata. | Every implementation must define `fn dependencies() -> Dependency`. | Declare all constructor dependencies. Use `Dependency::default()` for a service with none. |
