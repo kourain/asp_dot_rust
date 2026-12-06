@@ -13,7 +13,7 @@ use crate::{
     dependency_injection::{DependencyInjectableService, Serv},
     hosted_service::BackGroundService,
     logging::LOGGER,
-    services::{configuration::ConfigurationService, service_provider::service_provider_scope::ServiceProviderScope},
+    services::{configuration::ConfigurationService, service_provider::ServiceProviderScope},
 };
 
 /// Watches the TOML files of `ConfigurationService` and reloads the configuration when they change.
@@ -23,6 +23,10 @@ pub struct ConfigurationWatcherBackgroundService {
 
 #[async_trait]
 impl DependencyInjectableService for ConfigurationWatcherBackgroundService {
+    fn dependencies() -> crate::dependency_injection::Dependency {
+        use crate::dependency_injection::{Dependency, DependencyEdge};
+        Dependency { constructor: vec![DependencyEdge::service::<ConfigurationService>()], ..Default::default() }
+    }
     async fn inject(service_scope: &ServiceProviderScope) -> Self {
         Self {
             configuration: service_scope.get_service::<ConfigurationService>().await,

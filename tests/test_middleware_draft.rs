@@ -96,11 +96,11 @@ async fn draft_runs_in_order_and_stop() {
     builder.with_loopback_ip().with_http_port(port);
     builder.add_controllers();
     let mut app = builder.build();
-    app.add_middleware::<Outer>()
-        .add_middleware::<Guard>()
-        .add_middleware::<Slow>()
-        .add_middleware::<Wrapper>()
-        .add_middleware::<Shared>();
+    app.use_middleware::<Outer>()
+        .use_middleware::<Guard>()
+        .use_middleware::<Slow>()
+        .use_middleware::<Wrapper>()
+        .use_middleware::<Shared>();
     tokio::spawn(app.run());
     for _ in 0..100 {
         if TcpStream::connect(("127.0.0.1", port)).is_ok() {

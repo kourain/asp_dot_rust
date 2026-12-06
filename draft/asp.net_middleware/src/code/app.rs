@@ -13,8 +13,8 @@ impl Application {
         let mw = ApplicationMiddwareBuilder::new();
         Self { mw, sp }
     }
-    pub fn add_middleware<T: Middleware + 'static>(&mut self) {
-        self.mw.add_middleware::<T>();
+    pub fn use_middleware<T: Middleware + 'static>(&mut self) {
+        self.mw.use_middleware::<T>();
     }
     pub async fn run(mut self, ctx: &mut HttpContext) {
         let mw = self.mw.build(&self.sp);

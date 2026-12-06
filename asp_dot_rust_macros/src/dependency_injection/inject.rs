@@ -1,12 +1,16 @@
 use proc_macro::TokenStream;
 use proc_macro2::{Span, TokenStream as TokenStream2};
 use quote::{format_ident, quote};
-use syn::{FnArg, ImplItem, ImplItemFn, ItemImpl, Signature};
+use syn::{FnArg, ImplItem, ItemImpl, Signature};
 
-use super::{dependencies::Dependencies, flags::ConstructorInjectOptions};
+use super::{
+    dependencies::Dependencies,
+    flags::{ConstructorInjectOptions, DIOptions, get_di_flaged},
+};
 use crate::utils::{
     compiler_error::{create_compiler_error, token_type_to_string},
     extract_type::{get_exact_type, type_name},
+    r#fn::find_fn,
 };
 
 pub(super) struct Constructor {
@@ -39,6 +43,8 @@ impl InjectedArguments {
                 return Err(create_compiler_error(input, "fn `new` must be an associated function"));
             };
             let ty = &parameter.ty;
+            let key = get_di_flaged(&parameter.attrs, DIOptions::Key, DIOptions::Key)?;
+            let expression = arguments.dependencies.resolve(ty, key)?;
             if let Some(ExtraArgument { name, value, .. }) = &extra
                 && type_name(ty).is_some_and(|ident| ident == *name)
             {
@@ -47,7 +53,7 @@ impl InjectedArguments {
                 }
                 has_extra = true;
                 arguments.values.push(value.clone());
-            } else if let Some(expression) = arguments.dependencies.resolve(ty) {
+            } else if let Some(expression) = expression {
                 let name = format_ident!("__di_arg{index}", span = Span::mixed_site());
                 arguments.bindings.push(quote! { let #name = #expression; });
                 arguments.values.push(quote! { #name });
@@ -64,7 +70,7 @@ impl InjectedArguments {
                 return Err(create_compiler_error(
                     ty,
                     format!(
-                        "Parameter of `{}` must be {allowed_extra}Serv<T>, CfgOption<T>, CfgRequire<T> or CfgReload<T>, found: {found}",
+                        "Parameter of `{}` must be {allowed_extra}Serv<T>, Servs<dyn Trait>, CfgOption<T>, CfgRequire<T> or CfgReload<T>, found: {found}",
                         signature.ident
                     ),
                 ));
@@ -79,11 +85,38 @@ impl InjectedArguments {
     }
 }
 
-pub(super) fn find_fn<'a>(input: &'a ItemImpl, name: &str) -> Option<&'a ImplItemFn> {
-    input.items.iter().find_map(|item| match item {
-        ImplItem::Fn(function) if function.sig.ident == name => Some(function),
-        _ => None,
-    })
+/// The impl block to emit: `#[di(..)]` on parameters is consumed by the macro and must not reach the compiler.
+pub(super) fn without_di_attributes(input: &ItemImpl, middleware: bool, main_crate: &TokenStream2) -> TokenStream2 {
+    let mut output = input.clone();
+    let mut doc_imports = TokenStream2::new();
+    for item in &mut output.items {
+        if let ImplItem::Fn(function) = item {
+            let skip = if function.sig.ident == "new" {
+                0
+            } else if middleware && function.sig.ident == "invoke_async" {
+                2
+            } else {
+                continue;
+            };
+            for argument in function.sig.inputs.iter_mut().skip(skip) {
+                if let FnArg::Typed(parameter) = argument {
+                    parameter.attrs.retain(|attribute| {
+                        if attribute.path().is_ident("di") {
+                            // Preserve the source span on a macro reference for rust-analyzer hover.
+                            let di = attribute.path();
+                            doc_imports.extend(quote! {
+                                #[allow(unused_imports)]
+                                use #main_crate::macros::#di as _;
+                            });
+                            return false;
+                        }
+                        true
+                    });
+                }
+            }
+        }
+    }
+    quote! { #output #doc_imports }
 }
 
 pub(super) fn expand_constructor(input: &ItemImpl, constructor: Constructor, main_crate: &TokenStream2) -> Result<TokenStream2, TokenStream> {
@@ -112,29 +145,22 @@ pub(super) fn expand_constructor(input: &ItemImpl, constructor: Constructor, mai
     };
     let InjectedArguments { dependencies, bindings, values } = InjectedArguments::resolve(&new.sig, new.sig.inputs.iter(), extra_argument)?;
     let configuration = dependencies.configuration_binding(main_crate);
-    let registration_check = if options.contains(ConstructorInjectOptions::CHECK_REGISTRATIONS) {
-        dependencies.check_registrations(self_ty)
-    } else {
-        TokenStream2::new()
-    };
-    let registration = if options.contains(ConstructorInjectOptions::REGISTER_DEPENDENCIES) {
-        dependencies.register(main_crate, self_ty)
-    } else {
-        TokenStream2::new()
-    };
+    let metadata = if options.contains(ConstructorInjectOptions::MIDDLEWARE) {
+        let item = dependencies.dependency_edges(main_crate);
+        quote! { fn constructor_dependencies() -> Vec<#main_crate::dependency_injection::DependencyEdge> { #item } }
+    } else { dependencies.constructor_metadata(main_crate) };
     let (impl_generics, _, where_clause) = input.generics.split_for_impl();
     // Finish borrowing the scope before moving any constructor arguments.
     Ok(quote! {
         #[#main_crate::third_party::async_trait::async_trait]
         impl #impl_generics #main_crate::dependency_injection::#trait_name for #self_ty #where_clause {
+            #metadata
             async fn inject(#parameters) -> Self {
                 #scope_binding
                 #configuration
-                #registration_check
                 #(#bindings)*
                 Self::new(#(#values),*) #await_call
             }
         }
-        #registration
     })
 }

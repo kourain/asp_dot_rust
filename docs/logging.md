@@ -24,7 +24,7 @@ async fn main() {
 }
 ```
 
-The console sink is enabled by default. Make the first logger call inside a Tokio runtime. `ApplicationBuilder::new()` also logs. If the first call starts the console sink outside a runtime, initialization prints a warning and leaves the running flag set. Later calls to `enable_default_logger()` then skip startup. Custom broadcast receivers can still receive entries.
+The console sink is enabled by default. If the first call comes from outside Tokio (for example, from `ApplicationBuilder::new()`), the logger prints a warning. The next log call inside a runtime starts the console task automatically. It can also start again after its previous runtime shuts down. Each new task starts with the default formatting and receives commands from the time it subscribes. Apply console settings inside the runtime that will write the logs.
 
 ## Log levels
 
@@ -151,3 +151,5 @@ tokio::spawn(async move {
 | `LOGGER::enable()` / `disable()` | Resume/stop sending log messages process-wide. |
 | `LOGGER::enable_default_logger()` / `disable_default_logger()` | Turn the built-in console sink on/off without affecting `LOGGER::log`/`enable`/`disable`. |
 | `LOGGER::spawn_log_receiver()` | Get a `LogReceiver` (`broadcast::Receiver<LogCommand>`) to build a custom sink. |
+| `LOGGER::is_running()` | Check whether log publishing is enabled process-wide. |
+| `LOGGER::set_logger_capacity(n)` | Set the broadcast channel capacity before the first logger call creates it. The default is 4096. |

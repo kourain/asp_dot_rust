@@ -1,5 +1,3 @@
-use std::{collections::HashSet, net::IpAddr, sync::Arc};
-
 use crate::{
     Application,
     hosted_service::{ApplicationHostedService, ConfigurationWatcherBackgroundService},
@@ -8,9 +6,10 @@ use crate::{
     services::{
         configuration::ConfigurationService,
         routing::{RoutingService, RoutingServiceBuilder},
-        service_provider::{ServiceType, service_provider_scope::ServiceProviderScope},
+        service_provider::{ServiceProviderScope, ServiceType},
     },
 };
+use std::{collections::HashSet, net::IpAddr, sync::Arc};
 
 pub struct ApplicationBuilder {
     pub name: String,
@@ -21,6 +20,8 @@ pub struct ApplicationBuilder {
     pub service: ServiceProviderScope,
     pub(crate) hosted_services: ApplicationHostedService,
     pub(crate) routing_builder: RoutingServiceBuilder,
+    #[cfg(feature = "https")]
+    pub(crate) tls_config: Option<Arc<rustls::ServerConfig>>,
 }
 
 impl ApplicationBuilder {
@@ -34,11 +35,14 @@ impl ApplicationBuilder {
             service: ServiceProviderScope::new(),
             hosted_services: Vec::new(),
             routing_builder: Default::default(),
+            #[cfg(feature = "https")]
+            tls_config: None,
         };
         LOGGER::info(format!("Initializing application builder: {}", name));
         app
     }
 
+    #[track_caller]
     pub fn with_ip(&mut self, ip: impl Into<String>) -> &mut Self {
         if self.ip.contains(&"0.0.0.0".parse().unwrap()) || self.ip.contains(&"::".parse().unwrap()) {
             self.ip.clear();
@@ -47,6 +51,7 @@ impl ApplicationBuilder {
         self
     }
 
+    #[track_caller]
     pub fn with_loopback_ip(&mut self) -> &mut Self {
         if self.ip.contains(&"0.0.0.0".parse().unwrap()) || self.ip.contains(&"::".parse().unwrap()) {
             self.ip.clear();
@@ -55,6 +60,7 @@ impl ApplicationBuilder {
         self
     }
     /// Binds the application to all available network interfaces
+    #[track_caller]
     pub fn with_any_ip(&mut self) -> &mut Self {
         self.ip.clear();
         self.ip.insert("0.0.0.0".parse().unwrap());
@@ -70,13 +76,34 @@ impl ApplicationBuilder {
         self
     }
 
+    /// Registers an HTTPS port and loads the TLS certificate/private key
+    /// used to serve it. Both files must be PEM-encoded.
+    ///
+    /// `cert_path` should contain the full certificate chain (leaf certificate
+    /// first, followed by any intermediates). `key_path` should contain a
+    /// single PKCS#8, PKCS#1 (RSA), or SEC1 (EC) private key.
+    ///
+    /// Note: only one certificate/key pair is currently supported per
+    /// application. Calling this multiple times with different cert/key
+    /// paths will overwrite the previously loaded TLS configuration — all
+    /// registered HTTPS ports share the same certificate.
+    ///
+    /// Panics at build time (fail-fast) if the certificate or key file
+    /// cannot be read or is malformed, so misconfiguration is caught at
+    /// startup instead of on the first incoming HTTPS request.
+    #[cfg(feature = "https")]
     #[track_caller]
-    pub fn with_https_port(&mut self, port: u16) -> &mut Self {
+    pub fn with_https_port(&mut self, port: u16, cert_path: impl AsRef<std::path::Path>, key_path: impl AsRef<std::path::Path>) -> &mut Self {
         if self.http_port.contains(&port) {
             panic!("Port {} is already in use by HTTP. Please choose a different port for HTTPS.", port);
         }
         self.https_port.insert(port);
-        LOGGER::warn("HTTPS require asp_dot_rust 3.0.0 or later, which is not yet released. Please remove the `--https-port` argument or wait for the release.");
+        match crate::http_listener::https::build_tls_server_config(cert_path.as_ref(), key_path.as_ref()) {
+            Ok(config) => {
+                self.tls_config = Some(config);
+            }
+            Err(e) => panic!("Failed to load TLS certificate/key for HTTPS: {}", e),
+        }
         self
     }
 
@@ -88,11 +115,14 @@ impl ApplicationBuilder {
         let mut service = self.service;
         service.add_instance::<ConfigurationService>(Arc::new(self.configuration), ServiceType::Singleton);
         service.add_singleton::<RoutingService>();
+
         Application {
             name: self.name,
             ip: self.ip,
             http_port: self.http_port,
             https_port: self.https_port,
+            #[cfg(feature = "https")]
+            tls_config: self.tls_config,
             service_provider: service,
             _middlewares: ApplicationMiddlewaresBuilder::new(),
             _hosted_services: self.hosted_services,

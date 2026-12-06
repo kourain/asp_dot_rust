@@ -1,5 +1,50 @@
 # Change log
 
+## 0.3.0
+
+The license for `asp_dot_rust` changed from MIT to MPL-2.0. The `asp_dot_rust_macros` crate uses MIT.
+
+### 0.3.0 New
+
+- `Application::Use` registers inline async middleware. Call `next(ctx).await` to continue the pipeline or write a response and return early. [Middleware guide](docs/middleware.md)
+- HTTPS listeners support PEM certificate chains and private keys. Enable `https` and call `with_https_port(port, cert_path, key_path)`, or configure `--https-port`, `--tls-cert` and `--tls-key`. [Server guide](docs/hyper_server.md)
+- Controller actions can register `CONNECT` with `#[route(["GET", "CONNECT"], "/ws")]`. Incoming HTTP extensions are available through `HttpRequest::extensions`.
+- `Application::map` registers async handlers in the same router as controller actions. A pattern such as `/users/{id}` accepts any HTTP method and exposes the decoded `id` to the handler. Registering a mapped handler and a controller action for the same pattern is an error. [Routing guide](docs/routing.md)
+- CORS advertises all policy methods for a mapped endpoint, the intersection of policy and registered methods for a controller route, and no methods for an unmatched path.
+- Added WebSocket middleware and `HttpContext::web_sockets()` for HTTP/1.1 Upgrade and HTTP/2 extended CONNECT, with origin restrictions, subprotocol selection and configurable keep-alive and size limits (`max_message_size`, `max_frame_size`). `WebSocket::close_async` drops the connection when `WebSocketOptions::close_timeout` expires (one second by default). [WebSocket guide](docs/web_sockets.md)
+- `Serv<dyn Trait>` is supported. Register a trait implementation with `ServiceProviderScope::add_singleton_as::<dyn Trait, T>(|service| service)` and inject it with `#[inject]`, `#[controller_inject]`, `#[middleware]` or `#[derive(DependencyInjectableService)]`. `get_service::<dyn Trait>()` resolves it directly.
+- Multiple implementations: a trait can be bound many times. `Serv<dyn Trait>` resolves the last binding and the new `Servs<dyn Trait>` resolves all of them in registration order.
+- Keyed services: `add_keyed_singleton_as` and `#[di(key = "...")]` on a `Serv<dyn Trait>` or `Servs<dyn Trait>` field or parameter. Keyed and non-keyed bindings are separate.
+- Startup dependency validation follows trait bindings, keys and `Servs`. A `Serv<dyn Trait>` without a binding is reported as an unbound trait.
+
+### 0.3.0 Fix
+
+- The default console logger starts on the next logger call inside Tokio even if the application builder first logged outside a runtime. It can also restart after its previous runtime shuts down. [Logging guide](docs/logging.md)
+- Expired memory-cache entries miss immediately. Async cache factories run outside the cache lock and preserve an unexpired value written while the factory was running.
+- `AppQueueService` keeps the first item enqueued and supports enqueue and dequeue through a shared reference. Each queue marker and value type has its own FIFO queue.
+- Static files handle GET and HEAD and forward other methods to the next middleware. HEAD returns the file length without reading the body.
+- Body binders apply their missing-header defaults to an empty media type, including a parameter-only `Content-Type`. Controller QUERY actions still require a media type. [Model binding](docs/model_binding.md)
+
+### 0.3.0 Breaking Change
+
+| Old | New | Note |
+| --- | --- | --- |
+| Basic and JWT authentication were included by default. | Enable `basic_auth` or `jwt_auth` for the middleware you use. | Only `controller` is enabled by default. `full` enables controllers, both authentication schemes, HTTPS and WebSockets. |
+| Controller APIs were always available. | Controller registration, macros and body binders require `controller`. | With `default-features = false`, use `Application::map` for direct handlers or explicitly enable `controller`. |
+| `with_https_port(port)` | `with_https_port(port, cert_path, key_path)` | Enable `https` and supply both PEM files. |
+| `services::service_provider::service_provider_scope::ServiceProviderScope` | `services::service_provider::ServiceProviderScope` | Update imports that used the nested module. |
+| `Application::add_middleware::<T>()` | `Application::use_middleware::<T>()` | Registers middleware constructed through dependency injection. |
+| `Application::add_middleware_factory` | `Application::use_factory` | Rename the method at each factory registration. |
+| `MemoryCacheBackgroundService` | `MemoryCacheCleanerBackgroundService` | Update direct imports. `add_memory_cache()` registers the cleaner automatically. |
+| `HttpRequest::request_id` and `HttpContext::service_provider` used `ReadOnly<T>`. | These fields use `ReadOnlyInternal<T>`. | Read access through dereferencing still works. Update explicit wrapper types. |
+| Manual controllers implemented `Controller` independently of injection. | `Controller` requires `DependencyInjectableController`. | Implement the injector or use a controller injection macro. |
+| `RoutingService::get_allowed_methods(path)` returned `HashSet<http::Method>`. | It returns `Option<HashSet<http::Method>>`. | Handle `None` for an unmatched path, `Some(empty_set)` for an endpoint accepting any method, and `Some(nonempty_set)` for explicitly registered methods. |
+| `ServiceType::Scope`, `add_scope`, `add_scope_as`, `add_keyed_scope_as` | `ServiceType::Scoped`, `add_scoped`, `add_scoped_as`, `add_keyed_scoped_as` | Update scoped lifetime registrations and matches on `ServiceType`. |
+| Manual `DependencyInjectableService` implementations could omit dependency metadata. | Every implementation must define `fn dependencies() -> Dependency`. | Declare all constructor dependencies. Use `Dependency::default()` for a service with none. |
+| The root provider could resolve scoped services. | Resolving a scoped service from the root panics, including through a transient. | Resolve it from a child scope created with `create_scope()`. |
+| A singleton could capture a scoped service. | Startup rejects direct and transitive singleton-to-scoped constructor paths. | Acquire a child scope per operation when scoped work is needed. |
+| The hidden metadata API exposed `ServiceDependencies` and a `Dependency` enum. | `ServiceDependencies` was removed. `Dependency` is a struct with `constructor` and `inject_call` lists of `DependencyEdge`. | Update manual metadata declarations and consumers. |
+
 ## 0.2.12
 
 ### 0.2.12 New

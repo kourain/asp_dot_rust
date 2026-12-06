@@ -11,6 +11,7 @@ impl ApplicationBuilder {
 
         self.set_ip(&new_cli);
         self.set_http_port(&new_cli);
+        #[cfg(feature = "https")]
         self.set_https_port(&new_cli);
         self
     }
@@ -25,9 +26,16 @@ impl ApplicationBuilder {
             self.with_http_port(port);
         }
     }
+    #[cfg(feature = "https")]
     fn set_https_port(&mut self, cli: &CfgRequire<StartupArgsConfiguration>) {
         if let Some(port) = cli.get_parsed::<u16>("https-port") {
-            self.with_https_port(port);
+            match (cli.get("tls-cert"), cli.get("tls-key")) {
+                (Some(cert), Some(key)) => {
+                    self.with_https_port(port, cert, key);
+                }
+                (None, _) => crate::logging::LOGGER::warn("--https-port was specified without a corresponding --tls-cert"),
+                (_, None) => crate::logging::LOGGER::warn("--https-port was specified without a corresponding --tls-key"),
+            }
         }
     }
 }

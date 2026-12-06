@@ -10,9 +10,9 @@ mod demo_mw;
 #[tokio::main]
 async fn main() {
     let mut app = code::app::Application::new();
-    app.add_middleware::<CountNoDIMiddleware>();
-    app.add_middleware::<CountRequestDIMiddleware>();
-    app.add_middleware::<CountStartupDIMiddleware>();
+    app.use_middleware::<CountNoDIMiddleware>();
+    app.use_middleware::<CountRequestDIMiddleware>();
+    app.use_middleware::<CountStartupDIMiddleware>();
     let mut ctx = HttpContext::default();
     ctx.http_request = "requested\n".into();
     app.run(&mut ctx).await;

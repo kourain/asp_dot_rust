@@ -1,5 +1,7 @@
 #[path = "http_listener/body_fields.rs"]
 mod body_fields;
+#[path = "http_listener/static_files.rs"]
+mod static_files;
 #[path = "http_listener/wrapper_types.rs"]
 mod wrapper_types;
 
@@ -204,10 +206,11 @@ async fn cors_preserves_vary_and_routes_ordinary_options() {
         |builder| {
             builder.configuration.insert(|cors: &mut CorsConfiguration| {
                 cors.allow_origin("https://example.test");
+                cors.allowed_methods = [http::Method::GET].into();
             });
         },
         |app| {
-            app.add_middleware::<VaryByLanguage>().use_cors();
+            app.use_middleware::<VaryByLanguage>().use_cors().map("/any-method", async |_| {});
         },
     )
     .await;
@@ -222,6 +225,11 @@ async fn cors_preserves_vary_and_routes_ordinary_options() {
             .flat_map(|(_, value)| value.split(',').map(str::trim))
             .collect();
         assert!(vary.contains(&"Accept-Language") && vary.contains(&"Origin"), "{response}");
+    }
+    for (path, methods) in [("/any-method", "GET"), ("/missing-route", "")] {
+        let response = raw_request(port, "OPTIONS", path, "Origin: https://example.test\r\nAccess-Control-Request-Method: GET\r\n").await;
+        assert_eq!(status_of(&response), 204);
+        assert_eq!(header_of(&response, "access-control-allow-methods").as_deref(), Some(methods));
     }
 }
 
@@ -242,7 +250,7 @@ async fn timeout_sends_headers_for_its_own_body() {
             builder.configuration.insert(|cfg: &mut RequestTimeoutConfiguration| cfg.timeout_seconds = 0);
         },
         |app| {
-            app.use_request_timeout().add_middleware::<StalledResponse>();
+            app.use_request_timeout().use_middleware::<StalledResponse>();
         },
     )
     .await;
@@ -263,7 +271,7 @@ async fn startup_factory_data_is_released_while_the_pipeline_keeps_serving() {
         18708,
         |_| {},
         move |app| {
-            app.add_middleware_factory(move |next| {
+            app.use_factory(move |next| {
                 assert_eq!(startup_data.len(), 1024);
                 RuntimeMiddleware { next }
             });
@@ -433,6 +441,9 @@ async fn query_routes_bind_body_and_are_discoverable() {
 
     let missing_type = raw_request_with_body(port, method, "/search", &length, body).await;
     assert_eq!(status_of(&missing_type), 400, "{missing_type}");
+    let parameters_only = format!("{length}Content-Type: ;charset=utf-8\r\n");
+    let response = raw_request_with_body(port, method, "/search", &parameters_only, body).await;
+    assert_eq!(status_of(&response), 400, "{response}");
     let text_headers = format!("{length}Content-Type: text/plain\r\n");
     let unsupported = raw_request_with_body(port, method, "/search", &text_headers, body).await;
     assert_eq!(status_of(&unsupported), 415, "{unsupported}");
@@ -480,6 +491,7 @@ async fn controller_validates_only_dtos_that_implement_validate() {
         ("POST", "/limited-form", form, "term=abc", 200, "abc"),
         ("POST", "/limited-form", form, "term=abcd", 422, error),
         ("POST", "/limited-body", json, r#"{"term":"abc"}"#, 200, "abc"),
+        ("POST", "/limited-body", ";charset=utf-8", r#"{"term":"abc"}"#, 200, "abc"),
         ("POST", "/limited-body", json, r#"{"term":"abcd"}"#, 422, error),
         ("POST", "/limited-body", "application/xml", "<root><term>abcd</term></root>", 422, error),
     ] {
@@ -700,4 +712,30 @@ async fn start(port: u16, configure: impl FnOnce(&mut ApplicationBuilder), setup
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("server on port {port} did not start");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn inline_middleware_wraps_and_can_short_circuit() {
+    let port = 18769;
+    start(port, |_| {}, |app| {
+        app.Use(async |ctx, next| {
+            next(ctx).await;
+            ctx.response.headers.insert_str("x-outer", "returned");
+        });
+        let body = String::from("handled");
+        app.Use(async move |ctx, next| {
+            if ctx.request.path() == "/inline" {
+                ctx.response.status_code = http::StatusCode::OK;
+                ctx.response.body = body.as_bytes().to_vec();
+                return;
+            }
+            next(ctx).await;
+        });
+    }).await;
+
+    for (path, expected) in [("/inline", "handled"), ("/listener", "listening")] {
+        let response = raw_request(port, "GET", path, "").await;
+        assert_eq!(body_of(&response), expected);
+        assert_eq!(header_of(&response, "x-outer").as_deref(), Some("returned"));
+    }
 }

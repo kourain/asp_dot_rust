@@ -4,6 +4,20 @@ A middleware is created once when the application runs and holds the next middle
 
 ## Write a middleware
 
+Register a middleware type with `app.use_middleware::<LogMiddleware>()`. The pipeline uses dependency injection to construct it at startup.
+
+### Register an inline handler
+
+Call `Use` on the application after `build()`. Code after `next(ctx).await` runs when the inner middleware returns. To end a request early, set the response and return before calling `next`.
+
+```rust
+app.Use(async |ctx, next| {
+    let started = std::time::Instant::now();
+    next(ctx).await;
+    asp_dot_rust::logging::LOGGER::debug(format!("Request took {:?}", started.elapsed()));
+});
+```
+
 ### Inject struct fields with `#[derive(DependencyInjectableMiddleware)]`
 
 ```rust
@@ -67,10 +81,11 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | Method on `Application` | Behavior | Configuration at pipeline startup |
 | --- | --- | --- |
 | `use_compression()` | Compresses eligible buffered responses after the inner middleware returns. | Optional `CompressionConfiguration`. [Compression](./compression.md) |
+| `use_web_sockets()` | Lets mapped endpoints, middleware and controllers accept HTTP/1.1 and HTTP/2 WebSockets. | Pass options directly with `use_web_sockets_with_options(options)`, or configure defaults with `builder.configuration.add_web_sockets(\|options\| { ... })`. [Echo endpoint example](./web_sockets.md) |
 | `use_cors()` | Applies the origin policy and answers allowed preflight requests. | Register `CorsConfiguration`. An empty entry uses its default. |
 | `use_rate_limit()` | Counts requests per client socket IP and returns 429 when the limit is exceeded. | Requires a populated `RateLimitConfiguration`. |
 | `use_request_timeout()` | Limits the time spent in the inner pipeline. On timeout it returns 408 or aborts a response that has already started. | Requires a populated `RequestTimeoutConfiguration`. |
-| `use_static_files()` | Copies matching files into the response buffer. Middleware must also set a body-permitting status such as 200 for those bytes to be sent if the response still has the initial 204 status. | Register `StaticFileConfiguration`. The configured directory must exist. |
+| `use_static_files()` | GET buffers the whole file and returns 200, including when the request contains a `Range` header. HEAD returns the file headers with an empty body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
 | `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. | No configuration required. |
 | `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Requires a populated `JwtAuthConfiguration`. |
 | `use_swagger()` | Serves the UI and generated API document. | Uses the routing service. [Swagger endpoints](./swagger.md#endpoints) |
@@ -79,6 +94,6 @@ Register middleware on the `Application` returned by `build()`. The first one re
 
 - A middleware is a singleton, take request scoped services in the parameters of `invoke_async`, not in `new`.
 - Middlewares are created when the application runs, after all services are registered.
-- `add_middleware_instance` is replaced by `add_middleware_factory(|next| ..)`.
+- Call `app.use_factory(|next| ...)` to construct middleware once when the pipeline is built.
 - The macro `middleware!(pub Name, |ctx, next| { next.next_async(ctx).await; })` defines a middleware with only the field `next`.
 - Per request trace logging of each middleware was removed from the pipeline.

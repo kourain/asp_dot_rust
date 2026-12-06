@@ -1,4 +1,4 @@
-use crate::{services::routing::ResolvedRoute, utils::ReadOnly};
+use crate::{services::routing::ResolvedRoute, utils::ReadOnlyInternal};
 use http::{HeaderMap, Uri};
 use hyper::body::Incoming;
 use std::sync::Arc;
@@ -8,11 +8,12 @@ use super::request_body::RequestBody;
 
 pub struct HttpRequest {
     pub connection_id: Arc<Ulid>,
-    pub request_id: ReadOnly<Ulid>,
+    pub request_id: ReadOnlyInternal<Ulid>,
     pub http_version: http::Version,
     pub keep_alive: bool,
     pub method: http::Method,
     pub uri: Uri,
+    pub extensions: http::Extensions,
     pub headers: HeaderMap<http::HeaderValue>,
     /// Request body: live stream or in-memory buffer after `enable_buffering`.
     /// Reading more than `max_body_size` bytes from the stream fails with `LengthLimitError`.
@@ -35,11 +36,12 @@ impl HttpRequest {
         let (part, body) = http.into_parts();
         Self {
             connection_id,
-            request_id: ReadOnly::new(Ulid::generate()),
+            request_id: ReadOnlyInternal::new(Ulid::generate()),
             method: part.method,
             uri: part.uri,
             http_version: part.version,
             body: RequestBody::from_incoming(body, max_body_size),
+            extensions: part.extensions,
             headers: part.headers,
             keep_alive: true,
             client_socket_addr,

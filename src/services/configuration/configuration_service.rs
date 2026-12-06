@@ -111,10 +111,10 @@ impl CfgEntry {
     }
 
     pub(crate) fn update_from_toml(&self, toml_value: &toml::Value, full_path_file: &str, is_first_time: bool) {
-        if let Some(updatetor) = &self.updator {
-            if self.allow_file.is_allow(full_path_file) || (is_first_time && self.allow_file.is_not_allowed()) {
-                updatetor(toml_value);
-            }
+        if let Some(updatetor) = &self.updator
+            && (self.allow_file.is_allow(full_path_file) || (is_first_time && self.allow_file.is_not_allowed()))
+        {
+            updatetor(toml_value);
         }
     }
 
@@ -144,6 +144,8 @@ impl ConfigurationService {
         let mut _self = Self::default();
         _self.add_toml_file(r".\appsettings.toml", true);
         _self.insert::<crate::configuration::StartupArgsConfiguration>(|_| {});
+        #[cfg(feature = "websocket")]
+        _self.add_web_sockets(|_| {});
         _self.configure_default_entry::<HyperConfig>(
             "hyper_server",
             CfgEntryAllowReloadFile::AllowedFullPaths(vec![format!("{}\\appsettings.toml", get_executable_folder()).into()]),
@@ -232,12 +234,22 @@ impl ConfigurationService {
     where
         T: Send + Sync + 'static,
     {
+        self._inner
+            .get(std::any::type_name::<T>())
+            .unwrap_or_else(|| {
+                panic!(
+                    "Configuration of type {} was not registered, use `ConfigurationService::configure::<T>(key)`",
+                    std::any::type_name::<T>()
+                )
+            })
+            .downcast::<T>()
+    }
+
+    pub(crate) fn registration_problem<T: Send + Sync + 'static, const REQUIRE_VALUE: bool>(&self) -> Option<&'static str> {
         match self._inner.get(std::any::type_name::<T>()) {
-            Some(entry) => entry.downcast::<T>(),
-            None => panic!(
-                "Configuration of type {} was not registered, use `ConfigurationService::configure::<T>(key)`",
-                std::any::type_name::<T>()
-            ),
+            None => Some("is not registered"),
+            Some(entry) if REQUIRE_VALUE && !entry.downcast::<T>().capture().has_value() => Some("has no value"),
+            Some(_) => None,
         }
     }
 
@@ -258,13 +270,9 @@ impl ConfigurationService {
 
     pub(crate) async fn reload_toml_file_paths(&self, file_paths: HashSet<PathBuf>) {
         for file_path in file_paths {
-            self.reload_toml_file_path(&file_path).await;
-        }
-    }
-
-    pub(crate) async fn reload_toml_file_path(&self, file_path: &PathBuf) {
-        if let Some((_, true)) = self._toml_file_path.iter().find(|(path, _)| path == file_path) {
-            self.load_toml_file(file_path, false).await;
+            if let Some((_, true)) = self._toml_file_path.iter().find(|(path, _)| path == &file_path) {
+                self.load_toml_file(&file_path, false).await;
+            }
         }
     }
 

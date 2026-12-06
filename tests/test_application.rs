@@ -18,11 +18,11 @@ fn health_route_follows_action_cfg() {
         (registration.bootstrap)(&mut builder);
     }
     let (router, _) = builder.build();
-    assert_eq!(router.get_allowed_methods("/"), HashSet::from([http::Method::GET]));
+    assert_eq!(router.get_allowed_methods("/"), Some(HashSet::from([http::Method::GET])));
     let expected = if cfg!(debug_assertions) {
-        HashSet::new()
+        None
     } else {
-        HashSet::from([http::Method::GET, http::Method::POST])
+        Some(HashSet::from([http::Method::GET, http::Method::POST]))
     };
     assert_eq!(router.get_allowed_methods("/health"), expected);
 }
@@ -47,7 +47,7 @@ async fn test_application() {
     app_builder.add_controllers();
     // app_builder.add_memory_cache();
     let mut app = app_builder.build();
-    app.add_middleware::<TestMidware>();
+    app.use_middleware::<TestMidware>();
     // app.run().await;
     if tokio::time::timeout(Duration::from_secs(5), app.run()).await.is_err() {
         assert!(true)

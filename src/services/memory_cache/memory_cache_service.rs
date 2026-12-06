@@ -1,12 +1,28 @@
-use crate::dependency_injection::DependencyInjectableService;
+use crate::macros::DependencyInjectableService;
+use dashmap::mapref::entry::Entry;
+use std::time::{Duration, Instant};
 
 struct CacheItem {
     value: Box<dyn std::any::Any + Send + Sync>,
-    expiration: Option<std::time::Instant>,
+    expiration: Option<Instant>,
 }
 
-#[derive(Default)]
+impl CacheItem {
+    fn new<T: 'static + Send + Sync>(value: T, exp_seconds: Option<u64>) -> Self {
+        Self {
+            value: Box::new(value),
+            expiration: exp_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds)),
+        }
+    }
+
+    fn is_expired(&self) -> bool {
+        self.expiration.is_some_and(|deadline| deadline <= Instant::now())
+    }
+}
+
+#[derive(Default, DependencyInjectableService)]
 pub struct MemoryCacheService {
+    #[di(default)]
     _inner: dashmap::DashMap<std::any::TypeId, dashmap::DashMap<String, CacheItem>>,
 }
 impl MemoryCacheService {
@@ -16,14 +32,7 @@ impl MemoryCacheService {
     {
         let type_id = std::any::TypeId::of::<T>();
         let type_map = self._inner.entry(type_id).or_default();
-        let mut cacheval = CacheItem {
-            value: Box::new(value.clone()),
-            expiration: None,
-        };
-        if let Some(seconds) = exp_seconds {
-            cacheval.expiration = Some(std::time::Instant::now() + std::time::Duration::from_secs(seconds));
-        }
-        type_map.insert(key.to_string(), cacheval);
+        type_map.insert(key.to_string(), CacheItem::new(value, exp_seconds));
     }
     pub fn get<T>(&self, key: &str) -> Option<T>
     where
@@ -32,6 +41,7 @@ impl MemoryCacheService {
         let type_id = std::any::TypeId::of::<T>();
         if let Some(type_map) = self._inner.get(&type_id)
             && let Some(value) = type_map.get(key)
+            && !value.is_expired()
         {
             return value.value.downcast_ref::<T>().cloned();
         }
@@ -60,59 +70,34 @@ impl MemoryCacheService {
     {
         let type_id = std::any::TypeId::of::<T>();
         let type_map = self._inner.entry(type_id).or_default();
-        let entry = type_map.entry(key.to_string()).or_insert_with(|| CacheItem {
-            value: Box::new(value_factory()),
-            expiration: exp_seconds.map(|s| std::time::Instant::now() + std::time::Duration::from_secs(s)),
-        });
+        let new_item = || CacheItem::new(value_factory(), exp_seconds);
+        let entry = match type_map.entry(key.to_string()) {
+            Entry::Occupied(mut entry) => {
+                if entry.get().is_expired() {
+                    *entry.get_mut() = new_item();
+                }
+                entry.into_ref()
+            }
+            Entry::Vacant(entry) => entry.insert(new_item()),
+        };
         entry.value.downcast_ref::<T>().cloned().unwrap()
     }
+    /// Concurrent misses may run multiple factories. An unexpired value inserted while a factory
+    /// is running takes precedence over that factory's result.
     pub async fn get_or_update_async<T, F>(&self, key: &str, value_factory: F, exp_seconds: Option<u64>) -> Option<T>
     where
         T: 'static + Send + Sync + Clone,
         F: AsyncFnOnce() -> T,
     {
-        let type_id = std::any::TypeId::of::<T>();
-        let type_map = self._inner.entry(type_id).or_default();
-        if !type_map.contains_key(key) {
-            let value = value_factory().await;
-            type_map.insert(
-                key.to_string(),
-                CacheItem {
-                    value: Box::new(value.clone()),
-                    expiration: exp_seconds.map(|s| std::time::Instant::now() + std::time::Duration::from_secs(s)),
-                },
-            );
+        if let Some(value) = self.get::<T>(key) {
             return Some(value);
         }
-        type_map.get(key).unwrap().value.downcast_ref::<T>().cloned()
+        let value = value_factory().await;
+        Some(self.get_or_update(key, || value, exp_seconds))
     }
     pub fn release_expired_cache(&self) {
         for type_map in self._inner.iter() {
-            let type_map = type_map.value();
-            let keys_to_remove: Vec<String> = type_map
-                .iter()
-                .filter_map(|entry| {
-                    let cache_item = entry.value();
-                    if let Some(expiration) = cache_item.expiration
-                        && expiration <= std::time::Instant::now()
-                    {
-                        return Some(entry.key().clone());
-                    }
-                    None
-                })
-                .collect();
-            for key in keys_to_remove {
-                type_map.remove(&key);
-            }
+            type_map.value().retain(|_, item| !item.is_expired());
         }
-    }
-}
-#[async_trait::async_trait]
-impl DependencyInjectableService for MemoryCacheService {
-    async fn inject(_service_scope: &crate::services::service_provider::service_provider_scope::ServiceProviderScope) -> Self
-    where
-        Self: Sized,
-    {
-        MemoryCacheService::default()
     }
 }

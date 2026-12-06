@@ -4,12 +4,16 @@ pub use authorize::AuthUser;
 pub(crate) mod auto_route;
 pub(crate) mod compression;
 pub(crate) mod cors;
+pub(crate) mod middleware_fn;
+pub use middleware_fn::MiddlewareFnNext;
 pub(crate) mod rate_limit;
 pub(crate) mod request_timeout;
 pub(crate) mod static_file;
 pub(crate) mod swagger;
+#[cfg(feature = "websocket")]
+pub(crate) mod web_sockets;
 
-use crate::dependency_injection::DependencyInjectableMiddleware;
+use crate::dependency_injection::{Dependency, DependencyInjectableMiddleware};
 use crate::http_context::HttpContext;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -30,6 +34,15 @@ impl MiddlewareNext {
 /// A middleware of the chain, `#[middleware]` implements it.
 #[async_trait::async_trait]
 pub trait Middleware: DependencyInjectableMiddleware + Send + Sync {
+    fn dependencies() -> Dependency
+    where
+        Self: Sized,
+    {
+        Dependency {
+            constructor: Self::constructor_dependencies(),
+            ..Default::default()
+        }
+    }
     async fn inject_invoke_async(&self, http_context: &mut HttpContext);
 }
 

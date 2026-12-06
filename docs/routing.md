@@ -68,7 +68,21 @@ impl HomeController {
   The values are percent-decoded after the route matched (an encoded `%2F` does not
   split a segment). A value that is not valid UTF-8 after decoding is stored as `Err(raw)`.
 - An action may declare several route attributes, including different paths for the same HTTP method. Registering the same controller twice or repeating a path and method panics during registration.
+- To conditionally register an action, put `#[cfg(...)]` and the route attribute directly on the method. A route attribute inside `#[cfg_attr(...)]` produces a compile error.
+- A WebSocket controller action can use `#[route(["GET", "CONNECT"], "/ws")]` to handle both HTTP/1.1 Upgrade and HTTP/2 extended CONNECT. [WebSockets](web_sockets.md)
 - A route attribute can be written by name (`#[get("/")]`) or with the full path of this crate (`#[asp_dot_rust::controller::get("/")]`). A name alone is always taken as the macro of this crate, so a `get` imported from another crate (`use other::get;`) is also taken as a route here. To use a macro of another crate with the same name, write its full path (`#[other::get("/")]`), a path that does not start at this crate is left to the other crate.
+
+## Mapping a handler directly
+
+After `build()`, call `app.map` to register an async handler for every HTTP method on a path. The handler writes to the response directly. Its path and query parameters are available in `ctx.request.routing_info`.
+
+```rust
+app.map("/health", async |ctx| {
+    ctx.response.body = b"ok".to_vec();
+});
+```
+
+A mapped handler and a controller action cannot share the same route pattern. Only controller actions contribute operations to the generated OpenAPI document.
 
 ## HTTP QUERY
 
@@ -165,12 +179,16 @@ failure cases instead of collapsing them into one:
   `405 Method Not Allowed` and lists the explicitly registered methods in
   the `Allow` header. HEAD appears only when the path has a registered HEAD action.
 - `RoutingResult::Found(Arc<Route>)` — the path and method both
-  matched; `auto_route` invokes the matched controller action.
+  matched. The router invokes the controller action or mapped handler.
 
-`RoutingService::get_allowed_methods(path) -> HashSet<http::Method>` answers
-the same "what methods exist at this path" question independently of a
-specific request's method; it's used by the CORS middleware to compute
-`Access-Control-Allow-Methods`.
+`RoutingService::get_allowed_methods(path)` returns an `Option<HashSet<http::Method>>`.
+The CORS middleware uses this result to build `Access-Control-Allow-Methods`.
+
+| Result | Route | Methods advertised by CORS |
+| --- | --- | --- |
+| `None` | No matching path | None |
+| `Some(empty_set)` | An endpoint registered with `app.map` accepts any method | All methods allowed by the CORS policy |
+| `Some(nonempty_set)` | The route has explicitly registered methods | Registered methods allowed by the CORS policy |
 
 ## Route attributes
 
@@ -216,7 +234,7 @@ impl FilesController {
 }
 ```
 
-- `#[max_body_size(5)]` reads `5` as a `usize`, a negative value or another type is a compile error. The long form `#[attr(max_body_size = ..)]` keeps the type you write (`5` is an `i32`), so write `5usize`: any other type makes the application panic at startup (so does an `ActionRoute` built by hand with `with_attribute("max_body_size", ..)` of another type).
+- `#[max_body_size(5)]` reads `5` as a `usize`. For the long form, use `#[attr(max_body_size = 5usize)]`. Both the long form and `ActionRoute::with_attribute` preserve the value's type. If the value has another type, the listener uses `HyperConfig::max_request_body_size`.
 - The listener selects the effective limit before constructing `HttpRequest` and passes it to the body stream. On a matched route, `request.route_attribute::<usize>("max_body_size")` exposes an explicit override. The effective limit is not stored as a public request field.
 - A declared `Content-Length` over the limit is refused with 413, the body is not read.
 - `http_context.request.body` is a `RequestBody` (`Stream(Limited<Incoming>)` or `Buffered`). Reading more than the limit from the stream fails with `LengthLimitError`. Call `enable_buffering` then `seek_body(0)` to read the body more than once (see `docs/model_binding.md`).

@@ -2,18 +2,38 @@ use proc_macro::TokenStream;
 use proc_macro2::{Group, Span, TokenStream as TokenStream2, TokenTree};
 use quote::{ToTokens, quote, quote_spanned};
 use syn::spanned::Spanned;
-use syn::{Attribute, Expr, ExprLit, ImplItem, ItemImpl, Lit, LitStr, Token, parse_macro_input, punctuated::Punctuated};
+use syn::{Attribute, Expr, ExprLit, ImplItem, ItemImpl, Lit, LitStr, Meta, Token, parse::ParseStream, parse_macro_input, punctuated::Punctuated};
 
 use crate::controller::action_params::{generate_bind_code, parse_action_params};
-use crate::controller::attribute::{attr_name, attr_named, is_attr_attr, merged_attribute_calls, parse_attr_entries};
+use crate::controller::attribute::{attr_name, attr_named, attr_path_named, is_attr_attr, merged_attribute_calls, parse_attr_entries};
 use crate::utils::compiler_error::create_compiler_error;
 use crate::utils::find_crate::asp_dot_rust_crate_path;
 use crate::utils::macros::{ok_or_error, some_or_error};
 
 const HTTP_METHODS: [&str; 8] = ["get", "post", "put", "delete", "patch", "options", "head", "query"];
 
-fn is_route_attr(attr: &Attribute) -> bool {
-    attr_named(attr, "route") || HTTP_METHODS.iter().any(|method| attr_named(attr, method))
+fn is_route_path(path: &syn::Path) -> bool {
+    attr_path_named(path, "route") || HTTP_METHODS.iter().any(|method| attr_path_named(path, method))
+}
+
+fn check_conditional_routes(meta: &Meta) -> syn::Result<()> {
+    if !meta.path().is_ident("cfg_attr") {
+        return Ok(());
+    }
+    meta.require_list()?.parse_args_with(|input: ParseStream| {
+        let _: Expr = input.parse()?;
+        input.parse::<Token![,]>()?;
+        for nested in Punctuated::<Meta, Token![,]>::parse_terminated(input)? {
+            if is_route_path(nested.path()) {
+                return Err(syn::Error::new_spanned(
+                    nested,
+                    "route attributes inside #[cfg_attr(...)] are unsupported. Place #[cfg(...)] and the route attribute directly on the action",
+                ));
+            }
+            check_conditional_routes(&nested)?;
+        }
+        Ok(())
+    })
 }
 
 /// A name without a path is always taken as the macro of this crate, so say how to leave a macro of another crate alone.
@@ -28,7 +48,7 @@ fn bare_name_hint(attr: &Attribute) -> String {
 
 fn is_http_method(method: impl AsRef<str>) -> bool {
     let method = method.as_ref();
-    HTTP_METHODS.iter().any(|m| m.eq_ignore_ascii_case(method))
+    method.eq_ignore_ascii_case("connect") || HTTP_METHODS.iter().any(|m| m.eq_ignore_ascii_case(method))
 }
 
 fn lit_str_from_expr(expr: &Expr) -> Option<LitStr> {
@@ -175,8 +195,13 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
         };
 
         let method_name = &impl_method.sig.ident;
+        for attr in &impl_method.attrs {
+            if let Err(error) = check_conditional_routes(&attr.meta) {
+                return error.into_compile_error().into();
+            }
+        }
         attribute_names.extend(impl_method.attrs.iter()
-            .filter(|attr| is_route_attr(attr) || is_attr_attr(attr))
+            .filter(|attr| is_route_path(attr.path()) || is_attr_attr(attr))
             .filter_map(|attr| attr_name(attr).cloned()));
         let method_name_lit = LitStr::new(&method_name.to_string(), method_name.span());
         let is_async = impl_method.sig.asyncness.is_some();
@@ -189,7 +214,7 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
         let attribute_calls = merged_attribute_calls(&impl_entries, &method_entries);
         let mut is_route = false;
 
-        for attr in impl_method.attrs.iter().filter(|attr| is_route_attr(attr)) {
+        for attr in impl_method.attrs.iter().filter(|attr| is_route_path(attr.path())) {
             let route_ident = attr.path().segments.last().unwrap().ident.to_string();
             is_route = true;
             if route_ident == "route" {

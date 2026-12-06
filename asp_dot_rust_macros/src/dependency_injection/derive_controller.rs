@@ -2,7 +2,10 @@ use proc_macro::TokenStream;
 use quote::{quote, quote_spanned};
 use syn::{Data, DeriveInput, Fields, parse_macro_input};
 
-use super::{dependencies::Dependencies, derive_service::extract_di_options, flags::DIPropOption};
+use super::{
+    dependencies::Dependencies,
+    flags::{DIOptions, get_di_flaged},
+};
 use crate::utils::{compiler_error::create_compiler_error, extract_type::type_name, find_crate::asp_dot_rust_crate_path};
 
 pub(crate) fn derive_injectable_controller(item: TokenStream) -> TokenStream {
@@ -11,19 +14,10 @@ pub(crate) fn derive_injectable_controller(item: TokenStream) -> TokenStream {
         return create_compiler_error(&input, "#[derive(DependencyInjectableController)] only supports structs");
     };
 
-    let mut ignore_missing_http_context = false;
-    for attr in input.attrs.iter().filter(|attr| attr.path().is_ident("di")) {
-        if let Err(error) = attr.parse_nested_meta(|meta| {
-            if meta.path.is_ident("ignore_missing_http_context") {
-                ignore_missing_http_context = true;
-                Ok(())
-            } else {
-                Err(meta.error("expected `ignore_missing_http_context`"))
-            }
-        }) {
-            return error.into_compile_error().into();
-        }
-    }
+    let ignore_missing_http_context = match get_di_flaged::<bool>(&input.attrs, DIOptions::IgnoreMissingHttpContext, DIOptions::IgnoreMissingHttpContext) {
+        Ok(value) => value,
+        Err(error) => return error,
+    };
 
     let mut dependencies = Dependencies::default();
     let mut has_http_context = false;
@@ -33,15 +27,19 @@ pub(crate) fn derive_injectable_controller(item: TokenStream) -> TokenStream {
             for field in &fields.named {
                 let name = &field.ident;
                 let ty = &field.ty;
+                let (resolved, is_default_field) = match dependencies.resolve_field(field) {
+                    Ok(resolved) => resolved,
+                    Err(error) => return error,
+                };
                 let value = if type_name(ty).is_some_and(|ident| ident == "HttpContextRef") {
                     if has_http_context {
                         return create_compiler_error(ty, "`HttpContextRef` can only be injected once");
                     }
                     has_http_context = true;
                     quote! { http_context }
-                } else if let Some(expression) = dependencies.resolve(ty) {
+                } else if let Some(expression) = resolved {
                     expression
-                } else if extract_di_options(field).contains(DIPropOption::DEFAULT) {
+                } else if is_default_field {
                     quote! { ::core::default::Default::default() }
                 } else {
                     return create_compiler_error(
@@ -72,16 +70,16 @@ pub(crate) fn derive_injectable_controller(item: TokenStream) -> TokenStream {
     };
     let main_crate = asp_dot_rust_crate_path();
     let configuration = dependencies.configuration_binding(&main_crate);
-    let registration_check = dependencies.check_registrations(&quote! { Self });
+    let metadata = dependencies.constructor_metadata(&main_crate);
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     quote! {
         #[#main_crate::third_party::async_trait::async_trait]
         impl #impl_generics #main_crate::dependency_injection::DependencyInjectableController for #name #ty_generics #where_clause {
+            #metadata
             async fn inject(http_context: #main_crate::http_context::HttpContextRef) -> Self {
                 #warning
                 let service_scope = &http_context.service_provider;
                 #configuration
-                #registration_check
                 #initializer
             }
         }

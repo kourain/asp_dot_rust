@@ -50,6 +50,9 @@ macro_rules! define_service_wrapper {
             {
                 value.0.clone().downcast::<T>().map($name)
             }
+        }
+
+        impl<T: ?Sized> $name<T> {
             /// the inner `Arc<T>`
             #[inline]
             pub fn unwrap(self) -> Arc<T> {
@@ -64,6 +67,31 @@ define_service_wrapper!(
     /// Injected service: resolved via `ServiceProviderScope::get_service::<T>()`.
     pub struct Serv(Arc);
 );
+
+/// Every implementation bound to `dyn Trait`, in registration order (like `IEnumerable<T>` in .NET).
+/// Resolved via `ServiceProviderScope::get_services::<dyn Trait>()`, empty if nothing is bound.
+pub struct Servs<T: ?Sized>(pub(crate) Vec<Serv<T>>);
+
+impl<T: ?Sized> Servs<T> {
+    /// the inner `Vec<Serv<T>>`
+    pub fn unwrap(self) -> Vec<Serv<T>> {
+        self.0
+    }
+}
+
+impl<T: ?Sized> Deref for Servs<T> {
+    type Target = Vec<Serv<T>>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T: ?Sized> Clone for Servs<T> {
+    fn clone(&self) -> Self {
+        Servs(self.0.clone())
+    }
+}
 
 /// Handle of a configuration, it follows every reload of the configuration.
 /// Use `capture` to get the value at this moment.

@@ -55,7 +55,7 @@ pub fn bind(_args: TokenStream, item: TokenStream) -> TokenStream {
 /// `#[validate(range(min = 1, max = 100))]` checks a numeric value.
 /// User-defined rules dispatch to the corresponding method on `ControllerActionFieldValidate`.
 /// Missing optional parameters skip the rule. Invalid values produce HTTP 422.
-/// 
+///
 ///```no_run
 ///use asp_dot_rust::controller::results::ok;
 ///#[controller_route("")]
@@ -203,7 +203,7 @@ pub fn query(_args: TokenStream, item: TokenStream) -> TokenStream {
 /// Example usage:
 ///
 /// ```no_run
-/// #[injectable_service]
+/// #[inject]
 /// impl ExampleService1 {
 ///     fn new(service2: Serv<Service2>, service3: Serv<Service3>, configuration1: CfgOption<Configuration1>) -> Self
 ///     {
@@ -312,4 +312,12 @@ pub fn derive_dependency_injectable_controller(item: TokenStream) -> TokenStream
 #[proc_macro_derive(DependencyInjectableService, attributes(di))]
 pub fn derive_dependency_injectable_service(item: TokenStream) -> TokenStream {
     dependency_injection::derive_service::derive_injectable_service(item)
+}
+
+/// Selects a keyed dependency for an injected parameter or field, e.g. `#[di(key = "email")]`.
+/// Use `#[di(default)]` on a field to initialize it with `Default::default()`.
+/// Use `#[di(ignore_missing_http_context)]` on a derived controller to suppress the missing `HttpContextRef` warning.
+#[proc_macro_attribute]
+pub fn di(_: TokenStream, item: TokenStream) -> TokenStream {
+    item
 }

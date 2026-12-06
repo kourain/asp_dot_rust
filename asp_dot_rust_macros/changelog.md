@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+Companion macro release for `asp_dot_rust` 0.3.0.
+
+- Controller actions accept `CONNECT` in the method list of `#[route(...)]`. To conditionally compile an action, place `#[cfg(...)]` beside its route attribute. A route inside `#[cfg_attr(...)]`, including a nested one, now produces a compile error.
+- Service, controller and middleware injectors resolve `Serv<dyn Trait>` for a single implementation and `Servs<dyn Trait>` for all matching implementations in registration order.
+- `#[di(key = "...")]` selects keyed bindings for `Serv<dyn Trait>` and `Servs<dyn Trait>` on injected fields and parameters.
+- Injection macros generate `dependencies()` metadata for startup validation. Constructor and middleware invocation dependencies are recorded separately, with service edges before configuration edges in each list.
+
 ## 0.2.10
 
 Companion macro release for `asp_dot_rust` 0.2.12.

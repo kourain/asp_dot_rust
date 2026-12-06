@@ -20,9 +20,9 @@ pub(crate) type ResponseHead = http::Response<ResponseBody>;
 #[repr(u8)]
 #[allow(non_camel_case_types)]
 pub enum WritenPhase {
-    NONE = 0,
-    HTTP_HEADERS = 1,
-    HTTP_BODY = 2,
+    None = 0,
+    HttpHeaders = 1,
+    HttpBody = 2,
     END = 255,
 }
 
@@ -44,6 +44,8 @@ pub struct HttpResponse {
     body_tx: Option<Sender<Bytes, io::Error>>,
     /// The status that was really sent, `status_code` can still be changed after the head is sent.
     committed_status: Option<StatusCode>,
+    #[cfg(feature = "websocket")]
+    upgrade_committed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 fn closed_error() -> io::Error {
@@ -66,12 +68,14 @@ impl HttpResponse {
             status_code: StatusCode::NO_CONTENT,
             headers,
             body: Vec::new(),
-            written_phase: WritenPhase::NONE,
+            written_phase: WritenPhase::None,
             is_head_request: *method == http::Method::HEAD,
             head_tx: Some(head_tx),
             pending_body: Some(body_rx),
             body_tx: Some(body_tx),
             committed_status: None,
+            #[cfg(feature = "websocket")]
+            upgrade_committed: None,
         };
         (response, head_rx)
     }
@@ -96,7 +100,7 @@ impl HttpResponse {
 
     /// `true` once the status and headers are sent (like `HasStarted` of ASP.NET), they can not be changed after that.
     pub fn has_started(&self) -> bool {
-        self.written_phase >= WritenPhase::HTTP_HEADERS
+        self.written_phase >= WritenPhase::HttpHeaders
     }
 
     /// Returns `true` once the response stream has been completed or aborted.
@@ -138,7 +142,7 @@ impl HttpResponse {
             return Err(closed_error());
         }
         self.committed_status = Some(self.status_code);
-        self.written_phase = WritenPhase::HTTP_HEADERS;
+        self.written_phase = WritenPhase::HttpHeaders;
         Ok(())
     }
 
@@ -150,8 +154,8 @@ impl HttpResponse {
             self.body_tx = None;
             return Err(closed_error());
         }
-        if self.written_phase < WritenPhase::HTTP_BODY {
-            self.written_phase = WritenPhase::HTTP_BODY;
+        if self.written_phase < WritenPhase::HttpBody {
+            self.written_phase = WritenPhase::HttpBody;
         }
         Ok(())
     }
@@ -159,6 +163,24 @@ impl HttpResponse {
     /// Sends the status and headers now (like `StartAsync` of ASP.NET), without a body. The headers are sent as they are, no Content-Length is added.
     pub async fn start_async(&mut self) -> io::Result<()> {
         self.commit(None)
+    }
+
+    #[cfg(feature = "websocket")]
+    pub(crate) fn track_upgrade(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+        self.upgrade_committed.get_or_insert_with(Default::default).clone()
+    }
+
+    #[cfg(feature = "websocket")]
+    /// Commits a protocol switch. All further bytes belong to the upgraded transport.
+    pub(crate) fn commit_upgrade(&mut self) -> io::Result<()> {
+        self.body.clear();
+        self.headers.remove(http::header::CONTENT_LENGTH);
+        self.headers.remove(http::header::TRANSFER_ENCODING);
+        self.commit(None)?;
+        self.track_upgrade().store(true, std::sync::atomic::Ordering::Release);
+        self.body_tx = None;
+        self.written_phase = WritenPhase::END;
+        Ok(())
     }
 
     /// Writes `data` to the stream. The first call sends the status and headers (no Content-Length is added, so the body is chunked unless you set it).
@@ -182,6 +204,7 @@ impl HttpResponse {
         self.send_chunk(data).await
     }
 
+    #[cfg(feature = "controller")]
     pub(crate) fn set_buffered_content_length(&mut self) {
         if !self.has_started() && !status_forbids_body(self.status_code) {
             self.set_representation_length(self.body.len());

@@ -19,6 +19,14 @@ static LOG_RUNNING: AtomicBool = AtomicBool::new(true);
 static DEFAULT_LOG_ENABLE: AtomicBool = AtomicBool::new(true);
 static DEFAULT_LOG_RUNNING: AtomicBool = AtomicBool::new(false);
 
+struct DefaultLoggerTask;
+
+impl Drop for DefaultLoggerTask {
+    fn drop(&mut self) {
+        DEFAULT_LOG_RUNNING.store(false, Ordering::Release);
+    }
+}
+
 pub struct LOGGER;
 impl LOGGER {
     /// Log a message (non-blocking, sends through channel)
@@ -35,12 +43,12 @@ impl LOGGER {
         }
     }
 
-    // check if logger running
+    /// Returns whether log publishing is enabled process-wide.
     pub fn is_running() -> bool {
         LOG_RUNNING.load(Ordering::Relaxed)
     }
 
-    /// set format of log output, e.g. "[{level}] {requestid} {timestamp} {message}"
+    /// Sets the console output format, for example `"[{level}] {timestamp} {message}"`.
     pub fn with_format(format: impl Into<String>) {
         _ = Self::get_sender().send(LogCommand::SetLogFormat(format.into()));
     }
@@ -64,7 +72,6 @@ impl LOGGER {
     pub fn enable() {
         LOG_RUNNING.store(true, Ordering::Release);
         _ = Self::get_sender().send(LogCommand::SetEnable(true));
-        Self::start_default_logger(None);
     }
 
     /// Disable logger
@@ -98,11 +105,14 @@ impl LOGGER {
     }
 
     fn get_sender() -> &'static LogSender {
-        LOG_SENDER.get_or_init(|| {
-            let (tx, rx) = broadcast::channel::<LogCommand>(LOG_CHANNEL_CAPACITY.load(Ordering::Relaxed) as usize);
-            Self::start_default_logger(Some(rx));
-            tx
-        })
+        let sender = LOG_SENDER.get_or_init(|| {
+            if DEFAULT_LOG_ENABLE.load(Ordering::Relaxed) && tokio::runtime::Handle::try_current().is_err() {
+                eprintln!("LOGGER warning: default logger was not started because no tokio runtime is running");
+            }
+            broadcast::channel(LOG_CHANNEL_CAPACITY.load(Ordering::Relaxed) as usize).0
+        });
+        Self::start_default_logger(sender);
+        sender
     }
 
     /// spawn a log receiver for a specific task
@@ -137,23 +147,23 @@ impl LOGGER {
     fn use_default_logger(true_or_false: bool) {
         if true_or_false {
             DEFAULT_LOG_ENABLE.store(true, Ordering::Release);
-            Self::start_default_logger(None)
+            Self::get_sender();
         } else {
             DEFAULT_LOG_ENABLE.store(false, Ordering::Release);
         }
     }
-    fn start_default_logger(mut _rx: Option<LogReceiver>) {
-        if !DEFAULT_LOG_ENABLE.load(Ordering::Relaxed) || DEFAULT_LOG_RUNNING.swap(true, Ordering::SeqCst) {
+    fn start_default_logger(sender: &LogSender) {
+        if !DEFAULT_LOG_ENABLE.load(Ordering::Relaxed) || DEFAULT_LOG_RUNNING.load(Ordering::Acquire) {
             return;
         }
         if let Ok(handler) = tokio::runtime::Handle::try_current() {
-            let mut rx;
-            if let Some(_rx) = _rx {
-                rx = _rx;
-            } else {
-                rx = Self::spawn_log_receiver();
+            let mut rx = sender.subscribe();
+            if DEFAULT_LOG_RUNNING.swap(true, Ordering::AcqRel) {
+                return;
             }
+            let task = DefaultLoggerTask;
             let log_task = async move {
+                let _task = task;
                 let mut logger = Logger::new();
                 loop {
                     let received = rx.recv().await;
@@ -194,12 +204,8 @@ impl LOGGER {
                         break;
                     }
                 }
-                DEFAULT_LOG_RUNNING.store(false, Ordering::Release);
             };
             handler.spawn(log_task);
-        } else {
-            eprintln!("LOGGER warning: default logger was not started because no tokio runtime is running");
-            return;
         }
     }
 }
