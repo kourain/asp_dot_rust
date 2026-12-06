@@ -1,21 +1,23 @@
 use crate::{
-    controller::{ActionRoute, Controller},
     services::{
         openapi::{OpenApiService, RegisteredOperation},
-        routing::{ControllerActivator, Route, RouteActivator, RouteAttribute, RouteType, RoutingService, SendEndpointCall},
+        routing::{ Route, RouteActivator, RouteAttribute, RouteType, RoutingService, SendEndpointCall},
     },
 };
+#[cfg(feature = "controller")]
+use crate::{controller::{ActionRoute, Controller}, services::routing::ControllerActivator};
 use matchit::Router;
+#[cfg(feature = "controller")]
+use std::{any::TypeId, collections::HashSet, str::FromStr};
 use std::{
-    any::TypeId,
-    collections::{HashMap, HashSet},
-    str::FromStr,
+    collections::HashMap,
     sync::Arc,
 };
 
 #[derive(Default)]
 pub struct RoutingServiceBuilder {
     _router: Router<RouteType>,
+    #[cfg(feature = "controller")]
     pub(crate) _registered_controllers: HashSet<TypeId>,
     pub(crate) dependencies: HashMap<&'static str, fn() -> Vec<crate::dependency_injection::DependencyEdge>>,
     /// Flat list of operations for OpenAPI generation.
@@ -41,6 +43,7 @@ impl RoutingServiceBuilder {
             .unwrap_or_else(|error| panic!("Failed to insert mapped endpoint {path}: {error}"));
     }
 
+    #[cfg(feature = "controller")]
     #[track_caller]
     pub fn register_controller<T>(&mut self, root_route: &'static str, action_routes: Vec<ActionRoute>)
     where
@@ -52,6 +55,7 @@ impl RoutingServiceBuilder {
         }
     }
 
+    #[cfg(feature = "controller")]
     #[track_caller]
     pub fn register_controller_type<T>(&mut self)
     where
@@ -74,6 +78,7 @@ impl RoutingServiceBuilder {
         }
     }
 
+    #[cfg(feature = "controller")]
     #[track_caller]
     pub fn add_controller_route<T>(&mut self, root_route: &str, action: ActionRoute)
     where

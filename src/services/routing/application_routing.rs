@@ -1,16 +1,21 @@
 use crate::{
-    Application, ApplicationBuilder,
+    Application,
     http_context::HttpContext,
-    logging::LOGGER,
-    services::routing::{RoutingServiceBuilder, SendEndpointCall},
+    services::routing::SendEndpointCall,
 };
 
+#[cfg(feature = "controller")]
+use crate::{ApplicationBuilder, logging::LOGGER, services::routing::RoutingServiceBuilder};
+
+#[cfg(feature = "controller")]
 pub struct ControllerBootstrapRegistration {
     pub bootstrap: fn(&mut RoutingServiceBuilder),
 }
 
+#[cfg(feature = "controller")]
 inventory::collect!(ControllerBootstrapRegistration);
 
+#[cfg(feature = "controller")]
 impl RoutingServiceBuilder {
     pub(crate) fn bootstrap_controllers(&mut self) {
         LOGGER::info("Bootstrapping controllers...");
@@ -20,6 +25,7 @@ impl RoutingServiceBuilder {
     }
 }
 
+#[cfg(feature = "controller")]
 impl ApplicationBuilder {
     pub fn add_controllers(&mut self) -> &mut Self {
         self.routing_builder.bootstrap_controllers();

@@ -1,16 +1,17 @@
-use http::{HeaderMap, Method, StatusCode, header::ALLOW};
+#[cfg(feature = "controller")]
+use crate::{controller::{BindError, RoutingError}, http_context::{HttpContextRef, content_type_media}, logging::LOGGER, utils::ShareMutPtr};
+#[cfg(feature = "controller")]
+use http::{HeaderMap, Method};
+use http::{StatusCode, header::ALLOW};
 
 use crate::{
-    controller::{BindError, RoutingError},
     dependency_injection::DependencyInjectableMiddleware,
-    http_context::{HttpContext, HttpContextRef, HttpHeaderExt, HttpResponse, content_type_media},
-    logging::LOGGER,
+    http_context::{HttpContext, HttpHeaderExt, HttpResponse},
     middleware::{Middleware, MiddlewareNext},
     services::{
         routing::RoutingResult::{Found, MethodNotAllowed, NotFound},
         service_provider::ServiceProviderScope,
     },
-    utils::ShareMutPtr,
 };
 
 /// Invokes the matched action and writes its result into the response.
@@ -38,6 +39,7 @@ impl Middleware for RoutingMiddleware {
                     crate::services::routing::RouteActivator::ApplicationRoute(handler) => {
                         handler(http_context).await;
                     }
+                    #[cfg(feature = "controller")]
                     crate::services::routing::RouteActivator::Controller(activator_async) => {
                         let is_query = http_context.request.method == Method::QUERY;
                         if is_query && content_type_media(&http_context.request.headers).is_none() {

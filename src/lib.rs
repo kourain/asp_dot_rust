@@ -3,6 +3,7 @@ extern crate self as asp_dot_rust;
 
 mod application;
 pub mod configuration;
+#[cfg(feature = "controller")]
 pub mod controller;
 pub mod dependency_injection;
 pub mod extensions;
@@ -13,9 +14,13 @@ pub mod logging;
 pub mod middleware;
 pub mod services;
 pub mod macros {
+    #[cfg(feature = "controller")]
     pub use asp_dot_rust_macros::*;
+    #[cfg(not(feature = "controller"))]
+    pub use asp_dot_rust_macros::{DependencyInjectableMiddleware, DependencyInjectableService, di, inject, middleware};
 }
 pub mod prelude {
+    #[cfg(feature = "controller")]
     pub use crate::controller::{
         ActionResult, BindError, Body, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromQuery, FromRoute, controller_inject, controller_route, delete, get, head, options, patch, post, put, query, results,
         results::RouteResult,
@@ -35,16 +40,19 @@ pub mod third_party {
     pub use http;
     pub use http_body;
     pub use http_body_util;
+    #[cfg(feature = "controller")]
     pub use inventory;
     #[cfg(feature = "jwt_auth")]
     pub use jsonwebtoken;
     #[cfg(feature = "basic_auth")]
     pub use base64;
     pub use matchit;
+    #[cfg(feature = "controller")]
     pub use quick_xml;
     pub use regex;
     pub use serde;
     pub use serde_json;
+    #[cfg(feature = "controller")]
     pub use serde_urlencoded;
     pub use tokio;
     pub use toml;

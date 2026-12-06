@@ -21,6 +21,7 @@ pub trait DependencyInjectableService: Send + Sync + 'static {
     }
 }
 
+#[cfg(feature = "controller")]
 #[async_trait::async_trait]
 pub trait DependencyInjectableController: Send + Sync + 'static {
     fn dependencies() -> Dependency where Self: Sized { Dependency::default() }
