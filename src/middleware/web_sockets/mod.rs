@@ -30,7 +30,7 @@ fn origin_allowed(headers: &HeaderMap, allowed: &[String]) -> bool {
 
 #[async_trait::async_trait]
 impl crate::dependency_injection::DependencyInjectableMiddleware for WebSocketMiddleware {
-    async fn inject(_service_scope: &crate::services::service_provider::service_provider_scope::ServiceProviderScope, next: MiddlewareNext) -> Self {
+    async fn inject(_service_scope: &crate::services::service_provider::ServiceProviderScope, next: MiddlewareNext) -> Self {
         let configuration_service = _service_scope.get_service::<ConfigurationService>().await;
         let options = if configuration_service.contains::<WebSocketOptions>() {
             configuration_service.get::<WebSocketOptions>().capture().unwrap_or_default()

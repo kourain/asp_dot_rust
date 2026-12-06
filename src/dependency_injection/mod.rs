@@ -10,7 +10,7 @@ pub use inject_types::{CfgOption, CfgReload, CfgRequire, Serv, Servs};
 #[async_trait::async_trait]
 pub trait DependencyInjectableService: Send + Sync + 'static {
     fn dependencies() -> Dependency where Self: Sized;
-    async fn inject(service_scope: &crate::services::service_provider::service_provider_scope::ServiceProviderScope) -> Self
+    async fn inject(service_scope: &crate::services::service_provider::ServiceProviderScope) -> Self
     where
         Self: Sized;
     fn forgot_register_message() -> String
@@ -33,7 +33,7 @@ pub trait DependencyInjectableController: Send + Sync + 'static {
 #[async_trait::async_trait]
 pub trait DependencyInjectableMiddleware {
     fn constructor_dependencies() -> Vec<DependencyEdge> where Self: Sized { Vec::new() }
-    async fn inject(service_scope: &crate::services::service_provider::service_provider_scope::ServiceProviderScope, next: crate::middleware::MiddlewareNext) -> Self
+    async fn inject(service_scope: &crate::services::service_provider::ServiceProviderScope, next: crate::middleware::MiddlewareNext) -> Self
     where
         Self: Sized;
 }

@@ -1,5 +1,5 @@
 use crate::{
-    Application, dependency_injection::DependencyInjectableMiddleware, http_context::{HttpContext, HttpHeaderExt, USER_CONTEXT_KEY}, middleware::{AuthUser, Middleware, MiddlewareNext}, services::service_provider::service_provider_scope::ServiceProviderScope,
+    Application, dependency_injection::DependencyInjectableMiddleware, http_context::{HttpContext, HttpHeaderExt, USER_CONTEXT_KEY}, middleware::{AuthUser, Middleware, MiddlewareNext}, services::service_provider::ServiceProviderScope,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 

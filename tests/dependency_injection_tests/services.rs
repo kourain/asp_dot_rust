@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use asp_dot_rust::dependency_injection::{Serv, Servs};
 use asp_dot_rust::{http_context::HttpContext, middleware::MiddlewareNext};
-use asp_dot_rust_macros::{DependencyInjectableService, inject, middleware};
+use asp_dot_rust::macros::{DependencyInjectableService, inject, middleware};
 
 /// A simple service with no dependencies.
 pub struct CounterService {

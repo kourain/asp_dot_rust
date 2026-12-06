@@ -3,10 +3,10 @@ use std::{collections::HashSet, net::IpAddr, sync::Arc};
 use crate::{
     ApplicationBuilder,
     hosted_service::ApplicationHostedService,
-    http_listener::hyper_server,
+    http_listener::http::start_http_listener,
     logging::LOGGER,
     middleware::app_middlewares::ApplicationMiddlewaresBuilder,
-    services::{configuration::ConfigurationService, routing::RoutingServiceBuilder, service_provider::service_provider_scope::ServiceProviderScope},
+    services::{configuration::ConfigurationService, routing::RoutingServiceBuilder, service_provider::ServiceProviderScope},
 };
 
 pub struct Application {
@@ -15,6 +15,8 @@ pub struct Application {
     pub(crate) ip: HashSet<IpAddr>,
     pub(crate) http_port: HashSet<u16>,
     pub(crate) https_port: HashSet<u16>,
+    #[cfg(feature = "https")]
+    pub(crate) tls_config: Option<Arc<rustls::ServerConfig>>,
     pub service_provider: ServiceProviderScope,
     pub(crate) _middlewares: ApplicationMiddlewaresBuilder,
     pub(crate) _hosted_services: ApplicationHostedService,
@@ -33,25 +35,24 @@ impl Application {
             });
         }
     }
-    pub async fn run(self) {
-        let Self {
-            name: _,
-            runner_id: _,
-            mut ip,
-            mut http_port,
-            https_port,
-            mut service_provider,
-            _middlewares: middleware_builder,
-            _hosted_services: hosted_services,
-            mut routing_builder,
-        } = self;
-
+    fn prepare_ip_port(ip: &mut HashSet<IpAddr>, http_port: &mut HashSet<u16>, _https_port: &HashSet<u16>) {
         if ip.is_empty() {
             ip.insert("127.0.0.1".parse::<std::net::IpAddr>().unwrap());
         }
-        if http_port.is_empty() && https_port.is_empty() {
+        #[cfg(feature = "https")]
+        if http_port.is_empty() && _https_port.is_empty() {
             http_port.insert(8080);
         }
+        #[cfg(not(feature = "https"))]
+        if http_port.is_empty() {
+            http_port.insert(8080);
+        }
+    }
+    async fn prepare_service_provider(
+        mut service_provider: ServiceProviderScope,
+        mut routing_builder: RoutingServiceBuilder,
+        middleware_builder: &ApplicationMiddlewaresBuilder,
+    ) -> Arc<ServiceProviderScope> {
         let configuration = service_provider.get_service::<ConfigurationService>().await;
         configuration.load_all_async().await;
         let controllers = std::mem::take(&mut routing_builder.dependencies);
@@ -60,9 +61,38 @@ impl Application {
         service_provider.store_instace_if_exist(Arc::new(open_api_sv));
         service_provider.validate_startup_dependencies(&configuration, controllers.into_iter(), middleware_builder.declared_dependencies());
         drop(configuration);
+        Arc::new(service_provider)
+    }
+    pub async fn run(self) {
+        let Self {
+            name: _,
+            runner_id: _,
+            mut ip,
+            mut http_port,
+            https_port,
+            #[cfg(feature = "https")]
+            tls_config,
+            service_provider,
+            _middlewares: middleware_builder,
+            _hosted_services: hosted_services,
+            routing_builder,
+        } = self;
+        Self::prepare_ip_port(&mut ip, &mut http_port, &https_port);
+        let service_provider = Self::prepare_service_provider(service_provider, routing_builder, &middleware_builder).await;
         let middleware_pipeline = middleware_builder.build_pipeline(&service_provider).await;
+
         Self::run_bacground_service(hosted_services, &service_provider).await;
-        if let Err(e) = hyper_server(ip, http_port, service_provider, middleware_pipeline).await {
+        let http = start_http_listener(&ip, http_port, service_provider.clone(), middleware_pipeline.clone());
+        #[cfg(feature = "https")]
+        let result = {
+            let tls_config = tls_config.expect("HTTPS ports require a loaded TLS certificate");
+            let https = crate::http_listener::https::start_https_listener(&ip, https_port, service_provider, middleware_pipeline, tls_config);
+            tokio::try_join!(http, https).map(|_| ())
+        };
+        #[cfg(not(feature = "https"))]
+        let result = http.await;
+
+        if let Err(e) = result {
             panic!("Error occurred while running the application: {}", e);
         }
     }

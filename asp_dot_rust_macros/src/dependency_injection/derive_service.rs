@@ -27,7 +27,7 @@ pub(crate) fn derive_injectable_service(item: TokenStream) -> TokenStream {
                 #[#main_crate_path::third_party::async_trait::async_trait]
                 impl #main_crate_path::dependency_injection::DependencyInjectableService for #ident {
                 #registration
-                    async fn inject(_service_scope: &#main_crate_path::services::service_provider::service_provider_scope::ServiceProviderScope) -> Self {
+                    async fn inject(_service_scope: &#main_crate_path::services::service_provider::ServiceProviderScope) -> Self {
                         Self
                     }
                 }
@@ -79,8 +79,8 @@ pub(crate) fn derive_injectable_service(item: TokenStream) -> TokenStream {
     quote! {
         #[#main_crate_path::third_party::async_trait::async_trait]
         impl #main_crate_path::dependency_injection::DependencyInjectableService for #ident {
-                #registration
-            async fn inject(service_scope: &#main_crate_path::services::service_provider::service_provider_scope::ServiceProviderScope) -> Self {
+            #registration
+            async fn inject(service_scope: &#main_crate_path::services::service_provider::ServiceProviderScope) -> Self {
                 #configuration
                 #(#field_warnings)*
                 Self { #(#field_inits),* }
