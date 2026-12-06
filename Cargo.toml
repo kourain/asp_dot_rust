@@ -20,7 +20,7 @@ full = ["controller", "basic_auth", "jwt_auth", "https", "websocket"]
 
 controller = ["dep:inventory", "dep:quick-xml", "dep:serde_urlencoded"]
 basic_auth = ["dep:base64"]
-jwt_auth = ["dep:jsonwebtoken"]
+jwt_auth = ["dep:jsonwebtoken", "jsonwebtoken/aws_lc_rs", "dep:aws-lc-rs"]
 https = ["rustls", "tokio-rustls"]
 websocket = ["dep:tokio-tungstenite"]
 
@@ -86,6 +86,9 @@ required-features = ["controller", "websocket"]
 [[example]]
 name = "web_socket_echo"
 required-features = ["websocket"]
+
+[target.'cfg(all(target_arch = "x86_64", target_os = "windows", target_env = "msvc"))'.dependencies]
+aws-lc-rs = { version = "1.18", optional = true, features = ["prebuilt-nasm"] }
 
 [dev-dependencies]
 other_get_macro = { path = "tests/fixtures/other_get_macro" }
