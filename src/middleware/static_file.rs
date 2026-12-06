@@ -1,11 +1,103 @@
-use http::{Method, StatusCode};
-use tokio::io::AsyncReadExt;
+use http::{header, HeaderMap, Method, StatusCode};
+use std::{io, path::Path};
+use tokio::fs::File;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-use crate::{Application, configuration::StaticFileConfiguration, dependency_injection::CfgOption, http_context::HttpHeaderExt, macros::middleware, middleware::MiddlewareNext};
+use crate::{Application, configuration::StaticFileConfiguration, dependency_injection::CfgOption, http_context::{HttpHeaderExt, HttpResponse}, macros::middleware, middleware::MiddlewareNext};
 
 pub struct StaticFileMiddleware {
     next: MiddlewareNext,
     static_dir_path: std::path::PathBuf,
+}
+
+enum FileRange {
+    Full,
+    Partial { start: u64, end: u64 },
+    Unsatisfiable,
+}
+
+fn byte_offset(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    // Offsets beyond u64::MAX are beyond any file we can open.
+    Some(text.parse().unwrap_or(u64::MAX))
+}
+
+fn requested_range(headers: &HeaderMap, len: u64) -> FileRange {
+    let mut ranges = headers.get_all(header::RANGE).iter();
+    let Some((unit, spec)) = ranges.next().and_then(|h| h.to_str().ok()).and_then(|s| s.trim().split_once('=')) else {
+        return FileRange::Full;
+    };
+    // Static files have no validators for If-Range. Multiple ranges fall back to a full GET.
+    if headers.contains_key(header::IF_RANGE) || ranges.next().is_some() || !unit.eq_ignore_ascii_case("bytes") || spec.contains(',') {
+        return FileRange::Full;
+    }
+    let Some((first, last)) = spec.split_once('-') else {
+        return FileRange::Full;
+    };
+    if first.is_empty() {
+        return match byte_offset(last) {
+            None => FileRange::Full,
+            Some(0) => FileRange::Unsatisfiable,
+            Some(_) if len == 0 => FileRange::Full,
+            Some(count) => FileRange::Partial {
+                start: len.saturating_sub(count),
+                end: len - 1,
+            },
+        };
+    }
+    let Some(start) = byte_offset(first) else {
+        return FileRange::Full;
+    };
+    let end = if last.is_empty() {
+        u64::MAX
+    } else {
+        match byte_offset(last) {
+            Some(end) if end >= start => end,
+            _ => return FileRange::Full,
+        }
+    };
+    if start >= len {
+        return FileRange::Unsatisfiable;
+    }
+    FileRange::Partial { start, end: end.min(len - 1) }
+}
+
+async fn send_range(file: &mut File, response: &mut HttpResponse, start: u64, end: u64, file_len: u64) -> io::Result<()> {
+    file.seek(io::SeekFrom::Start(start)).await?;
+    let length = end - start + 1;
+    let mut reader = file.take(length);
+    let mut buffer = vec![0; length.min(64 * 1024) as usize];
+    response.status_code = StatusCode::PARTIAL_CONTENT;
+    response.headers.insert_val(header::CONTENT_LENGTH, length);
+    response.headers.insert_val(header::CONTENT_RANGE, format!("bytes {start}-{end}/{file_len}"));
+    while reader.limit() > 0 {
+        let count = reader.read(&mut buffer).await?;
+        if count == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        response.write_async(&buffer[..count]).await?;
+    }
+    Ok(())
+}
+
+async fn serve_get(path: &Path, headers: &HeaderMap, response: &mut HttpResponse) -> io::Result<()> {
+    let mut file = File::open(path).await?;
+    let file_len = file.metadata().await?.len();
+    match requested_range(headers, file_len) {
+        FileRange::Full => {
+            file.read_to_end(&mut response.body).await?;
+            response.headers.set_content_length(response.body.len());
+        }
+        FileRange::Partial { start, end } => send_range(&mut file, response, start, end, file_len).await?,
+        FileRange::Unsatisfiable => {
+            response.status_code = StatusCode::RANGE_NOT_SATISFIABLE;
+            response.headers.insert_val(header::CONTENT_RANGE, format!("bytes */{file_len}"));
+            response.headers.set_content_length(0);
+        }
+    }
+    Ok(())
 }
 
 #[middleware]
@@ -58,18 +150,20 @@ impl StaticFileMiddleware {
                 };
                 http_context.response.headers.set_content_type(content_type);
             }
-            http_context.response.status_code = StatusCode::OK;
-            http_context.response.headers.set_content_length(metadata.len() as usize);
-            match tokio::fs::File::open(&canonical).await {
-                Ok(mut fopen) => {
-                    if http_context.request.method == Method::GET {
-                        let mut buf = Default::default();
-                        _ = fopen.read_to_end(&mut buf).await;
-                        http_context.response.body = buf;
-                    }
-                }
-                Err(_) => {
-                    http_context.response.status_code = StatusCode::INTERNAL_SERVER_ERROR;
+            let response = &mut http_context.response;
+            response.body.clear();
+            response.status_code = StatusCode::OK;
+            response.headers.insert_str(header::ACCEPT_RANGES, "bytes");
+            if http_context.request.method == Method::HEAD {
+                response.headers.insert_val(header::CONTENT_LENGTH, metadata.len());
+            } else if serve_get(&canonical, &http_context.request.headers, response).await.is_err() {
+                if response.has_started() {
+                    response.abort();
+                } else {
+                    response.body.clear();
+                    response.headers.remove(header::CONTENT_RANGE);
+                    response.headers.set_content_length(0);
+                    response.status_code = StatusCode::INTERNAL_SERVER_ERROR;
                 }
             }
             return;
