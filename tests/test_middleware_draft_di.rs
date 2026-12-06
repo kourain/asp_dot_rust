@@ -130,8 +130,8 @@ async fn startup_and_request_dependencies_are_injected() {
     builder.configuration.insert::<DiSettings>(|config| config.enabled = true);
     builder.add_controllers();
     let mut app = builder.build();
-    app.add_middleware::<DiMiddleware>();
-    app.add_middleware::<DerivedMiddleware>();
+    app.use_middleware::<DiMiddleware>();
+    app.use_middleware::<DerivedMiddleware>();
     // the middleware is created once when the application runs, not when it is added
     assert!(EVENTS.lock().unwrap().is_empty());
     tokio::spawn(app.run());

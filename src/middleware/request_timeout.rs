@@ -67,7 +67,7 @@ impl RequestTimeoutMiddleware {
 }
 impl Application {
     pub fn use_request_timeout(&mut self) -> &mut Self {
-        self.add_middleware::<RequestTimeoutMiddleware>();
+        self.use_middleware::<RequestTimeoutMiddleware>();
         self
     }
 }

@@ -888,7 +888,7 @@ async fn panic_while_creating_a_middleware_future_returns_500() {
     }
 
     let port = start_server(|app| {
-        app.add_middleware::<PanicBeforeFuture>();
+        app.use_middleware::<PanicBeforeFuture>();
     })
     .await;
     let (head, body) = Conn::connect(port).await.get("/complete/text", &[]).await;

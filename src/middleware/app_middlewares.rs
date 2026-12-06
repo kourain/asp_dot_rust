@@ -2,6 +2,7 @@ use std::{future::Future, pin::Pin, sync::Arc};
 
 use crate::{
     Application,
+    dependency_injection::Dependency,
     http_context::HttpContext,
     logging::LOGGER,
     middleware::{
@@ -18,7 +19,7 @@ type Factory = Box<dyn for<'a> Fn(&'a ServiceProviderScope, MiddlewareNext) -> P
 
 struct MiddlewareBuilder {
     type_name: &'static str,
-    dependencies: fn() -> crate::dependency_injection::Dependency,
+    dependencies: fn() -> Dependency,
     factory: Factory,
 }
 
@@ -29,14 +30,14 @@ impl ApplicationMiddlewaresBuilder {
     pub fn new() -> Self {
         Self { item: Vec::new() }
     }
-    pub fn add<M: Middleware + 'static>(&mut self, factory: Factory) {
+    fn add<M: Middleware + 'static>(&mut self, dependencies: fn() -> Dependency, factory: Factory) {
         self.item.push(MiddlewareBuilder {
             type_name: std::any::type_name::<M>(),
-            dependencies: M::dependencies,
+            dependencies,
             factory,
         });
     }
-    pub(crate) fn declared_dependencies(&self) -> impl Iterator<Item = (&'static str, crate::dependency_injection::Dependency)> + '_ {
+    pub(crate) fn declared_dependencies(&self) -> impl Iterator<Item = (&'static str, Dependency)> + '_ {
         self.item.iter().map(|builder| (builder.type_name, (builder.dependencies)()))
     }
 
@@ -54,27 +55,30 @@ impl ApplicationMiddlewaresBuilder {
 }
 
 impl Application {
-    pub fn add_middleware<T>(&mut self) -> &mut Self
+    pub fn use_middleware<T>(&mut self) -> &mut Self
     where
         T: Middleware + 'static,
     {
         LOGGER::info(format!("Adding middleware: {}", std::any::type_name::<T>()));
         self._middlewares
-            .add::<T>(Box::new(|service_scope, next| Box::pin(async move { MiddlewareNext::new(T::inject(service_scope, next).await) })));
+            .add::<T>(T::dependencies, Box::new(|service_scope, next| Box::pin(async move { MiddlewareNext::new(T::inject(service_scope, next).await) })));
         self
     }
     /// Adds a middleware created by your own function, `factory` receives the next middleware.
-    pub fn add_middleware_factory<M, F>(&mut self, factory: F) -> &mut Self
+    pub fn use_factory<M, F>(&mut self, factory: F) -> &mut Self
     where
         M: Middleware + 'static,
         F: Fn(MiddlewareNext) -> M + Send + Sync + 'static,
     {
         LOGGER::info(format!("Adding middleware factory: {}", std::any::type_name::<M>()));
         let factory = Arc::new(factory);
-        self._middlewares.add::<M>(Box::new(move |_, next| {
-            let factory = factory.clone();
-            Box::pin(async move { MiddlewareNext::new(factory(next)) })
-        }));
+        self._middlewares.add::<M>(
+            || Dependency { inject_call: M::dependencies().inject_call, ..Default::default() },
+            Box::new(move |_, next| {
+                let factory = factory.clone();
+                Box::pin(async move { MiddlewareNext::new(factory(next)) })
+            }),
+        );
         self
     }
     /// Registers inline middleware. Await next(ctx) to continue down the pipeline.
@@ -92,6 +96,6 @@ impl Application {
     where
         F: AsyncFnOnce(&mut HttpContext, &MiddlewareFnNext) + for<'a> SendMiddlewareCall<'a> + Clone + Send + Sync + 'static,
     {
-        self.add_middleware_factory(move |next| MiddlewareFn::new(handler.clone(), next))
+        self.use_factory(move |next| MiddlewareFn::new(handler.clone(), next))
     }
 }

@@ -12,7 +12,7 @@ impl ApplicationMiddwareBuilder {
     pub fn new() -> Self {
         Self { builder: Vec::new() }
     }
-    pub fn add_middleware<T: Middleware + 'static>(&mut self) {
+    pub fn use_middleware<T: Middleware + 'static>(&mut self) {
         self.builder.push(Box::new(move |_sp, next| MiddlewareNext::new(T::inject(_sp, next))));
     }
     pub fn build(&mut self, sp: &ServiceProviderScope) -> MiddlewareNext {

@@ -47,7 +47,7 @@ async fn test_application() {
     app_builder.add_controllers();
     // app_builder.add_memory_cache();
     let mut app = app_builder.build();
-    app.add_middleware::<TestMidware>();
+    app.use_middleware::<TestMidware>();
     // app.run().await;
     if tokio::time::timeout(Duration::from_secs(5), app.run()).await.is_err() {
         assert!(true)

@@ -57,7 +57,7 @@ fn rate_limit_child() {
             c.block_duration_seconds = 60;
         });
         let mut app = builder.build();
-        app.use_rate_limit().add_middleware::<ConcurrentHandler>();
+        app.use_rate_limit().use_middleware::<ConcurrentHandler>();
         let server = tokio::spawn(app.run());
         loop {
             if TcpStream::connect(("127.0.0.1", port)).await.is_ok() { break; }

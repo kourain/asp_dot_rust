@@ -282,7 +282,7 @@ async fn middleware_constructor_dependencies_are_validated() {
     builder.configuration.insert::<ReloadableRequestConfiguration>(|_| {});
     builder.configuration.insert::<AliasRequestConfiguration>(|_| {});
     let mut app = builder.build();
-    app.add_middleware::<RequestMiddleware>();
+    app.use_middleware::<RequestMiddleware>();
     let error = startup_error(app).await;
     let expected = format!("RequestMiddleware -> service {} is not registered", type_name::<ConstructorService>());
     assert!(error.contains(&expected), "{error}");
@@ -300,7 +300,7 @@ async fn swagger_without_registration_reports_the_missing_service() {
 #[should_panic(expected = "ResolutionProbe is not registered")]
 async fn middleware_request_dependencies_are_checked_before_construction() {
     let mut app = ApplicationBuilder::new("middleware_factory_dependency").build();
-    app.add_middleware_factory(|_| -> RequestMiddleware { panic!("middleware factory was called") });
+    app.use_factory(|_| -> RequestMiddleware { panic!("middleware factory was called") });
     tokio::time::timeout(Duration::from_secs(5), app.run()).await.expect("application should reach its middleware factory");
 }
 
@@ -308,7 +308,7 @@ async fn middleware_request_dependencies_are_checked_before_construction() {
 async fn every_configuration_wrapper_requires_registration_at_startup() {
     async fn check<M: Middleware + 'static>() {
         let mut app = ApplicationBuilder::new("unregistered_configuration").build();
-        app.add_middleware::<M>();
+        app.use_middleware::<M>();
 
         let error = startup_error(app).await;
         let expected = format!("configuration {} is not registered", type_name::<StartupConfiguration>());
@@ -326,7 +326,7 @@ async fn middleware_constructor_rejects_an_empty_required_configuration() {
     let mut builder = ApplicationBuilder::new("middleware_config_dependency");
     builder.configuration.configure::<StartupConfiguration>("missing_startup_validation_section");
     let mut app = builder.build();
-    app.add_middleware::<ConfigurationMiddleware>();
+    app.use_middleware::<ConfigurationMiddleware>();
     tokio::time::timeout(Duration::from_secs(5), app.run())
         .await
         .expect("application should resolve the required configuration");
@@ -347,12 +347,12 @@ async fn startup_dependencies_are_isolated_by_application() {
     let mut first = ApplicationBuilder::new("first_application");
     first.add_controllers().add_hosted_service::<HostedWorker>();
     let mut first = first.build();
-    first.add_middleware::<RequestMiddleware>();
+    first.use_middleware::<RequestMiddleware>();
 
     let mut second = ApplicationBuilder::new("second_application");
     second.configuration.configure::<StartupConfiguration>("startup_configuration");
     let mut second = second.build();
-    second.add_middleware_factory(|_| -> OptionalConfigurationMiddleware { panic!("second application reached its middleware factory") });
+    second.use_factory(|_| -> OptionalConfigurationMiddleware { panic!("second application reached its middleware factory") });
     tokio::time::timeout(Duration::from_secs(5), second.run())
         .await
         .expect("application should reach its middleware factory");
@@ -394,7 +394,7 @@ async fn startup_checks_request_registrations_before_resolving_arguments() {
         let empty_routing = app.service_provider.get_service::<RoutingService>().await;
         assert!(empty_routing.get_allowed_methods("/registration-check").is_none());
         if with_middleware {
-            app.add_middleware::<RequestMiddleware>();
+            app.use_middleware::<RequestMiddleware>();
         }
         let error = startup_error(app).await;
         assert!(error.contains("is not registered"), "missing {missing}, middleware={with_middleware}: {error}");
@@ -450,7 +450,7 @@ async fn middleware_constructor_cannot_capture_scoped_dependency() {
     builder.configuration.insert::<ReloadableRequestConfiguration>(|_| {});
     builder.configuration.insert::<AliasRequestConfiguration>(|_| {});
     let mut app = builder.build();
-    app.add_middleware::<RequestMiddleware>();
+    app.use_middleware::<RequestMiddleware>();
     let error = startup_error(app).await;
     assert!(error.contains(&format!("{} -> {}", type_name::<RequestMiddleware>(), type_name::<ConstructorService>())), "{error}");
 }

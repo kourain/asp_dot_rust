@@ -143,13 +143,13 @@ fn write_unauthorized(http_context: &mut HttpContext) {
 impl Application {
     /// Require HTTP Basic authentication. On success, stores `AuthUser` under `"user"`.
     pub fn use_authorize_basic(&mut self) -> &mut Self {
-        self.add_middleware_factory(|next| BasicAuthorizeMiddleware { next });
+        self.use_factory(|next| BasicAuthorizeMiddleware { next });
         self
     }
 
     /// Alias for `use_authorize_jwt`.
     pub fn use_authorize_bearer(&mut self) -> &mut Self {
-        self.add_middleware::<JwtAuthorizeMiddleware>();
+        self.use_middleware::<JwtAuthorizeMiddleware>();
         self
     }
 }

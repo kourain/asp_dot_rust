@@ -26,6 +26,8 @@
 
 | Old | New | Note |
 | --- | --- | --- |
+| `Application::add_middleware::<T>()` | `Application::use_middleware::<T>()` | Registers middleware constructed through dependency injection. |
+| `Application::add_middleware_factory` | `Application::use_factory` | Rename the method at each factory registration. |
 | `MemoryCacheBackgroundService` | `MemoryCacheCleanerBackgroundService` | Update direct imports. `add_memory_cache()` registers the cleaner automatically. |
 | `HttpRequest::request_id` and `HttpContext::service_provider` used `ReadOnly<T>`. | These fields use `ReadOnlyInternal<T>`. | Read access through dereferencing still works. Update explicit wrapper types. |
 | Manual controllers implemented `Controller` independently of injection. | `Controller` requires `DependencyInjectableController`. | Implement the injector or use a controller injection macro. |

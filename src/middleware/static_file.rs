@@ -79,7 +79,7 @@ impl StaticFileMiddleware {
 }
 impl Application {
     pub fn use_static_files(&mut self) -> &mut Self {
-        self.add_middleware::<StaticFileMiddleware>();
+        self.use_middleware::<StaticFileMiddleware>();
         self
     }
 }

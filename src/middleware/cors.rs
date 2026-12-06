@@ -75,7 +75,7 @@ impl CorsMiddleware {
 }
 impl Application {
     pub fn use_cors(&mut self) -> &mut Self {
-        self.add_middleware::<CorsMiddleware>();
+        self.use_middleware::<CorsMiddleware>();
         self
     }
 }

@@ -60,11 +60,11 @@ impl crate::middleware::Middleware for WebSocketMiddleware {
 impl Application {
     pub fn use_web_sockets_with_options(&mut self, options: WebSocketOptions) -> &mut Self {
         let options = Arc::new(options);
-        self.add_middleware_factory(move |next| WebSocketMiddleware { next, options: CfgRequire(options.clone()) })
+        self.use_factory(move |next| WebSocketMiddleware { next, options: CfgRequire(options.clone()) })
     }
 
     pub fn use_web_sockets(&mut self) -> &mut Self {
-        self.add_middleware::<WebSocketMiddleware>()
+        self.use_middleware::<WebSocketMiddleware>()
     }
 }
 

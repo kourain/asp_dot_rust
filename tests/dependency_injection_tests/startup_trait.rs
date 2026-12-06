@@ -75,7 +75,7 @@ async fn startup_reports_the_key_of_an_unbound_keyed_trait() {
 #[tokio::test]
 async fn startup_rejects_a_middleware_with_an_unbound_keyed_trait() {
     let mut app = ApplicationBuilder::new("StartupMiddlewareTrait").build();
-    app.add_middleware::<NotifierMiddleware>();
+    app.use_middleware::<NotifierMiddleware>();
 
     let error = startup_error(app).await;
     assert!(error.contains("NotifierMiddleware -> trait") && error.contains("Notifier with key \"email\" is not bound"), "{error}");
@@ -87,6 +87,6 @@ async fn factory_middleware_requires_only_its_invoke_bindings() {
     builder.service.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("email", |service| service);
     let mut app = builder.build();
     // The factory supplies the constructor. invoke_async requests "email" and an empty unkeyed collection.
-    app.add_middleware_factory(|_| -> NotifierMiddleware { panic!("reached notifier factory") });
+    app.use_factory(|_| -> NotifierMiddleware { panic!("reached notifier factory") });
     assert_eq!(startup_error(app).await, "reached notifier factory");
 }

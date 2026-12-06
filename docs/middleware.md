@@ -4,6 +4,8 @@ A middleware is created once when the application runs and holds the next middle
 
 ## Write a middleware
 
+Register a middleware type with `app.use_middleware::<LogMiddleware>()`. The pipeline uses dependency injection to construct it at startup.
+
 ### Register an inline handler
 
 Call `Use` on the application after `build()`. Code after `next(ctx).await` runs when the inner middleware returns. To end a request early, set the response and return before calling `next`.
@@ -92,6 +94,6 @@ Register middleware on the `Application` returned by `build()`. The first one re
 
 - A middleware is a singleton, take request scoped services in the parameters of `invoke_async`, not in `new`.
 - Middlewares are created when the application runs, after all services are registered.
-- `add_middleware_instance` is replaced by `add_middleware_factory(|next| ..)`.
+- Call `app.use_factory(|next| ...)` to construct middleware once when the pipeline is built.
 - The macro `middleware!(pub Name, |ctx, next| { next.next_async(ctx).await; })` defines a middleware with only the field `next`.
 - Per request trace logging of each middleware was removed from the pipeline.

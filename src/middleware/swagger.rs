@@ -83,7 +83,7 @@ impl Application {
     ///
     /// Register the OpenAPI service with `builder.add_swagger_gen()` before building the application.
     pub fn use_swagger(&mut self) -> &mut Self {
-        self.add_middleware::<SwaggerMiddleware>();
+        self.use_middleware::<SwaggerMiddleware>();
         self
     }
 }

@@ -210,7 +210,7 @@ async fn cors_preserves_vary_and_routes_ordinary_options() {
             });
         },
         |app| {
-            app.add_middleware::<VaryByLanguage>().use_cors().map("/any-method", async |_| {});
+            app.use_middleware::<VaryByLanguage>().use_cors().map("/any-method", async |_| {});
         },
     )
     .await;
@@ -250,7 +250,7 @@ async fn timeout_sends_headers_for_its_own_body() {
             builder.configuration.insert(|cfg: &mut RequestTimeoutConfiguration| cfg.timeout_seconds = 0);
         },
         |app| {
-            app.use_request_timeout().add_middleware::<StalledResponse>();
+            app.use_request_timeout().use_middleware::<StalledResponse>();
         },
     )
     .await;
@@ -271,7 +271,7 @@ async fn startup_factory_data_is_released_while_the_pipeline_keeps_serving() {
         18708,
         |_| {},
         move |app| {
-            app.add_middleware_factory(move |next| {
+            app.use_factory(move |next| {
                 assert_eq!(startup_data.len(), 1024);
                 RuntimeMiddleware { next }
             });

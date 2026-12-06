@@ -209,7 +209,7 @@ impl CompressionMiddleware {
 }
 impl Application {
     pub fn use_compression(&mut self) -> &mut Self {
-        self.add_middleware::<CompressionMiddleware>();
+        self.use_middleware::<CompressionMiddleware>();
         self
     }
 }

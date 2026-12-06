@@ -90,7 +90,7 @@ impl Drop for RateLimitMiddleware {
 impl Application {
     /// Limit the number of requests from a single IP address within a specified time window.
     pub fn use_rate_limit(&mut self) -> &mut Self {
-        self.add_middleware::<RateLimitMiddleware>();
+        self.use_middleware::<RateLimitMiddleware>();
         self
     }
 }
