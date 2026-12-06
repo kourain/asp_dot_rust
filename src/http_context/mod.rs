@@ -1,16 +1,17 @@
 mod http_header;
 mod http_request;
 mod http_response;
-#[cfg(feature = "websocket")]
-pub use crate::middleware::web_sockets::{WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSocket, WebSocketAcceptContext, WebSocketCloseFrame, WebSocketManager, WebSocketManagerRef, WebSocketMessage};
 
 use crate::utils::ShareMutPtr;
+use std::ops::{Deref, DerefMut};
+
+#[cfg(feature = "websocket")]
+pub use crate::middleware::web_sockets::{WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSocket, WebSocketAcceptContext, WebSocketCloseFrame, WebSocketManager, WebSocketManagerRef, WebSocketMessage};
 pub use http_header::HttpHeaderExt;
 pub(crate) use http_header::{append_vary, content_type_media};
 pub use http_request::{HttpRequest, RequestBody};
 pub use http_response::HttpResponse;
 pub(crate) use http_response::ResponseHead;
-use std::ops::{Deref, DerefMut};
 
 /// Access to the current request context supplied to a controller.
 pub struct HttpContextRef(pub(crate) ShareMutPtr<HttpContext>);
@@ -43,7 +44,7 @@ pub struct HttpContext {
     pub response: HttpResponse,
     pub service_provider: ReadOnlyInternal<ServiceProviderScope>,
     /// Per-request bag for middleware and handlers (e.g. authenticated user under `"user"`).
-    context_data: HashMap<String, Box<dyn Any + Send + Sync>>,
+    pub(crate) context_data: HashMap<String, Box<dyn Any + Send + Sync>>,
     pub(crate) is_shareable: Arc<AtomicBool>,
 }
 
