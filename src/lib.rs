@@ -2,6 +2,8 @@
 extern crate self as asp_dot_rust;
 
 mod application;
+#[cfg(feature = "graphql")]
+mod graphql;
 pub mod configuration;
 #[cfg(feature = "controller")]
 pub mod controller;
@@ -38,6 +40,8 @@ pub mod prelude {
 }
 pub mod utils;
 pub mod third_party {
+    #[cfg(feature = "graphql")]
+    pub use async_graphql;
     pub use async_trait;
     #[cfg(feature = "basic_auth")]
     pub use base64;

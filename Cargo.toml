@@ -16,7 +16,8 @@ doctest = false
 [features]
 minimal = []
 default = ["controller"]
-full = ["controller", "basic_auth", "jwt_auth", "https", "websocket"]
+full = ["controller", "basic_auth", "jwt_auth", "https", "websocket", "graphql"]
+graphql = ["dep:async-graphql"]
 
 controller = ["inventory", "quick-xml", "serde_urlencoded"]
 basic_auth = ["base64"]
@@ -25,6 +26,7 @@ https = ["rustls", "tokio-rustls"]
 websocket = ["tokio-tungstenite", "base64"]
 
 [dependencies]
+async-graphql = { version = "7", optional = true, default-features = false }
 arc-swap = "1.9.5"
 async-compression = { version = "0.4.54", features = [
     "tokio",
@@ -163,6 +165,10 @@ required-features = ["controller"]
 [[test]]
 name = "test_stream_response"
 required-features = ["controller"]
+
+[[example]]
+name = "graphql"
+required-features = ["graphql"]
 
 [[example]]
 name = "web_socket_echo"
