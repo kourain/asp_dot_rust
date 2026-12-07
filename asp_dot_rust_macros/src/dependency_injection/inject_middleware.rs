@@ -35,7 +35,7 @@ fn expand_middleware(input: &ItemImpl) -> Result<TokenStream2, TokenStream> {
         extra_argument: Some(ExtraArgument {
             name: "MiddlewareNext",
             value: quote! { next },
-            rejected_type: None,
+            alias: None,
         }),
         options: ConstructorInjectOptions::OPTIONAL | ConstructorInjectOptions::MIDDLEWARE,
     };

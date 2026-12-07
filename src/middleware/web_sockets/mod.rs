@@ -154,10 +154,11 @@ pub struct WebSocketManagerRef<'a> {
 
 impl HttpContext {
     pub fn web_sockets(&mut self) -> WebSocketManagerRef<'_> {
+        let context: &mut crate::http_context::HttpContextValue = self;
         WebSocketManagerRef {
-            manager: self.context_data.get_mut(WEB_SOCKET_MANAGER_CONTEXT_KEY).and_then(|item| item.downcast_mut()),
-            headers: &self.request.headers,
-            response: &mut self.response,
+            manager: context.context_data.get_mut(WEB_SOCKET_MANAGER_CONTEXT_KEY).and_then(|item| item.downcast_mut()),
+            headers: &context.request.headers,
+            response: &mut context.response,
         }
     }
 }

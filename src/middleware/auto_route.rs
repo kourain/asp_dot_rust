@@ -1,5 +1,5 @@
 #[cfg(feature = "controller")]
-use crate::{controller::{BindError, RoutingError}, http_context::{HttpContextRef, content_type_media}, logging::LOGGER, utils::ShareMutPtr};
+use crate::{controller::{BindError, RoutingError}, http_context::content_type_media, logging::LOGGER};
 #[cfg(feature = "controller")]
 use http::{HeaderMap, Method};
 use http::{StatusCode, header::ALLOW};
@@ -48,9 +48,7 @@ impl Middleware for RoutingMiddleware {
                         }
 
                         let action_name = route.action_name;
-                        let state = http_context.is_shareable.clone();
-                        let ctx_ref = HttpContextRef(ShareMutPtr::new(http_context, state));
-                        let mut controller = activator_async(ctx_ref).await;
+                        let mut controller = activator_async(http_context.clone()).await;
                         match controller.routing(action_name).await {
                             Ok(result) => {
                                 if http_context.response.has_finished() {
@@ -64,9 +62,10 @@ impl Middleware for RoutingMiddleware {
                                     response.status_code = status_code;
                                     response.headers.extend(headers);
                                 }
-                                let response = &mut http_context.response;
+                                let context: &mut crate::http_context::HttpContextValue = http_context;
+                                let response = &mut context.response;
                                 response.body.clear();
-                                let written = result.write_body_async(&http_context.request.headers, response).await;
+                                let written = result.write_body_async(&context.request.headers, response).await;
                                 drop(result);
                                 if let Err(error) = written {
                                     LOGGER::debug(format!("Action result body not fully written: {error}"));
@@ -94,9 +93,10 @@ impl Middleware for RoutingMiddleware {
                 };
             }
             MethodNotAllowed(allowed_methods) => {
+                let allow = allowed_methods.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(", ");
                 let response = &mut http_context.response;
                 set_status_response(response, StatusCode::METHOD_NOT_ALLOWED);
-                response.headers.insert_str(ALLOW, allowed_methods.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(", "));
+                response.headers.insert_str(ALLOW, allow);
             }
             NotFound => set_status_response(&mut http_context.response, StatusCode::NOT_FOUND),
         }

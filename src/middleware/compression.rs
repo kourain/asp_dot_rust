@@ -137,7 +137,8 @@ impl CompressionMiddleware {
     }
     pub async fn invoke_async(&self, http_context: &mut HttpContext) {
         self.next.next_async(http_context).await;
-        self.compress_response(&http_context.request.headers, &mut http_context.response).await;
+        let context: &mut crate::http_context::HttpContextValue = http_context;
+        self.compress_response(&context.request.headers, &mut context.response).await;
     }
     fn should_compress(&self, response: &HttpResponse) -> bool {
         let status = response.status_code;

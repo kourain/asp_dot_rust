@@ -259,7 +259,7 @@ pub fn derive_dependency_injectable_middleware(item: TokenStream) -> TokenStream
 /// #[controller_route("")]
 /// #[controller_inject]
 /// impl Controller1 {
-///     fn new(http_context: HttpContextRef,service2: Serv<Service2>, service3: Serv<Service3>, configuration1: CfgOption<Configuration1>) -> Self
+///     fn new(http_context: HttpContext,service2: Serv<Service2>, service3: Serv<Service3>, configuration1: CfgOption<Configuration1>) -> Self
 ///     {
 ///         //your logic to create Controller1
 ///     }
@@ -271,11 +271,11 @@ pub fn controller_inject(_args: TokenStream, item: TokenStream) -> TokenStream {
     dependency_injection::inject_controller::expand(item)
 }
 
-/// Injects a controller's service, configuration, and `HttpContextRef` fields from the request.
+/// Injects a controller's service, configuration, and `HttpContext` fields from the request.
 ///
 /// Use `#[di(default)]` on fields initialized with `Default::default()`.
 /// Use `#[di(ignore_missing_http_context)]` on the struct to silence the warning
-/// when it has no `HttpContextRef` field.
+/// when it has no `HttpContext` field.
 #[proc_macro_derive(DependencyInjectableController, attributes(di))]
 pub fn derive_dependency_injectable_controller(item: TokenStream) -> TokenStream {
     dependency_injection::derive_controller::derive_injectable_controller(item)
@@ -316,7 +316,7 @@ pub fn derive_dependency_injectable_service(item: TokenStream) -> TokenStream {
 
 /// Selects a keyed dependency for an injected parameter or field, e.g. `#[di(key = "email")]`.
 /// Use `#[di(default)]` on a field to initialize it with `Default::default()`.
-/// Use `#[di(ignore_missing_http_context)]` on a derived controller to suppress the missing `HttpContextRef` warning.
+/// Use `#[di(ignore_missing_http_context)]` on a derived controller to suppress the missing `HttpContext` warning.
 #[proc_macro_attribute]
 pub fn di(_: TokenStream, item: TokenStream) -> TokenStream {
     item

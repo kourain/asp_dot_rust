@@ -16,12 +16,12 @@ pub(crate) fn expand(item: TokenStream) -> TokenStream {
     let main_crate = asp_dot_rust_crate_path();
     let constructor = Constructor {
         trait_name: format_ident!("DependencyInjectableController"),
-        parameters: quote! { http_context: #main_crate::http_context::HttpContextRef },
+        parameters: quote! { http_context: #main_crate::http_context::HttpContext },
         scope_binding: quote! { let service_scope = &http_context.service_provider; },
         extra_argument: Some(ExtraArgument {
-            name: "HttpContextRef",
+            name: "HttpContext",
             value: quote! { http_context },
-            rejected_type: Some("HttpContext"),
+            alias: Some("HttpContextRef"),
         }),
         options: ConstructorInjectOptions::OPTIONAL,
     };
