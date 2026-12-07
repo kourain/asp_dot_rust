@@ -2,7 +2,7 @@ use asp_dot_rust::{
     Application, ApplicationBuilder, api_controller,
     configuration::{RequestTimeoutConfiguration, WebSocketOptions},
     controller::{ActionResult, results, route},
-    http_context::{HttpContextRef, WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSocketAcceptContext, WebSocketManager, WebSocketMessage},
+    http_context::{HttpContext, WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSocketAcceptContext, WebSocketManager, WebSocketMessage},
     macros::controller,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -34,7 +34,7 @@ api_controller!(pub SocketController {});
 
 #[controller]
 impl SocketController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 

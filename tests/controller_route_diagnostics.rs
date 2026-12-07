@@ -1,7 +1,7 @@
 use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     controller::{ActionResult, get},
-    http_context::HttpContextRef,
+    http_context::HttpContext,
     macros::{controller_inject, controller_route},
 };
 use std::{
@@ -19,7 +19,7 @@ mod first {
     #[controller_route("/conflict")]
     #[controller_inject]
     impl FirstController {
-        fn new(http_context: HttpContextRef) -> Self {
+        fn new(http_context: HttpContext) -> Self {
             Self { http_context }
         }
 
@@ -30,7 +30,10 @@ mod first {
     }
 }
 
+#[allow(deprecated)]
 mod second {
+    // Keep one legacy constructor to exercise the deprecated alias in the injection macro.
+    use asp_dot_rust::http_context::HttpContextRef;
     use asp_dot_rust::controller::results::ok;
 
     use super::*;

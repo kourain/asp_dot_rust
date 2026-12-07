@@ -154,7 +154,7 @@ asp_dot_rust::api_controller!(UsersController {});
 #[controller_route("users")]
 #[controller_inject]
 impl UsersController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 

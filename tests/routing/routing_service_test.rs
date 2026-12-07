@@ -1,13 +1,13 @@
 use asp_dot_rust::controller::{ActionResult, ActionRoute, Controller, RoutingError};
 use asp_dot_rust::dependency_injection::DependencyInjectableController;
-use asp_dot_rust::http_context::HttpContextRef;
+use asp_dot_rust::http_context::HttpContext;
 use asp_dot_rust::services::routing::{RoutingResult, RoutingService, RoutingServiceBuilder};
 use std::collections::HashSet;
 
 struct TestController;
 #[async_trait::async_trait]
 impl DependencyInjectableController for TestController {
-    async fn inject(_http_context: HttpContextRef) -> Self {
+    async fn inject(_http_context: HttpContext) -> Self {
         TestController
     }
 }

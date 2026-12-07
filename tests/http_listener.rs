@@ -8,7 +8,7 @@ mod wrapper_types;
 use asp_dot_rust::{
     Application, ApplicationBuilder, api_controller,
     controller::{ControllerActionFieldValidate, ActionResult, Body, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromQuery, FromRoute, Validate, ValidationError, get, post, query, results, route},
-    http_context::{HttpContextRef, HttpHeaderExt},
+    http_context::{HttpContext, HttpHeaderExt},
     logging::LOGGER,
     macros::{controller_inject, controller_route},
 };
@@ -55,7 +55,7 @@ impl Validate for LimitedSearch {
 #[controller_route]
 #[controller_inject]
 impl ListenerController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
     #[get("/listener")]

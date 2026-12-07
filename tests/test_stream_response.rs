@@ -14,7 +14,7 @@ use asp_dot_rust::{
     Application, ApplicationBuilder, api_controller,
     configuration::CompressionConfiguration,
     controller::{ActionResult, FromQuery, FromRoute, get, results, route},
-    http_context::{HttpContext, HttpContextRef, HttpHeaderExt, HttpResponse},
+    http_context::{HttpContext, HttpHeaderExt, HttpResponse},
     logging::{LOGGER, LogCommand, LogLevel},
     macros::{controller_inject, controller_route},
     middleware::{Middleware, MiddlewareNext},
@@ -92,7 +92,7 @@ api_controller!(pub StreamController {});
 #[controller_route]
 #[controller_inject]
 impl StreamController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 

@@ -1,5 +1,10 @@
 # Change log
 
+## 0.3.2
+
+- Controller injection now takes `HttpContext` directly. `HttpContextRef` is a deprecated type alias, so existing controller constructors can migrate by renaming the type. [Routing guide](docs/routing.md)
+- `HttpContext` is a reference-counted handle. Cloning it shares the current request state. Request and response fields remain accessible through dereferencing.
+
 ## 0.3.1
 
 ### 0.3.1 New

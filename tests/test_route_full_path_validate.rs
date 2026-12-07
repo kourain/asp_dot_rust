@@ -5,7 +5,7 @@ use std::time::Duration;
 use asp_dot_rust::{
     ApplicationBuilder,
     controller::{ActionResult, FromOptionQuery, FromQuery, get, results},
-    http_context::HttpContextRef,
+    http_context::HttpContext,
     logging::LOGGER,
     macros::{controller_inject, controller_route},
 };
@@ -16,14 +16,14 @@ use tokio::{
 
 mod inner {
     pub struct FullPathValidateController {
-        pub(super) http_context: super::HttpContextRef,
+        pub(super) http_context: super::HttpContext,
     }
 }
 
 #[controller_route("fullvalidate")]
 #[controller_inject]
 impl inner::FullPathValidateController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 

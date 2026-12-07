@@ -7,7 +7,7 @@ use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     configuration::HyperConfig,
     controller::{ActionResult, attr, max_body_size, post, results, route},
-    http_context::HttpContextRef,
+    http_context::HttpContext,
     logging::LOGGER,
     macros::{controller_inject, controller_route},
 };
@@ -23,7 +23,7 @@ api_controller!(pub LimitController {});
 #[controller_route]
 #[controller_inject]
 impl LimitController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 
@@ -157,7 +157,7 @@ mod controller_level {
     #[max_body_size(20)]
     #[controller_inject]
     impl LevelController {
-        fn new(http_context: HttpContextRef) -> Self {
+        fn new(http_context: HttpContext) -> Self {
             Self { http_context }
         }
 

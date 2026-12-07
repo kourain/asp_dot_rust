@@ -2,7 +2,7 @@
 use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     controller::{ActionResult, get, results},
-    http_context::{HttpContext, HttpContextRef},
+    http_context::HttpContext,
     logging::LOGGER,
     macros::{controller_inject, controller_route},
     middleware::{Middleware, MiddlewareNext},
@@ -64,7 +64,7 @@ api_controller!(pub HookController {});
 #[controller_route]
 #[controller_inject]
 impl HookController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
     #[get("/ok")]

@@ -10,7 +10,7 @@ mod controller {
         api_controller,
         controller::{ActionResult, get, results::ok},
         dependency_injection::Serv,
-        http_context::HttpContextRef,
+        http_context::HttpContext,
         macros::{controller_inject, controller_route},
     };
 
@@ -19,7 +19,7 @@ mod controller {
     #[controller_route]
     #[controller_inject]
     impl NotifierController {
-        fn new(http_context: HttpContextRef, #[di(key = "email")] _: Serv<dyn Notifier>) -> Self {
+        fn new(http_context: HttpContext, #[di(key = "email")] _: Serv<dyn Notifier>) -> Self {
             Self { http_context }
         }
 
