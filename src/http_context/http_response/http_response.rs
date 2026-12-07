@@ -165,6 +165,12 @@ impl HttpResponse {
         self.commit(None)
     }
 
+    #[cfg(feature = "grpc")]
+    pub(crate) async fn send_trailers(&mut self, trailers: HeaderMap) -> io::Result<()> {
+        self.start_async().await?;
+        self.body_tx.as_mut().ok_or_else(closed_error)?.send_trailers(trailers).await.map_err(|_| closed_error())
+    }
+
     #[cfg(feature = "websocket")]
     pub(crate) fn track_upgrade(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
         self.upgrade_committed.get_or_insert_with(Default::default).clone()

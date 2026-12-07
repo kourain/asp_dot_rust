@@ -16,13 +16,14 @@ doctest = false
 [features]
 minimal = []
 default = ["controller"]
-full = ["controller", "basic_auth", "jwt_auth", "https", "websocket"]
+full = ["controller", "basic_auth", "jwt_auth", "https", "websocket", "grpc"]
 
 controller = ["dep:inventory", "dep:quick-xml", "dep:serde_urlencoded"]
 basic_auth = ["dep:base64"]
 jwt_auth = ["dep:jsonwebtoken", "jsonwebtoken/aws_lc_rs", "dep:aws-lc-rs"]
 https = ["rustls", "tokio-rustls"]
 websocket = ["dep:tokio-tungstenite"]
+grpc = []
 
 [dependencies]
 arc-swap = "1.9.5"
@@ -49,8 +50,6 @@ hyper = { version = "1.13.0", features = [
     "http2",
 ] }
 hyper-util = { version = "0.1.21", features = [
-    "client",
-    "client-legacy",
     "server",
     "tokio",
     "http1",

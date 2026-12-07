@@ -18,6 +18,14 @@ parameters, query string parsing, and `404`/`405` resolution.
 
 You can also register an async handler with `app.map`, wrap requests with `app.Use`, or accept a WebSocket connection. [Mapped handlers](docs/routing.md#mapping-a-handler-directly) · [Inline middleware](docs/middleware.md#register-an-inline-handler) · [WebSockets](docs/web_sockets.md)
 
+Enable the optional `grpc` Cargo feature to mount an async handler on the same HTTP/2 listener as your HTTP routes. The handler receives an HTTP request with a streaming gRPC body and returns a result containing an HTTP response. Your handler handles method dispatch, gRPC message framing, payload encoding, and the final `grpc-status`.
+
+```rust
+app.map_grpc_service("helloworld.Greeter", handle_greeter_request);
+```
+
+Use the fully qualified service name from your protobuf definition. Clients can use cleartext HTTP/2 or TLS with the existing `https` feature and an HTTPS port. The `full` feature includes gRPC. Default builds omit it.
+
 ### 2. Model
 
 Not available yet
