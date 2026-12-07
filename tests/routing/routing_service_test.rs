@@ -74,7 +74,7 @@ fn resolve_extracts_path_params() {
     let service = build_test_service();
     let uri = http::Uri::from_static("/home/42");
     let resolved = service.resolve(&uri, &http::Method::GET);
-    assert_eq!(resolved.route_values.get("id"), Some(&Ok("42".to_owned())));
+    assert_eq!(resolved.route_values.get("id").map(|v| (v.value.as_str(), v.is_decoded)), Some(("42", true)));
     assert!(matches!(resolved.route_info, RoutingResult::Found(_)));
 }
 
@@ -83,7 +83,7 @@ fn query_params_are_url_decoded_for_both_key_and_value() {
     let service = build_test_service();
     let uri = http::Uri::from_static("/home?na%20me=John%20Doe");
     let resolved = service.resolve(&uri, &http::Method::GET);
-    assert_eq!(resolved.query_values.get("na me"), Some(&Ok("John Doe".to_owned())));
+    assert_eq!(resolved.query_values.get("na me").map(|v| (v.value.as_str(), v.is_decoded)), Some(("John Doe", true)));
 }
 
 #[test]
@@ -91,7 +91,7 @@ fn query_params_without_equals_sign_become_empty_string_values() {
     let service = build_test_service();
     let uri = http::Uri::from_static("/home?flag");
     let resolved = service.resolve(&uri, &http::Method::GET);
-    assert_eq!(resolved.query_values.get("flag"), Some(&Ok("".to_owned())));
+    assert_eq!(resolved.query_values.get("flag").map(|v| (v.value.as_str(), v.is_decoded)), Some(("", true)));
 }
 
 #[test]
@@ -123,48 +123,48 @@ fn resolve_get(path_and_query: &str) -> asp_dot_rust::services::routing::Resolve
 
 #[test]
 fn path_params_are_percent_decoded_after_matching() {
-    assert_eq!(resolve_get("/home/a%20b").route_values.get("id"), Some(&Ok("a b".to_owned())));
-    assert_eq!(resolve_get("/home/%E1%BA%BF").route_values.get("id"), Some(&Ok("ế".to_owned())));
+    assert_eq!(resolve_get("/home/a%20b").route_values.get("id").map(|v| (v.value.as_str(), v.is_decoded)), Some(("a b", true)));
+    assert_eq!(resolve_get("/home/%E1%BA%BF").route_values.get("id").map(|v| (v.value.as_str(), v.is_decoded)), Some(("ế", true)));
     // `+` is a plain character in a path.
-    assert_eq!(resolve_get("/home/a+b").route_values.get("id"), Some(&Ok("a+b".to_owned())));
+    assert_eq!(resolve_get("/home/a+b").route_values.get("id").map(|v| (v.value.as_str(), v.is_decoded)), Some(("a+b", true)));
     // An encoded slash stays inside its segment, the route still matched on the raw path.
     let resolved = resolve_get("/home/a%2Fb");
     assert!(matches!(resolved.route_info, RoutingResult::Found(_)));
-    assert_eq!(resolved.route_values.get("id"), Some(&Ok("a/b".to_owned())));
-    assert_eq!(resolve_get("/home/files/x%20y/z").route_values.get("path"), Some(&Ok("x y/z".to_owned())));
+    assert_eq!(resolved.route_values.get("id").map(|v| (v.value.as_str(), v.is_decoded)), Some(("a/b", true)));
+    assert_eq!(resolve_get("/home/files/x%20y/z").route_values.get("path").map(|v| (v.value.as_str(), v.is_decoded)), Some(("x y/z", true)));
 }
 
 #[test]
 fn path_params_with_invalid_utf8_are_reported_not_altered() {
     let resolved = resolve_get("/home/%FF");
     assert!(matches!(resolved.route_info, RoutingResult::Found(_)));
-    assert_eq!(resolved.route_values.get("id"), Some(&Err("%FF".to_owned())));
+    assert_eq!(resolved.route_values.get("id").map(|v| (v.value.as_str(), v.is_decoded)), Some(("%FF", false)));
 }
 
 #[test]
 fn query_plus_is_a_space_and_encoded_plus_is_a_plus() {
     let resolved = resolve_get("/home?a+b=c+d&sum=1%2B1");
-    assert_eq!(resolved.query_values.get("a b"), Some(&Ok("c d".to_owned())));
-    assert_eq!(resolved.query_values.get("sum"), Some(&Ok("1+1".to_owned())));
+    assert_eq!(resolved.query_values.get("a b").map(|v| (v.value.as_str(), v.is_decoded)), Some(("c d", true)));
+    assert_eq!(resolved.query_values.get("sum").map(|v| (v.value.as_str(), v.is_decoded)), Some(("1+1", true)));
 }
 
 #[test]
 fn query_value_keeps_everything_after_the_first_equals_sign() {
-    assert_eq!(resolve_get("/home?a=b=c").query_values.get("a"), Some(&Ok("b=c".to_owned())));
+    assert_eq!(resolve_get("/home?a=b=c").query_values.get("a").map(|v| (v.value.as_str(), v.is_decoded)), Some(("b=c", true)));
 }
 
 #[test]
 fn query_flag_is_present_with_an_empty_value_and_absent_keys_are_missing() {
     let resolved = resolve_get("/home?debug&other=");
-    assert_eq!(resolved.query_values.get("debug"), Some(&Ok("".to_owned())));
-    assert_eq!(resolved.query_values.get("other"), Some(&Ok("".to_owned())));
+    assert_eq!(resolved.query_values.get("debug").map(|v| (v.value.as_str(), v.is_decoded)), Some(("", true)));
+    assert_eq!(resolved.query_values.get("other").map(|v| (v.value.as_str(), v.is_decoded)), Some(("", true)));
     assert!(resolved.query_values.get("missing").is_none());
 }
 
 #[test]
 fn query_repeated_key_keeps_the_last_occurrence() {
     let resolved = resolve_get("/home?id=1&id=2&id=3");
-    assert_eq!(resolved.query_values.get("id"), Some(&Ok("3".to_owned())));
+    assert_eq!(resolved.query_values.get("id").map(|v| (v.value.as_str(), v.is_decoded)), Some(("3", true)));
     assert_eq!(resolved.query_values.len(), 1);
 }
 
@@ -172,37 +172,37 @@ fn query_repeated_key_keeps_the_last_occurrence() {
 fn query_empty_pairs_and_empty_keys_are_skipped() {
     let resolved = resolve_get("/home?&&x=1&&=v&");
     assert_eq!(resolved.query_values.len(), 1);
-    assert_eq!(resolved.query_values.get("x"), Some(&Ok("1".to_owned())));
+    assert_eq!(resolved.query_values.get("x").map(|v| (v.value.as_str(), v.is_decoded)), Some(("1", true)));
 }
 
 #[test]
 fn query_value_with_invalid_utf8_is_reported_with_its_raw_text() {
     let resolved = resolve_get("/home?term=%FF&ok=1");
-    assert_eq!(resolved.query_values.get("term"), Some(&Err("%FF".to_owned())));
-    assert_eq!(resolved.query_values.get("ok"), Some(&Ok("1".to_owned())));
+    assert_eq!(resolved.query_values.get("term").map(|v| (v.value.as_str(), v.is_decoded)), Some(("%FF", false)));
+    assert_eq!(resolved.query_values.get("ok").map(|v| (v.value.as_str(), v.is_decoded)), Some(("1", true)));
 }
 
 #[test]
 fn query_last_occurrence_decides_between_a_valid_and_an_invalid_value() {
     let invalid_last = resolve_get("/home?term=ok&term=%FF");
-    assert!(matches!(invalid_last.query_values.get("term"), Some(Err(raw)) if raw == "%FF"));
+    assert!(matches!(invalid_last.query_values.get("term"), Some(v) if !v.is_decoded && v.value == "%FF"));
     let valid_last = resolve_get("/home?term=%FF&term=ok");
-    assert_eq!(valid_last.query_values.get("term"), Some(&Ok("ok".to_owned())));
+    assert_eq!(valid_last.query_values.get("term").map(|v| (v.value.as_str(), v.is_decoded)), Some(("ok", true)));
 }
 
 #[test]
 fn query_key_with_invalid_utf8_is_dropped() {
     let resolved = resolve_get("/home?%FF=v&ok=1");
     assert_eq!(resolved.query_values.len(), 1);
-    assert_eq!(resolved.query_values.get("ok"), Some(&Ok("1".to_owned())));
+    assert_eq!(resolved.query_values.get("ok").map(|v| (v.value.as_str(), v.is_decoded)), Some(("1", true)));
 }
 
 #[test]
 fn query_is_parsed_even_when_the_route_is_not_found_or_the_method_is_not_allowed() {
     let service = build_test_service();
     let not_found = service.resolve(&"/nope?a=1".parse().unwrap(), &http::Method::GET);
-    assert_eq!(not_found.query_values.get("a"), Some(&Ok("1".to_owned())));
+    assert_eq!(not_found.query_values.get("a").map(|v| (v.value.as_str(), v.is_decoded)), Some(("1", true)));
     let not_allowed = service.resolve(&"/home?a=1".parse().unwrap(), &http::Method::DELETE);
-    assert_eq!(not_allowed.query_values.get("a"), Some(&Ok("1".to_owned())));
+    assert_eq!(not_allowed.query_values.get("a").map(|v| (v.value.as_str(), v.is_decoded)), Some(("1", true)));
     assert!(not_allowed.route_values.is_empty());
 }

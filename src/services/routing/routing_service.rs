@@ -1,4 +1,4 @@
-use crate::services::routing::{RouteType, RoutingResult, query_string::parse_query_string, routing_result::ResolvedRoute};
+use crate::services::routing::{DecodableValue, RouteType, RoutingResult, query_string::parse_query_string, routing_result::ResolvedRoute};
 use crate::macros::DependencyInjectableService;
 use matchit::Router;
 use std::collections::HashSet;
@@ -35,8 +35,8 @@ impl RoutingService {
         resolved.route_info = RoutingResult::Found(route.clone());
         // Decode after matching so an encoded slash stays inside its path segment.
         for (name, raw) in matched.params.iter() {
-            let value = urlencoding::decode(raw).map(|value| value.into_owned()).map_err(|_| raw.to_owned());
-            resolved.route_values.insert(name.to_owned(), value);
+            let decoded = urlencoding::decode(raw).ok().map(std::borrow::Cow::into_owned);
+            resolved.route_values.insert(name.to_owned(), DecodableValue::from_decoded(raw, decoded));
         }
         resolved
     }

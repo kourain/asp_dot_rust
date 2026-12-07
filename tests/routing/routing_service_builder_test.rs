@@ -92,7 +92,7 @@ fn static_and_parameter_routes_keep_their_own_methods_in_either_order() {
             RoutingResult::MethodNotAllowed(_)
         ));
         let by_id = service.resolve(&"/user/42".parse().unwrap(), &http::Method::GET);
-        assert_eq!(by_id.route_values.get("id").map(Result::as_deref), Some(Ok("42")));
+        assert_eq!(by_id.route_values.get("id").map(|v| (v.value.as_str(), v.is_decoded)), Some(("42", true)));
         assert!(matches!(by_id.route_info, RoutingResult::Found(_)));
         assert!(matches!(service.resolve(&"/user/new".parse().unwrap(), &http::Method::POST).route_info, RoutingResult::Found(_)));
     }

@@ -1,4 +1,4 @@
-use crate::{services::routing::ResolvedRoute, utils::ReadOnlyInternal};
+use crate::{services::routing::{DecodableValue, ResolvedRoute}, utils::ReadOnlyInternal};
 use http::{HeaderMap, Uri};
 use hyper::body::Incoming;
 use std::sync::Arc;
@@ -27,7 +27,7 @@ impl HttpRequest {
     /// Move the `http::Request<Incoming>` into `HttpRequest`, extracting the necessary fields.
     pub fn from_http(
         http: http::Request<Incoming>,
-        routing_info: ResolvedRoute,
+        route: ResolvedRoute,
         max_body_size: usize,
         client_socket_addr: std::net::SocketAddr,
         local_socket_addr: std::net::SocketAddr,
@@ -45,7 +45,7 @@ impl HttpRequest {
             headers: part.headers,
             client_socket_addr,
             local_socket_addr,
-            routing_info,
+            routing_info: route,
         }
     }
 
@@ -86,11 +86,11 @@ impl HttpRequest {
         self.uri.query().unwrap_or("")
     }
 
-    pub fn route_values(&self) -> &std::collections::HashMap<String, Result<String, String>> {
+    pub fn route_values(&self) -> &std::collections::HashMap<String, DecodableValue<String>> {
         &self.routing_info.route_values
     }
 
-    pub fn query_values(&self) -> &std::collections::HashMap<String, Result<String, String>> {
+    pub fn query_values(&self) -> &std::collections::HashMap<String, DecodableValue<String>> {
         &self.routing_info.query_values
     }
 }

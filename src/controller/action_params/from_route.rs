@@ -24,7 +24,7 @@ impl<T: FromParamValue> FromRoute<T> {
             return default.map(|make| (Self(make()), true)).ok_or_else(|| BindError::MissingRouteParam(name.to_owned()));
         };
         let parse_error = |raw: &str| BindError::ParseRouteParam { name: name.to_owned(), value: raw.to_owned() };
-        let raw = value.as_deref().map_err(|raw| parse_error(raw))?;
+        let raw = value.decoded_str().map_err(parse_error)?;
         T::from_param_value(raw).map(|value| (Self(value), false)).map_err(|_| parse_error(raw))
     }
 }

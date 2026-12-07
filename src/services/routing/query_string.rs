@@ -1,3 +1,4 @@
+use super::DecodableValue;
 use std::collections::HashMap;
 
 /// Percent-decode one query component. `+` is a space (form encoding), `%2B` stays a plus.
@@ -20,9 +21,9 @@ pub(crate) fn query_pairs(query: &str) -> impl DoubleEndedIterator<Item = (Strin
 }
 
 /// Repeated keys keep the last value, including a decoding failure.
-pub(crate) fn parse_query_string(query: &str) -> HashMap<String, Result<String, String>> {
+pub(crate) fn parse_query_string(query: &str) -> HashMap<String, DecodableValue<String>> {
     query_pairs(query).map(|(key, raw)| {
-        let value = decode_query_component(raw).ok_or_else(|| raw.to_owned());
+        let value = DecodableValue::from_decoded(raw, decode_query_component(raw));
         (key, value)
     }).collect()
 }
