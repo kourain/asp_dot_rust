@@ -167,6 +167,10 @@ name = "test_stream_response"
 required-features = ["controller"]
 
 [[example]]
+name = "graphql_controller"
+required-features = ["controller", "graphql"]
+
+[[example]]
 name = "graphql"
 required-features = ["graphql"]
 

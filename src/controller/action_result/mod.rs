@@ -84,3 +84,15 @@ pub async fn write_borrowed_result<C: Send + Sync>(
     write_result(&headers, &mut writer.response, result).await;
     Ok(())
 }
+
+#[cfg(feature = "graphql")]
+#[async_trait::async_trait]
+impl ActionResult for async_graphql::Response {
+    fn write_header(&self, headers: &mut HeaderMap) {
+        headers.extend(self.http_headers.clone());
+    }
+
+    async fn write_body_async(&self, _: &HeaderMap, response: &mut HttpResponse) -> io::Result<()> {
+        content_negotiation::write_format(content_negotiation::Format::Json, self, response)
+    }
+}
