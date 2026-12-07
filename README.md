@@ -42,6 +42,18 @@ body to `/graphql` with `Content-Type: application/json`.
 
 The example returns `{"data":{"hello":"Hello, Rust!"}}`.
 
+With the `controller` and `graphql` features, a `#[post]` action can accept
+`Body<async_graphql::Request>` and return `async_graphql::Response` directly.
+Call `builder.add_controllers()` to register the route. The controller can
+attach request-specific values with `request.into_inner().data(value)` before
+executing the schema. Resolvers read those values through their GraphQL context.
+The response uses JSON and carries headers set by resolvers.
+
+Run `cargo run --features graphql --example graphql_controller` and send
+`{"query":"{ path }"}` to `POST /graphql` as JSON. The
+[controller example](examples/graphql_controller.rs) returns
+`{"data":{"path":"/graphql"}}`.
+
 ## Dependency Injection
 
 ASP.RS includes a lightweight, `TypeId`-based dependency injection container inspired by ASP.NET Core's `IServiceCollection`.
