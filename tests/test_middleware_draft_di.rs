@@ -80,7 +80,7 @@ impl DiController {
     }
     #[get("/ok")]
     pub async fn ok(&mut self) -> impl ActionResult {
-        assert!(self.routing.get_allowed_methods(self.http_context.request.path()).unwrap().contains(&http::Method::GET));
+        assert!(self.routing.get_allowed_methods(self.http_context.request.raw_path()).unwrap().contains(&http::Method::GET));
         results::ok("ok")
     }
 }
@@ -106,7 +106,7 @@ mod derived_controller {
         async fn get(&self) -> impl ActionResult {
             assert!(self.settings.enabled);
             assert!(!self.marker);
-            assert!(self.routing.get_allowed_methods(self.http_context.request.path()).unwrap().contains(&http::Method::GET));
+            assert!(self.routing.get_allowed_methods(self.http_context.request.raw_path()).unwrap().contains(&http::Method::GET));
             ok("derived")
         }
     }

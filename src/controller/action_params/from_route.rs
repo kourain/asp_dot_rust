@@ -20,7 +20,7 @@ impl<T: FromParamValue> FromRoute<T> {
 
     #[doc(hidden)]
     pub fn bind_with_default(name: &str, http_context: &HttpContext, default: Option<impl FnOnce() -> T>) -> Result<(Self, bool), BindError> {
-        let Some(value) = http_context.request.routing_info.path_params.get(name) else {
+        let Some(value) = http_context.request.routing_info.route_values.get(name) else {
             return default.map(|make| (Self(make()), true)).ok_or_else(|| BindError::MissingRouteParam(name.to_owned()));
         };
         let parse_error = |raw: &str| BindError::ParseRouteParam { name: name.to_owned(), value: raw.to_owned() };

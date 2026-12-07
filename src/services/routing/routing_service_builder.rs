@@ -1,7 +1,7 @@
 use crate::{
     services::{
         openapi::{OpenApiService, RegisteredOperation},
-        routing::{ Route, RouteActivator, RouteAttribute, RouteType, RoutingService, SendEndpointCall},
+        routing::{ Endpoint, EndpointActivator, EndpointMetadata, RouteType, RoutingService, SendEndpointCall},
     },
 };
 #[cfg(feature = "controller")]
@@ -31,12 +31,12 @@ impl RoutingServiceBuilder {
         F: for<'a> SendEndpointCall<'a> + Clone + Send + Sync + 'static,
     {
         let path = Self::join_route("", &path);
-        let endpoint = RouteType::Any(Arc::new(Route {
+        let endpoint = RouteType::MappeđEnpoint(Arc::new(Endpoint {
             controller_name: "",
             controller_type_name: "",
             action_name: std::any::type_name::<F>(),
-            route_attr: RouteAttribute::new(HashMap::new()),
-            activator: RouteActivator::ApplicationRoute(Box::new(move |ctx| Box::pin(handler.clone().call(ctx)))),
+            metadata: EndpointMetadata::new(HashMap::new()),
+            activator: EndpointActivator::ApplicationRoute(Box::new(move |ctx| Box::pin(handler.clone().call(ctx)))),
         }));
         self._router
             .insert(path.clone(), endpoint)
@@ -90,20 +90,20 @@ impl RoutingServiceBuilder {
         let action_name = action.action_name;
         let controller_name: &'static str = std::any::type_name::<T>().rsplit("::").next().unwrap_or(std::any::type_name::<T>());
         let activator_async: ControllerActivator = |http_context| Box::pin(async move { Box::new(T::inject(http_context).await) as Box<dyn Controller> });
-        let route_info = Arc::new(Route {
+        let route_info = Arc::new(Endpoint {
             controller_name,
             controller_type_name: std::any::type_name::<T>(),
             action_name,
-            route_attr: RouteAttribute::new(action.route_attribute_map),
-            activator: RouteActivator::Controller(activator_async),
+            metadata: EndpointMetadata::new(action.route_attribute_map),
+            activator: EndpointActivator::Controller(activator_async),
         });
 
         // Remove by the exact pattern: matching a URL here could confuse static
         // routes with parameters or silently merge different parameter names.
         let mut method_map = match self._router.remove(&route) {
             None => HashMap::new(),
-            Some(RouteType::ByMethod(methods)) => methods,
-            Some(endpoint @ RouteType::Any(_)) => {
+            Some(RouteType::ControllerEndpoint(methods)) => methods,
+            Some(endpoint @ RouteType::MappeđEnpoint(_)) => {
                 self._router.insert(route.clone(), endpoint).expect("restore existing mapped endpoint");
                 panic!("Cannot register controller route {route}: an Application::map endpoint already handles");
             }
@@ -127,7 +127,7 @@ impl RoutingServiceBuilder {
                 action_name,
             });
         }
-        if let Err(error) = self._router.insert(route.clone(), RouteType::ByMethod(method_map)) {
+        if let Err(error) = self._router.insert(route.clone(), RouteType::ControllerEndpoint(method_map)) {
             panic!("Failed to insert route {route} at {}::{action_name}: {error}", std::any::type_name::<T>());
         }
     }

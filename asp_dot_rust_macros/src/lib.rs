@@ -104,7 +104,7 @@ pub fn route(_args: TokenStream, item: TokenStream) -> TokenStream {
 ///     pub async fn upload(&self) -> impl ActionResult { ok("upload") }
 /// }
 /// ```
-/// Read them with `http_context.request.route_attribute::<u8>("rate_limit")`.
+/// Read them with `http_context.get_endpoint()?.metadata.get::<u8>("rate_limit")`.
 #[proc_macro_attribute]
 pub fn attr(_args: TokenStream, item: TokenStream) -> TokenStream {
     controller::attribute::attr(&_args, item, "attr")

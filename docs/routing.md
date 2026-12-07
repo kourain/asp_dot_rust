@@ -62,6 +62,7 @@ impl HomeController {
   joined with `/`, and surrounding slashes are trimmed, so
   `#[controller_route("/home/")]` + `#[get("/index/")]` and
   `#[controller_route("home")]` + `#[get("index")]` produce the same route.
+- `request.path()` returns the decoded path and preserves encoded slashes. `request.raw_path()` returns the URI path as received. Route matching and allowed-method lookups use the raw path.
 - Path parameters use `matchit`'s `{name}` syntax (e.g. `/{id}`,
   `/{category}/{id}`). They are resolved per-request and exposed as
   `http_context.request.routing_info.path_params: HashMap<String, Result<String, String>>`.
@@ -211,7 +212,7 @@ impl FilesController {
 - Several `#[attr]` can be put on an impl or an action. A key can be set once on each of them, a second time is a compile error.
 - An attribute on an action replaces the attribute with the same key of the impl, the value can be of another type. It applies to every route of the action.
 - `#[attr]` on the impl has to be below `#[controller_route]`; above it, it is a compile error.
-- Read them in an action or a middleware: `request.route_attribute::<u8>("rate_limit")`, `request.route_attributes()` (`None` when the request resolved to no route) or `route.attributes()` on a resolved `Route`.
+- Use `request.get_endpoint()` or `http_context.get_endpoint()` to access the matched route. Both return `None` for an unmatched request. Read a value with `endpoint.metadata.get::<u8>("rate_limit")`.
 - `get::<T>` returns `None` when the key is missing or the value was stored as another type: a number is never converted (`5` is not found as a `u8`).
 - `#[max_body_size(..)]` is a built-in attribute macro: `#[name(value)]` is `#[attr(name = value)]` with the value typed as the macro declares, and it needs no import of `attr`. They are all declared in `for_each_attr_alias!` in `asp_dot_rust_macros/src/controller/extra_attribute.rs`: a new one is one more entry there (`name: type`, with its doc comment) and nothing else. If you want it in `asp_dot_rust::controller`, add its name to the `pub use` of `src/controller/mod.rs`.
 - The key `max_body_size` is the request body limit of the route, see below.
@@ -235,9 +236,9 @@ impl FilesController {
 ```
 
 - `#[max_body_size(5)]` reads `5` as a `usize`. For the long form, use `#[attr(max_body_size = 5usize)]`. Both the long form and `ActionRoute::with_attribute` preserve the value's type. If the value has another type, the listener uses `HyperConfig::max_request_body_size`.
-- The listener selects the effective limit before constructing `HttpRequest` and passes it to the body stream. On a matched route, `request.route_attribute::<usize>("max_body_size")` exposes an explicit override. The effective limit is not stored as a public request field.
+- The listener selects the effective limit before constructing `HttpRequest` and passes it to the body stream. On a matched route, `endpoint.metadata.get::<usize>("max_body_size")` exposes an explicit override. The effective limit is not stored as a public request field.
 - A declared `Content-Length` over the limit is refused with 413, the body is not read.
-- `http_context.request.body` is a `RequestBody` (`Stream(Limited<Incoming>)` or `Buffered`). Reading more than the limit from the stream fails with `LengthLimitError`. Call `enable_buffering` then `seek_body(0)` to read the body more than once (see `docs/model_binding.md`).
+- `http_context.request.body` is a `BufferedStream<Limited<Incoming>>`. Reading more than the limit from the stream fails with `LengthLimitError`. Call `enable_buffering` then `seek_body(0)` to read the body more than once (see `docs/model_binding.md`).
 - An unknown path or method uses the default limit.
 
 ## Known limitations

@@ -40,7 +40,7 @@ impl CorsMiddleware {
 
             let allow_origin = if self.configuration.is_origin_allowed(&origin) { &origin } else { "" };
             let policy = &self.configuration.allowed_methods;
-            let methods = match self.routing_service.get_allowed_methods(http_context.request.path()) {
+            let methods = match self.routing_service.get_allowed_methods(http_context.request.raw_path()) {
                 None => Vec::new(),
                 Some(methods) if methods.is_empty() => policy.iter().map(|m| m.as_str()).collect(),
                 Some(methods) => policy.iter().filter(|m| methods.contains(*m)).map(|m| m.as_str()).collect(),

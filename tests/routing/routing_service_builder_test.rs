@@ -88,13 +88,13 @@ fn static_and_parameter_routes_keep_their_own_methods_in_either_order() {
         builder.register_controller::<ControllerA>("user", routes);
         let (service, _) = builder.build();
         assert!(matches!(
-            service.resolve(&"/user/new".parse().unwrap(), &http::Method::GET).router_info,
+            service.resolve(&"/user/new".parse().unwrap(), &http::Method::GET).route_info,
             RoutingResult::MethodNotAllowed(_)
         ));
         let by_id = service.resolve(&"/user/42".parse().unwrap(), &http::Method::GET);
-        assert_eq!(by_id.path_params.get("id").map(Result::as_deref), Some(Ok("42")));
-        assert!(matches!(by_id.router_info, RoutingResult::Found(_)));
-        assert!(matches!(service.resolve(&"/user/new".parse().unwrap(), &http::Method::POST).router_info, RoutingResult::Found(_)));
+        assert_eq!(by_id.route_values.get("id").map(Result::as_deref), Some(Ok("42")));
+        assert!(matches!(by_id.route_info, RoutingResult::Found(_)));
+        assert!(matches!(service.resolve(&"/user/new".parse().unwrap(), &http::Method::POST).route_info, RoutingResult::Found(_)));
     }
 }
 
@@ -164,7 +164,7 @@ fn resolved_route_has_its_attributes_stored_as_their_own_type() {
     );
     let (service, _) = builder.build();
     let uri: http::Uri = "/home".parse().unwrap();
-    let RoutingResult::Found(route) = service.resolve(&uri, &http::Method::GET).router_info else {
+    let RoutingResult::Found(route) = service.resolve(&uri, &http::Method::GET).route_info else {
         panic!("the route must be found");
     };
     assert_eq!(route.attributes().get::<u8>("level"), Some(5));

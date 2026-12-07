@@ -17,11 +17,11 @@ use tokio::{
 
 /// Reads every key the tests use, as every type they are stored as, and lists the ones that match: `name=value`.
 fn probe(http_context: &HttpContextRef) -> String {
-    let request = &http_context.request;
+    let metadata = &http_context.get_endpoint().unwrap().metadata;
     let mut found = Vec::new();
     macro_rules! read {
         ($type:ty, $key:literal, $name:literal) => {
-            if let Some(value) = request.route_attribute::<$type>($key) {
+            if let Some(value) = metadata.get::<$type>($key) {
                 found.push(format!("{}={:?}", $name, value));
             }
         };
@@ -101,7 +101,7 @@ mod plain {
 
         #[get("/none")]
         pub async fn none(&self) -> impl ActionResult {
-            let attributes = self.http_context.request.route_attributes().expect("the request resolved to a route");
+            let attributes = &self.http_context.get_endpoint().expect("the request resolved to a route").metadata;
             results::ok(format!("{} {}", attributes.len(), attributes.is_empty()))
         }
 

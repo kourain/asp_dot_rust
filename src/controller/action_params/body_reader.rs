@@ -4,9 +4,9 @@ use super::error::BindError;
 
 /// Buffer once and leave the request cursor at the start for the next binder or the action.
 pub(super) async fn read_body_for_binding(request: &mut HttpRequest) -> Result<&[u8], BindError> {
-    request.enable_buffering().await.map_err(BindError::BodyRead)?;
+    request.body.buffer_to_end().await.map_err(|e| BindError::BodyRead(e.to_string()))?;
     request.seek_body(0).map_err(BindError::BodyRead)?;
-    Ok(request.buffered_body().expect("enable_buffering leaves the body buffered"))
+    Ok(request.body.buffered())
 }
 
 /// A form binder accepts `application/x-www-form-urlencoded`, a missing or blank media type is accepted too.

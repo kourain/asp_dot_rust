@@ -4,20 +4,20 @@ use hyper::body::Incoming;
 use std::sync::Arc;
 use ulid::Ulid;
 
-use super::request_body::RequestBody;
+use crate::utils::BufferStream;
+use http_body_util::Limited;
 
 pub struct HttpRequest {
     pub connection_id: Arc<Ulid>,
     pub request_id: ReadOnlyInternal<Ulid>,
     pub http_version: http::Version,
-    pub keep_alive: bool,
     pub method: http::Method,
     pub uri: Uri,
     pub extensions: http::Extensions,
     pub headers: HeaderMap<http::HeaderValue>,
     /// Request body: live stream or in-memory buffer after `enable_buffering`.
     /// Reading more than `max_body_size` bytes from the stream fails with `LengthLimitError`.
-    pub body: RequestBody,
+    pub body: BufferStream<Limited<Incoming>>,
     pub client_socket_addr: std::net::SocketAddr,
     pub local_socket_addr: std::net::SocketAddr,
     pub routing_info: ResolvedRoute,
@@ -40,51 +40,57 @@ impl HttpRequest {
             method: part.method,
             uri: part.uri,
             http_version: part.version,
-            body: RequestBody::from_incoming(body, max_body_size),
+            body: BufferStream::new(Limited::new(body, max_body_size)),
             extensions: part.extensions,
             headers: part.headers,
-            keep_alive: true,
             client_socket_addr,
             local_socket_addr,
             routing_info,
         }
     }
 
-    /// Load the entire body into memory so it can be re-read (ASP.NET `Request.EnableBuffering`).
+    /// Cache the body in memory as it is read so it can be re-read (ASP.NET `Request.EnableBuffering`).
     ///
-    /// After this succeeds, [`seek_body`](Self::seek_body)`(0)` resets the read position.
-    pub async fn enable_buffering(&mut self) -> Result<(), String> {
-        self.body.enable_buffering().await.map_err(|e| e.to_string())
+    /// After this call, [`seek_body`](Self::seek_body)`(0)` resets the read position.
+    pub fn enable_buffering(&mut self) {
+        self.body.enable_buffering();
     }
 
     /// Set the body read position (only after buffering). Use `0` to read again from the start.
     pub fn seek_body(&mut self, pos: usize) -> Result<(), String> {
-        self.body.seek(pos).map_err(|e| e.to_string())
+        self.body.seek(std::io::SeekFrom::Start(pos as u64)).map(|_| ()).map_err(|e| e.to_string())
     }
 
-    /// Buffered body bytes when buffering is active; ignores the current seek position.
-    pub fn buffered_body(&self) -> Option<&[u8]> {
-        self.body.as_buffered_slice()
-    }
-
-    /// The attributes of the route this request resolved to, `None` when it resolved to no route (not found, method not allowed).
-    pub fn route_attributes(&self) -> Option<&crate::services::routing::RouteAttribute> {
-        match &self.routing_info.router_info {
-            crate::services::routing::RoutingResult::Found(route) => Some(&route.route_attr),
+    /// The matched endpoint
+    pub fn get_endpoint(&self) -> Option<&crate::services::routing::Endpoint> {
+        match &self.routing_info.route_info {
+            crate::services::routing::RoutingResult::Found(route) => Some(route),
             _ => None,
         }
     }
 
-    /// The value of the route attribute `key` when it was stored as exactly the type `T`, see `RouteAttribute::get`.
-    pub fn route_attribute<T: Send + Sync + Clone + 'static>(&self, key: &str) -> Option<T> {
-        self.route_attributes().and_then(|attributes| attributes.get(key))
+    pub fn raw_path(&self) -> &str {
+        self.uri.path()
     }
 
-    pub fn path(&self) -> &str {
-        self.uri.path()
+    /// the url decoded path
+    /// ```no_run
+    /// assert_eq!("/path/with%20space", "/path/with space");
+    /// assert_eq!("/path/with%2Fsplit", "/path/with%2Fsplit");
+    /// ```
+    pub fn path(&self) -> std::borrow::Cow<'_, str> {
+        super::path::decoded_path(self.raw_path())
     }
 
     pub fn query_string(&self) -> &str {
         self.uri.query().unwrap_or("")
+    }
+
+    pub fn route_values(&self) -> &std::collections::HashMap<String, Result<String, String>> {
+        &self.routing_info.route_values
+    }
+
+    pub fn query_values(&self) -> &std::collections::HashMap<String, Result<String, String>> {
+        &self.routing_info.query_values
     }
 }

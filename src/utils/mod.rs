@@ -1,3 +1,5 @@
+mod buffered_stream;
+pub use buffered_stream::BufferStream;
 pub mod path;
 mod read_only;
 mod share_mut_ptr;

@@ -38,6 +38,62 @@ impl LimitController {
         "ok"
     }
 
+    #[post("/replay")]
+    #[max_body_size(600)]
+    pub async fn replay(&mut self) -> impl ActionResult {
+        let request = &mut self.http_context.request;
+        request.enable_buffering();
+        let body = &mut request.body;
+        assert_eq!(body.len_buffered(), Some(0));
+        let mut prefix = [0; 300];
+        let mut count = 0;
+        while count < prefix.len() {
+            let n = body.read(&mut prefix[count..]).await.unwrap();
+            assert!(n > 0);
+            count += n;
+        }
+        assert_eq!(body.len_buffered(), Some(300));
+        body.seek(std::io::SeekFrom::Start(0)).unwrap();
+        let mut replay = [0; 600];
+        assert_eq!(body.read(&mut replay).await.unwrap(), 300);
+        assert_eq!(&replay[..300], &prefix);
+        if request.headers.contains_key("x-prefix-only") {
+            return results::ok("prefix".to_owned());
+        }
+        let tail = body.read_to_end().await.unwrap();
+        assert_eq!(tail, vec![b'b'; 300]);
+        assert_eq!(body.len_buffered(), Some(600));
+        results::ok("complete".to_owned())
+    }
+    #[post("/late-buffer")]
+    pub async fn late_buffer(&mut self) -> impl ActionResult {
+        use std::io::SeekFrom;
+        let body = &mut self.http_context.request.body;
+        assert!(body.can_read());
+        assert!(!body.can_write());
+        assert!(body.length().is_err());
+        assert!(!body.can_seek());
+        assert!(body.position().is_err());
+        let mut first = [0; 1];
+        assert_eq!(body.read(&mut first).await.unwrap(), 1);
+        assert_eq!(&first, b"a");
+        assert!(body.seek(std::io::SeekFrom::Start(0)).is_err());
+        body.enable_buffering();
+        assert_eq!(body.position().unwrap(), 0);
+        assert!(body.seek(SeekFrom::End(0)).is_err());
+        assert_eq!(body.read_to_end().await.unwrap(), b"bc");
+        assert!(body.is_buffered());
+        assert_eq!(body.length().unwrap(), 2);
+        assert_eq!(body.seek(SeekFrom::End(-1)).unwrap(), 1);
+        body.enable_buffering();
+        assert_eq!(body.read_to_end().await.unwrap(), b"c");
+        body.seek(std::io::SeekFrom::Start(10)).unwrap();
+        assert!(body.read_to_end().await.unwrap().is_empty());
+        assert_eq!(body.position().unwrap(), 10);
+        assert_eq!(body.seek(SeekFrom::Current(-10)).unwrap(), 0);
+        assert_eq!(body.read_to_end().await.unwrap(), b"bc");
+        results::ok("ok")
+    }
     #[post("/small")]
     #[max_body_size(10)]
     pub async fn small(&self) -> impl ActionResult {
@@ -82,12 +138,12 @@ impl LimitController {
     #[post("/value_small")]
     #[max_body_size(10)]
     pub async fn value_small(&self) -> impl ActionResult {
-        results::ok(self.http_context.request.path().to_owned())
+        results::ok(self.http_context.request.path().into_owned())
     }
 
     #[post("/value_default")]
     pub async fn value_default(&self) -> impl ActionResult {
-        results::ok(self.http_context.request.path().to_owned())
+        results::ok(self.http_context.request.path().into_owned())
     }
 }
 
@@ -126,7 +182,7 @@ mod controller_level {
         // the limit is a route attribute like any other
         #[post("/as_attribute")]
         pub async fn as_attribute(&self) -> impl ActionResult {
-            results::ok(format!("{:?}", self.http_context.request.route_attribute::<usize>("max_body_size")))
+            results::ok(format!("{:?}", self.http_context.get_endpoint().and_then(|endpoint| endpoint.metadata.get::<usize>("max_body_size"))))
         }
     }
 }
@@ -252,4 +308,15 @@ async fn max_body_size_attribute_is_the_same_as_the_short_form() {
     let port = start_server().await;
     assert_eq!(post_sized(port, "/level/by_attr", 7).await, (200, "by_attr".into()));
     assert_eq!(post_sized(port, "/level/by_attr", 8).await.0, 413);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn buffered_prefix_can_be_replayed_before_client_finishes_uploading() {
+    let port = start_server().await;
+    assert_eq!(send(port, "POST", "/late-buffer", "Content-Length: 3", "abc").await, (200, "ok".into()));
+    let prefix = "a".repeat(300);
+    let partial = send(port, "POST", "/replay", "Content-Length: 600\r\nX-Prefix-Only: yes", &prefix).await;
+    assert_eq!(partial, (200, "prefix".into()));
+    let full = prefix + &"b".repeat(300);
+    assert_eq!(send(port, "POST", "/replay", "Content-Length: 600", &full).await, (200, "complete".into()));
 }

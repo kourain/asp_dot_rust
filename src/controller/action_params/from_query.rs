@@ -47,7 +47,7 @@ impl<T> FromQuery<T> {
     where
         T: FromParamField<Marker>,
     {
-        let raw = http_context.request.routing_info.query_params.get(name)
+        let raw = http_context.request.routing_info.query_values.get(name)
             .map(Result::as_deref).transpose()
             .map_err(|raw| BindError::ParseQueryParam { name: name.to_owned(), value: raw.to_owned() })?;
         if let (None, Some(default)) = (raw, default) {

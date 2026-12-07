@@ -32,15 +32,15 @@ impl DependencyInjectableMiddleware for RoutingMiddleware {
 #[async_trait::async_trait]
 impl Middleware for RoutingMiddleware {
     async fn inject_invoke_async(&self, http_context: &mut HttpContext) {
-        match &http_context.request.routing_info.router_info {
+        match &http_context.request.routing_info.route_info {
             Found(route) => {
                 let route = route.clone();
                 match &route.activator {
-                    crate::services::routing::RouteActivator::ApplicationRoute(handler) => {
+                    crate::services::routing::EndpointActivator::ApplicationRoute(handler) => {
                         handler(http_context).await;
                     }
                     #[cfg(feature = "controller")]
-                    crate::services::routing::RouteActivator::Controller(activator_async) => {
+                    crate::services::routing::EndpointActivator::Controller(activator_async) => {
                         let is_query = http_context.request.method == Method::QUERY;
                         if is_query && content_type_media(&http_context.request.headers).is_none() {
                             set_status_response(&mut http_context.response, StatusCode::BAD_REQUEST);

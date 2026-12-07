@@ -118,11 +118,13 @@ impl StaticFileMiddleware {
     }
 
     pub async fn invoke_async(&self, http_context: &mut crate::http_context::HttpContext) {
-        let request_path = http_context.request.path().trim_start_matches('/');
+        let path = http_context.request.path();
+        let request_path = path.trim_start_matches('/');
         // Reject empty path and path traversal segments before joining.
         if (http_context.request.method == Method::GET || http_context.request.method == Method::HEAD)
             && !request_path.is_empty()
             && !request_path.split(['/', '\\']).any(|segment| segment == ".." || segment == ".")
+            && Path::new(request_path).components().all(|part| matches!(part, std::path::Component::Normal(_)))
             && let Ok(canonical) = self.static_dir_path.join(request_path).canonicalize()
             && let Ok(root) = self.static_dir_path.canonicalize()
             && let Ok(metadata) = tokio::fs::metadata(&canonical).await

@@ -193,14 +193,17 @@ The router writes the `BindError` message as `text/plain`. Route parameter error
 `hyper` delivers the body as a one-shot stream. ASP.RS can buffer it in memory, like ASP.NET `HttpRequest.EnableBuffering`:
 
 ```rust
-self.http_context.request.enable_buffering().await.unwrap();
+self.http_context.request.enable_buffering();
 let first = self.http_context.request.body.read_to_end().await.unwrap();
 self.http_context.request.seek_body(0).unwrap();
 let second = self.http_context.request.body.read_to_end().await.unwrap();
 assert_eq!(first, second);
 ```
 
-- `enable_buffering` loads the stream into memory (no-op if already buffered).
-- `seek_body(0)` resets the read position.
+- `enable_buffering` enables replay immediately from the current stream position. Ordinary reads on a live body consume bytes once. Reads grow the in-memory cache up to the request body limit.
+- `body.read(&mut dst).await` returns the number of bytes copied. After a rewind it returns cached bytes first. Loop to fill a larger destination. A zero count for a nonempty destination indicates EOF.
+- `seek_body(0)` resets the read position. Before EOF, seeking beyond the cached prefix or relative to the end returns an error. After EOF, seeking beyond the end is allowed and reads return zero bytes.
 - The body binders (`FromBody`, `FromForm`, `Body`, `Form`) buffer the body on first use, read it from the start and rewind it to `0` afterwards. Several binders can read the same body and the action can still read it itself, no manual `seek_body(0)` is needed.
-- `request.body` is `RequestBody` (`Stream` or `Buffered`), not raw `Limited<Incoming>`.
+- `request.body` is `BufferedStream<Limited<Incoming>>`.
+
+For standalone streams, wrap the source with `asp_dot_rust::utils::BufferedStream::new(source)`. A Tokio `TcpStream` uses `AsyncReadExt` for reads. A Hyper `Incoming` supports byte reads and HTTP frame reads. Call `enable_buffering()` before the first read you want to replay. Both then support `seek(std::io::SeekFrom::Start(0))` and expose the cached prefix through `buffered()`.

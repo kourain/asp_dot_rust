@@ -25,8 +25,8 @@ fn headers_size(headers: &http::HeaderMap) -> usize {
 
 /// The body limit of the request: the limit of the route it resolves to, or `max_request_body_size` when the route has none.
 fn max_body_size_of(route: &ResolvedRoute, limits: &HyperConfig) -> usize {
-    match &route.router_info {
-        RoutingResult::Found(info) => info.route_attr.get::<usize>(MAX_BODY_SIZE_ATTRIBUTE).unwrap_or(limits.max_request_body_size),
+    match &route.route_info {
+        RoutingResult::Found(info) => info.metadata.get::<usize>(MAX_BODY_SIZE_ATTRIBUTE).unwrap_or(limits.max_request_body_size),
         _ => limits.max_request_body_size,
     }
 }

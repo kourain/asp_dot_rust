@@ -11,7 +11,7 @@ pub use http_header::HttpHeaderExt;
 pub(crate) use http_header::append_vary;
 #[cfg(feature = "controller")]
 pub(crate) use http_header::content_type_media;
-pub use http_request::{HttpRequest, RequestBody};
+pub use http_request::HttpRequest;
 pub use http_response::HttpResponse;
 pub(crate) use http_response::ResponseHead;
 
@@ -51,6 +51,10 @@ pub struct HttpContext {
 }
 
 impl HttpContext {
+    pub fn get_endpoint(&self) -> Option<&crate::services::routing::Endpoint> {
+        self.request.get_endpoint()
+    }
+
     pub(crate) fn new(request: HttpRequest, response: HttpResponse, service_provider: ServiceProviderScope) -> Self {
         Self {
             request,

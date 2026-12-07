@@ -23,7 +23,7 @@ impl SwaggerMiddleware {
     }
 
     pub async fn invoke_async(&self, http_context: &mut HttpContext) {
-        match http_context.request.path() {
+        match http_context.request.path().as_ref() {
             "/swagger/v1/swagger.json" | "/swagger/v1/swagger.json/" => self.serve_json(http_context),
             "/swagger" | "/swagger/" | "/swagger/index.html" => Self::serve_ui(http_context),
             _ => self.next.next_async(http_context).await,

@@ -34,12 +34,18 @@ impl FullPathController {
         results::ok("route")
     }
 
+    #[asp_dot_rust::controller::get("/encoded%20path/{value}")]
+    pub async fn encoded_path(&self) -> impl ActionResult {
+        let request = &self.http_context.request;
+        results::ok(format!("{}|{}", request.path(), request.raw_path()))
+    }
+
     #[asp_dot_rust::controller::get("/attr")]
     #[asp_dot_rust::controller::attr(limit = 7)]
     pub async fn attr_action(&self) -> impl ActionResult {
-        let request = &self.http_context.request;
-        let zone = request.route_attribute::<&'static str>("zone").unwrap_or("none");
-        let limit = request.route_attribute::<i32>("limit").unwrap_or(-1);
+        let metadata = &self.http_context.get_endpoint().unwrap().metadata;
+        let zone = metadata.get::<&'static str>("zone").unwrap_or("none");
+        let limit = metadata.get::<i32>("limit").unwrap_or(-1);
         results::ok(format!("{zone} {limit}"))
     }
 }
@@ -91,4 +97,11 @@ async fn full_path_route_attribute_registers_every_method() {
 async fn full_path_attr_attribute_is_applied_on_impl_and_action() {
     let port = start_server().await;
     assert_eq!(request(port, "GET", "/full/attr").await, (200, "impl_zone 7".to_string()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn matches_the_raw_path_and_exposes_the_decoded_path() {
+    let port = start_server().await;
+    let result = request(port, "GET", "/full/encoded%20path/a%2Fb%20c?q=1").await;
+    assert_eq!(result, (200, "/full/encoded path/a%2Fb c|/full/encoded%20path/a%2Fb%20c".into()));
 }

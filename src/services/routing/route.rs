@@ -10,13 +10,13 @@ pub type RouteAttributeMap = HashMap<&'static str, Box<dyn Any + Send + Sync + '
 
 type EndpointHandler = dyn for<'a> Fn(&'a mut HttpContext) -> futures::future::BoxFuture<'a, ()> + Send + Sync;
 
-pub(crate) enum RouteActivator {
+pub(crate) enum EndpointActivator {
     ApplicationRoute(Box<EndpointHandler>),
     #[cfg(feature = "controller")]
     Controller(ControllerActivator),
 }
 
-impl std::fmt::Debug for RouteActivator {
+impl std::fmt::Debug for EndpointActivator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::ApplicationRoute(_) => "ApplicationRoute",
@@ -28,26 +28,26 @@ impl std::fmt::Debug for RouteActivator {
 
 pub(crate) enum RouteType {
     #[cfg(feature = "controller")]
-    ByMethod(HashMap<http::Method, Arc<Route>>),
-    Any(Arc<Route>),
+    ControllerEndpoint(HashMap<http::Method, Arc<Endpoint>>),
+    MappeđEnpoint(Arc<Endpoint>),
 }
 #[derive(Debug)]
-pub struct Route {
+pub struct Endpoint {
     pub controller_name: &'static str,
     pub controller_type_name: &'static str,
     pub action_name: &'static str,
-    pub route_attr: RouteAttribute,
-    pub(crate) activator: RouteActivator,
+    pub metadata: EndpointMetadata,
+    pub(crate) activator: EndpointActivator,
 }
-impl Route {
+impl Endpoint {
     /// The attributes of the route, set with `#[attr(key = value)]` and `#[max_body_size(bytes)]`.
-    pub fn attributes(&self) -> &RouteAttribute {
-        &self.route_attr
+    pub fn attributes(&self) -> &EndpointMetadata {
+        &self.metadata
     }
 }
 #[derive(Debug)]
-pub struct RouteAttribute(RouteAttributeMap);
-impl RouteAttribute {
+pub struct EndpointMetadata(RouteAttributeMap);
+impl EndpointMetadata {
     pub(crate) fn new(val: RouteAttributeMap) -> Self {
         Self(val)
     }
