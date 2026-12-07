@@ -75,6 +75,22 @@ curl http://127.0.0.1:8080/hello/Rust
 
 Stop the server with Ctrl+C. To use another port, call `builder.with_http_port(3000)` before `builder.build()`.
 
+## GraphQL
+
+Enable the `graphql` Cargo feature and register an async-graphql schema with
+`app.map_graphql("/graphql", schema)`. The endpoint accepts JSON POST requests
+with a query or mutation, variables and an optional operation name.
+
+Run the [example schema](examples/graphql.rs) with
+`cargo run --example graphql --features graphql`, then POST the following
+body to `/graphql` with `Content-Type: application/json`.
+
+```json
+{"query":"query Greet($name: String!) { hello(name: $name) }","variables":{"name":"Rust"}}
+```
+
+The example returns `{"data":{"hello":"Hello, Rust!"}}`.
+
 ## Guides
 
 - [Routing](docs/routing.md), [model binding](docs/model_binding.md) and [Swagger](docs/swagger.md)
