@@ -9,7 +9,7 @@ use std::ops::{Deref, DerefMut};
 pub use crate::middleware::web_sockets::{WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSocket, WebSocketAcceptContext, WebSocketCloseFrame, WebSocketManager, WebSocketManagerRef, WebSocketMessage};
 pub use http_header::HttpHeaderExt;
 pub(crate) use http_header::append_vary;
-#[cfg(feature = "controller")]
+#[cfg(any(feature = "controller", feature = "graphql"))]
 pub(crate) use http_header::content_type_media;
 pub use http_request::HttpRequest;
 pub use http_response::HttpResponse;

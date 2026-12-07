@@ -6,7 +6,7 @@ use http::{
 };
 
 /// The media type before any Content-Type parameters, if one was supplied.
-#[cfg(feature = "controller")]
+#[cfg(any(feature = "controller", feature = "graphql"))]
 pub(crate) fn content_type_media(headers: &HeaderMap) -> Option<&str> {
     let header = headers.get(CONTENT_TYPE)?.to_str().ok()?;
     header.split(';').next().map(str::trim).filter(|media| !media.is_empty())
