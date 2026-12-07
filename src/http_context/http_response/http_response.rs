@@ -217,6 +217,12 @@ impl HttpResponse {
         self.commit(None)
     }
 
+    #[cfg(feature = "grpc")]
+    pub(crate) async fn send_trailers(&mut self, trailers: HeaderMap) -> io::Result<()> {
+        self.start_async().await?;
+        self.body_tx.as_mut().ok_or_else(closed_error)?.send_trailers(trailers).await.map_err(|_| closed_error())
+    }
+
     #[cfg(feature = "websocket")]
     /// Commits a protocol switch. All further bytes belong to the upgraded transport.
     pub(crate) fn commit_upgrade(&mut self) -> io::Result<()> {
