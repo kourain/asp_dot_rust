@@ -75,6 +75,16 @@ curl http://127.0.0.1:8080/hello/Rust
 
 Stop the server with Ctrl+C. To use another port, call `builder.with_http_port(3000)` before `builder.build()`.
 
+## gRPC
+
+Enable the optional `grpc` Cargo feature to mount an async handler on the same HTTP/2 listener as your HTTP routes. The handler receives an HTTP request with a streaming gRPC body and returns a result containing an HTTP response. Your handler handles method dispatch, gRPC message framing, payload encoding, and the final `grpc-status`.
+
+```rust
+app.map_grpc_service("helloworld.Greeter", handle_greeter_request);
+```
+
+Use the fully qualified service name from your protobuf definition. Clients can use cleartext HTTP/2 or TLS with the existing `https` feature and an HTTPS port. The `full` feature includes gRPC. Default builds omit it.
+
 ## Guides
 
 - [Routing](docs/routing.md), [model binding](docs/model_binding.md) and [Swagger](docs/swagger.md)

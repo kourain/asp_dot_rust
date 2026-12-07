@@ -2,6 +2,8 @@
 extern crate self as asp_dot_rust;
 
 mod application;
+#[cfg(feature = "grpc")]
+pub mod grpc;
 pub mod configuration;
 #[cfg(feature = "controller")]
 pub mod controller;

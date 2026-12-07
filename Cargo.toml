@@ -16,13 +16,14 @@ doctest = false
 [features]
 minimal = []
 default = ["controller"]
-full = ["controller", "basic_auth", "jwt_auth", "https", "websocket"]
+full = ["controller", "basic_auth", "jwt_auth", "https", "websocket", "grpc"]
 
 controller = ["inventory", "quick-xml", "serde_urlencoded"]
 basic_auth = ["base64"]
 jwt_auth = ["jsonwebtoken", "jsonwebtoken/aws_lc_rs", "aws-lc-rs"]
 https = ["rustls", "tokio-rustls"]
 websocket = ["tokio-tungstenite", "base64"]
+grpc = []
 
 [dependencies]
 arc-swap = "1.9.5"
