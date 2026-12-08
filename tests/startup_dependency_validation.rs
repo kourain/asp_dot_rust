@@ -11,7 +11,7 @@ use asp_dot_rust::{
     controller::{ActionResult, get, results::ok},
     dependency_injection::{Cfg, CfgOption, CfgReload, CfgRequire, DependencyInjectableService, Serv},
     hosted_service::BackGroundService,
-    http_context::{HttpContext, HttpContextRef},
+    http_context::HttpContext,
     macros::{DependencyInjectableService, controller_inject, controller_route, inject, middleware},
     middleware::{Middleware, MiddlewareNext},
     services::routing::RoutingService,
@@ -52,7 +52,7 @@ mod request_controller {
     #[controller_inject]
     impl RegistrationController {
         fn new(
-            http_context: HttpContextRef,
+            http_context: HttpContext,
             _: Serv<ResolutionProbe>,
             _: Serv<MissingService>,
             _: CfgOption<OptionalRequestConfiguration>,
@@ -97,7 +97,7 @@ api_controller!(DependencyController {});
 #[controller_route]
 #[controller_inject]
 impl DependencyController {
-    fn new(http_context: HttpContextRef, _: Serv<IntermediateService>) -> Self {
+    fn new(http_context: HttpContext, _: Serv<IntermediateService>) -> Self {
         Self { http_context }
     }
 

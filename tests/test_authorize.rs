@@ -3,7 +3,7 @@ use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     configuration::JwtAuthConfiguration,
     controller::{ActionResult, get, results},
-    http_context::{HttpContextRef, USER_CONTEXT_KEY},
+    http_context::{HttpContext, USER_CONTEXT_KEY},
     logging::LOGGER,
     macros::{controller_inject, controller_route},
     middleware::AuthUser,
@@ -21,7 +21,7 @@ api_controller!(pub AuthController {});
 #[controller_route]
 #[controller_inject]
 impl AuthController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 

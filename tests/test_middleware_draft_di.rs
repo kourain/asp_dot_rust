@@ -3,7 +3,7 @@ use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     controller::{ActionResult, get, results},
     dependency_injection::{CfgOption, CfgReload, CfgRequire, Serv},
-    http_context::{HttpContext, HttpContextRef},
+    http_context::HttpContext,
     logging::LOGGER,
     macros::{DependencyInjectableController, DependencyInjectableMiddleware, controller, middleware},
     middleware::MiddlewareNext,
@@ -74,7 +74,7 @@ api_controller!(pub DiController {
 });
 #[controller]
 impl DiController {
-    fn new(http_context: HttpContextRef, routing: Serv<RoutingService>, config: CfgOption<DiSettings>) -> Self {
+    fn new(http_context: HttpContext, routing: Serv<RoutingService>, config: CfgOption<DiSettings>) -> Self {
         assert!(config.unwrap().enabled);
         Self { http_context, routing }
     }

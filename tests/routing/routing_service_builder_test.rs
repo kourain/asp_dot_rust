@@ -1,14 +1,14 @@
 use asp_dot_rust::{
     controller::{ActionResult, ActionRoute, Controller, RoutingError},
     dependency_injection::DependencyInjectableController,
-    http_context::HttpContextRef,
+    http_context::HttpContext,
     services::routing::RoutingServiceBuilder,
 };
 
 struct ControllerA;
 #[async_trait::async_trait]
 impl DependencyInjectableController for ControllerA {
-    async fn inject(_http_context: HttpContextRef) -> Self {
+    async fn inject(_http_context: HttpContext) -> Self {
         ControllerA
     }
 }
@@ -22,7 +22,7 @@ impl Controller for ControllerA {
 struct ControllerB;
 #[async_trait::async_trait]
 impl DependencyInjectableController for ControllerB {
-    async fn inject(_http_context: HttpContextRef) -> Self {
+    async fn inject(_http_context: HttpContext) -> Self {
         ControllerB
     }
 }

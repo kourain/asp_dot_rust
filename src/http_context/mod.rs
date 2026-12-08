@@ -2,7 +2,6 @@ mod http_header;
 mod http_request;
 mod http_response;
 
-use crate::utils::ShareMutPtr;
 use std::ops::{Deref, DerefMut};
 
 #[cfg(feature = "websocket")]
@@ -15,39 +14,47 @@ pub use http_request::HttpRequest;
 pub use http_response::HttpResponse;
 pub(crate) use http_response::ResponseHead;
 
-/// Access to the current request context supplied to a controller.
-pub struct HttpContextRef(pub(crate) ShareMutPtr<HttpContext>);
+/// Compatibility alias for controller constructors.
+#[deprecated(note = "Use HttpContext instead")]
+pub type HttpContextRef = HttpContext;
 
-impl Deref for HttpContextRef {
-    type Target = HttpContext;
+use crate::services::service_provider::ServiceProviderScope;
+use crate::utils::{ReadOnlyInternal, UnsafeArcMut};
+use std::any::Any;
+use std::collections::HashMap;
+
+/// Key used by authorize middleware to store the authenticated user in `context_data`.
+pub const USER_CONTEXT_KEY: &str = "user";
+
+/// Request state exposed through [HttpContext].
+pub struct HttpContextValue {
+    pub request: HttpRequest,
+    pub response: HttpResponse,
+    pub service_provider: ReadOnlyInternal<ServiceProviderScope>,
+    /// Per-request bag for middleware and handlers (e.g. authenticated user under `"user"`).
+    pub(crate) context_data: HashMap<String, Box<dyn Any + Send + Sync>>,
+}
+
+/// The context for a single HTTP request.
+pub struct HttpContext(UnsafeArcMut<HttpContextValue>);
+
+impl Clone for HttpContext {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+impl Deref for HttpContext {
+    type Target = HttpContextValue;
 
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl DerefMut for HttpContextRef {
+impl DerefMut for HttpContext {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
-}
-use crate::services::service_provider::ServiceProviderScope;
-use crate::utils::ReadOnlyInternal;
-use std::any::Any;
-use std::collections::HashMap;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-
-/// Key used by authorize middleware to store the authenticated user in `context_data`.
-pub const USER_CONTEXT_KEY: &str = "user";
-
-pub struct HttpContext {
-    pub request: HttpRequest,
-    pub response: HttpResponse,
-    pub service_provider: ReadOnlyInternal<ServiceProviderScope>,
-    /// Per-request bag for middleware and handlers (e.g. authenticated user under `"user"`).
-    pub(crate) context_data: HashMap<String, Box<dyn Any + Send + Sync>>,
-    pub(crate) is_shareable: Arc<AtomicBool>,
 }
 
 impl HttpContext {
@@ -56,13 +63,12 @@ impl HttpContext {
     }
 
     pub(crate) fn new(request: HttpRequest, response: HttpResponse, service_provider: ServiceProviderScope) -> Self {
-        Self {
+        Self(UnsafeArcMut::new(HttpContextValue {
             request,
             response,
             service_provider: ReadOnlyInternal::new(service_provider),
             context_data: HashMap::new(),
-            is_shareable: Arc::new(AtomicBool::new(true)),
-        }
+        }))
     }
 
     /// Breaks the response stream when the response has started,
@@ -93,11 +99,5 @@ impl HttpContext {
     /// Removes and returns a value previously stored with `set_item`.
     pub fn take_item<T: Any + Send + Sync + 'static>(&mut self, key: &str) -> Option<T> {
         self.context_data.remove(key).and_then(|v| v.downcast::<T>().ok().map(|b| *b))
-    }
-}
-
-impl Drop for HttpContext {
-    fn drop(&mut self) {
-        self.is_shareable.store(false, std::sync::atomic::Ordering::Release);
     }
 }

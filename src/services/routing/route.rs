@@ -2,10 +2,10 @@ use std::{any::Any, collections::HashMap, sync::Arc};
 
 use crate::http_context::HttpContext;
 #[cfg(feature = "controller")]
-use crate::{controller::Controller, http_context::HttpContextRef};
+use crate::controller::Controller;
 
 #[cfg(feature = "controller")]
-pub(crate) type ControllerActivator = fn(HttpContextRef) -> std::pin::Pin<Box<dyn Future<Output = Box<dyn Controller>> + Send>>;
+pub(crate) type ControllerActivator = fn(HttpContext) -> std::pin::Pin<Box<dyn Future<Output = Box<dyn Controller>> + Send>>;
 pub type RouteAttributeMap = HashMap<&'static str, Box<dyn Any + Send + Sync + 'static>>;
 
 type EndpointHandler = dyn for<'a> Fn(&'a mut HttpContext) -> futures::future::BoxFuture<'a, ()> + Send + Sync;

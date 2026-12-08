@@ -9,7 +9,7 @@ use super::{
 };
 use crate::utils::{
     compiler_error::{create_compiler_error, token_type_to_string},
-    extract_type::{get_exact_type, type_name},
+    extract_type::{type_name},
     r#fn::find_fn,
 };
 
@@ -24,7 +24,7 @@ pub(super) struct Constructor {
 pub(super) struct ExtraArgument {
     pub(super) name: &'static str,
     pub(super) value: TokenStream2,
-    pub(super) rejected_type: Option<&'static str>,
+    pub(super) alias: Option<&'static str>,
 }
 
 #[derive(Default)]
@@ -45,8 +45,8 @@ impl InjectedArguments {
             let ty = &parameter.ty;
             let key = get_di_flaged(&parameter.attrs, DIOptions::Key, DIOptions::Key)?;
             let expression = arguments.dependencies.resolve(ty, key)?;
-            if let Some(ExtraArgument { name, value, .. }) = &extra
-                && type_name(ty).is_some_and(|ident| ident == *name)
+            if let Some(ExtraArgument { name, value, alias }) = &extra
+                && type_name(ty).is_some_and(|ident| ident == *name || alias.is_some_and(|alias| ident == alias))
             {
                 if has_extra {
                     return Err(create_compiler_error(ty, format!("`{name}` can only be injected once")));
@@ -58,13 +58,6 @@ impl InjectedArguments {
                 arguments.bindings.push(quote! { let #name = #expression; });
                 arguments.values.push(quote! { #name });
             } else {
-                if let Some(ExtraArgument {
-                    name, rejected_type: Some(rejected), ..
-                }) = &extra
-                    && type_name(get_exact_type(ty)).is_some_and(|ident| ident == *rejected)
-                {
-                    return Err(create_compiler_error(ty, format!("Can't inject {rejected}, use {name} instead")));
-                }
                 let allowed_extra = extra.as_ref().map_or(String::new(), |argument| format!("{}, ", argument.name));
                 let found = token_type_to_string(ty);
                 return Err(create_compiler_error(

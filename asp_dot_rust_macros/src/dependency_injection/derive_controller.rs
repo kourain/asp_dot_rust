@@ -31,9 +31,9 @@ pub(crate) fn derive_injectable_controller(item: TokenStream) -> TokenStream {
                     Ok(resolved) => resolved,
                     Err(error) => return error,
                 };
-                let value = if type_name(ty).is_some_and(|ident| ident == "HttpContextRef") {
+                let value = if type_name(ty).is_some_and(|ident| ident == "HttpContext" || ident == "HttpContextRef") {
                     if has_http_context {
-                        return create_compiler_error(ty, "`HttpContextRef` can only be injected once");
+                        return create_compiler_error(ty, "`HttpContext` can only be injected once");
                     }
                     has_http_context = true;
                     quote! { http_context }
@@ -44,7 +44,7 @@ pub(crate) fn derive_injectable_controller(item: TokenStream) -> TokenStream {
                 } else {
                     return create_compiler_error(
                         ty,
-                        "expected HttpContextRef, Serv<T>, CfgOption<T>, CfgRequire<T> or CfgReload<T>; use #[di(default)] or #[controller_inject] with a custom constructor",
+                        "expected HttpContext, Serv<T>, CfgOption<T>, CfgRequire<T> or CfgReload<T>; use #[di(default)] or #[controller_inject] with a custom constructor",
                     );
                 };
                 field_inits.push(quote! { #name: #value });
@@ -59,7 +59,7 @@ pub(crate) fn derive_injectable_controller(item: TokenStream) -> TokenStream {
 
     let name = &input.ident;
     let warning = if !has_http_context && !ignore_missing_http_context {
-        let note = format!("controller `{name}` has no `HttpContextRef` field; add #[di(ignore_missing_http_context)] to the struct if intentional");
+        let note = format!("controller `{name}` has no `HttpContext` field; add #[di(ignore_missing_http_context)] to the struct if intentional");
         quote_spanned! {name.span()=>
             #[deprecated(note = #note)]
             fn __di_missing_http_context() {}
@@ -76,7 +76,7 @@ pub(crate) fn derive_injectable_controller(item: TokenStream) -> TokenStream {
         #[#main_crate::third_party::async_trait::async_trait]
         impl #impl_generics #main_crate::dependency_injection::DependencyInjectableController for #name #ty_generics #where_clause {
             #metadata
-            async fn inject(http_context: #main_crate::http_context::HttpContextRef) -> Self {
+            async fn inject(http_context: #main_crate::http_context::HttpContext) -> Self {
                 #warning
                 let service_scope = &http_context.service_provider;
                 #configuration

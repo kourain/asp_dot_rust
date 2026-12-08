@@ -29,7 +29,9 @@ pub mod prelude {
     #[allow(deprecated)]
     pub use crate::dependency_injection::Cfg;
     pub use crate::dependency_injection::{CfgOption, CfgReload, CfgRequire, Serv, Servs};
-    pub use crate::http_context::{HttpContext, HttpContextRef};
+    pub use crate::http_context::HttpContext;
+    #[allow(deprecated)]
+    pub use crate::http_context::HttpContextRef;
     pub use crate::middleware::Middleware;
     pub use crate::services::app_queue::AppQueueService;
 }

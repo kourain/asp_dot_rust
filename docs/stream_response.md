@@ -34,7 +34,7 @@ pub async fn stream(&mut self) -> impl ActionResult {
 ## ASP.NET style API
 
 | ASP.RS | ASP.NET Core |
-|---|---|
+| --- | --- |
 | `response.has_started()` | `Response.HasStarted` |
 | `response.start_async()` | `Response.StartAsync()` |
 | `response.write_async(bytes)` | `Response.WriteAsync(text)` / `Response.Body.WriteAsync(bytes)` |

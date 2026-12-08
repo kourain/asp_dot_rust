@@ -152,13 +152,14 @@ impl StaticFileMiddleware {
                 };
                 http_context.response.headers.set_content_type(content_type);
             }
-            let response = &mut http_context.response;
+            let context: &mut crate::http_context::HttpContextValue = http_context;
+            let response = &mut context.response;
             response.body.clear();
             response.status_code = StatusCode::OK;
             response.headers.insert_str(header::ACCEPT_RANGES, "bytes");
-            if http_context.request.method == Method::HEAD {
+            if context.request.method == Method::HEAD {
                 response.headers.insert_val(header::CONTENT_LENGTH, metadata.len());
-            } else if serve_get(&canonical, &http_context.request.headers, response).await.is_err() {
+            } else if serve_get(&canonical, &context.request.headers, response).await.is_err() {
                 if response.has_started() {
                     response.abort();
                 } else {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- `#[controller_inject]` and `#[derive(DependencyInjectableController)]` inject `HttpContext` and continue to recognize the deprecated `HttpContextRef` alias.
+
 ## 0.3.0
 
 Companion macro release for `asp_dot_rust` 0.3.0.

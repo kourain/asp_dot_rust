@@ -15,11 +15,18 @@ used by `axum` and `hyper`'s own examples. `add_controllers()` invokes the regis
 
 ## Declaring routes on a controller
 
+Controller constructors receive an owned `HttpContext` handle. Existing
+constructors can still use the deprecated `HttpContextRef` alias. When passing
+the context to a helper, borrow it as `&HttpContext` for reads or
+`&mut HttpContext` for mutation. Cloning a handle shares the request state.
+Access through cloned handles must be coordinated so that mutable borrows
+never overlap with other borrows of that state.
+
 ```rust
 use asp_dot_rust::{
     api_controller,
     controller::{ActionResult, get, post, results, route},
-    http_context::HttpContextRef,
+    http_context::HttpContext,
     macros::{controller_inject, controller_route},
     third_party::async_trait,
 };
@@ -31,7 +38,7 @@ api_controller!(pub HomeController {
 #[controller_route("home")] // root prefix; omit the argument (`#[controller_route]`) for no prefix
 #[controller_inject]
 impl HomeController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { temp: Default::default(), http_context }
     }
 

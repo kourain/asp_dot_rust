@@ -21,7 +21,7 @@ api_controller!(pub WrapperTypesController {});
 #[controller_route]
 #[controller_inject]
 impl WrapperTypesController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 
