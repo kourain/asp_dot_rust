@@ -79,9 +79,9 @@ impl RoutingService {
         resolved
     }
     fn normalize_path(path: &str) -> Cow<'_, str> {
-        let trimmed = path.trim_end_matches('/');
-        if trimmed.is_empty() && path.starts_with('/') { "/".into() } else { encode_non_ascii(trimmed, false) }
+        encode_non_ascii(crate::route_path::normalize(path), false)
     }
+
     /// Returns `None` if no route matches the path. An empty set inside `Some`
     /// means the endpoint accepts any HTTP method. A nonempty set contains the
     /// explicitly registered methods and omits implicit HEAD-to-GET fallback.
