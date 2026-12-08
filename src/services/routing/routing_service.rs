@@ -13,7 +13,7 @@ impl RoutingService {
     pub fn resolve(&self, uri: &http::Uri, _method: &http::Method) -> ResolvedRoute {
         let query_params = uri.query().map(parse_query_string).unwrap_or_default();
         let mut resolved = ResolvedRoute { query_values: query_params, ..Default::default() };
-        let Ok(matched) = self._router.at(Self::normalize_path(uri.path())) else {
+        let Ok(matched) = self._router.at(crate::route_path::normalize(uri.path())) else {
             return resolved;
         };
         let route = match matched.value {
@@ -40,15 +40,12 @@ impl RoutingService {
         }
         resolved
     }
-    fn normalize_path(path: &str) -> &str {
-        let trimmed = path.trim_end_matches('/');
-        if trimmed.is_empty() && path.starts_with('/') { "/" } else { trimmed }
-    }
+
     /// Returns `None` if no route matches the path. An empty set inside `Some`
     /// means the endpoint accepts any HTTP method. A nonempty set contains the
     /// explicitly registered methods and omits implicit HEAD-to-GET fallback.
     pub fn get_allowed_methods(&self, path: &str) -> Option<HashSet<http::Method>> {
-        match self._router.at(Self::normalize_path(path)).map(|matched| matched.value) {
+        match self._router.at(crate::route_path::normalize(path)).map(|matched| matched.value) {
             #[cfg(feature = "controller")]
             Ok(RouteType::ControllerEndpoint(methods)) => Some(methods.keys().cloned().collect()),
             Ok(RouteType::MappeđEnpoint(_)) => Some(HashSet::new()),
