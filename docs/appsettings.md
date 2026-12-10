@@ -4,7 +4,7 @@
 
 ## Web application configuration and metrics
 
-`ApplicationBuilder::web_config` holds the application name, run UUID, bind addresses and HTTP/HTTPS ports. After `build()`, inject `CfgRequire<WebApplicationConfig>` to read the effective settings, including the default bind address and port.
+`ApplicationBuilder::new()` registers `WebHostConfig` in `builder.configuration`. It holds the application name, run UUID, bind addresses and HTTP/HTTPS ports. The IP and port methods update this entry through `builder.configuration.update::<WebHostConfig>(...)`. After `build()`, inject `CfgRequire<WebHostConfig>` to read the effective settings, including the default bind address and port.
 
 Import `asp_dot_rust::services::ApplicationMetricService` and inject `Serv<ApplicationMetricService>` to observe traffic across all listeners. Read the atomic fields with `.load(Ordering::Relaxed)`. The current request count follows middleware through response completion. The current connection count follows the accepted socket through TLS and protocol upgrades.
 

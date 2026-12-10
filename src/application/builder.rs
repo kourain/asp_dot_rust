@@ -1,6 +1,6 @@
 use crate::{
     Application,
-    configuration::WebApplicationConfig,
+    configuration::AppHostConfig,
     hosted_service::{ApplicationHostedService, ConfigurationWatcherBackgroundService},
     logging::LOGGER,
     middleware::app_middlewares::ApplicationMiddlewaresBuilder,
@@ -11,10 +11,12 @@ use crate::{
         service_provider::{ServiceProviderScope, ServiceType},
     },
 };
-use std::{collections::HashSet, net::IpAddr, sync::Arc};
+use std::{
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    sync::Arc,
+};
 
 pub struct ApplicationBuilder {
-    pub web_config: WebApplicationConfig,
     pub configuration: ConfigurationServiceBuilder,
     pub service: ServiceProviderScope,
     pub(crate) hosted_services: ApplicationHostedService,
@@ -25,15 +27,13 @@ pub struct ApplicationBuilder {
 
 impl ApplicationBuilder {
     pub fn new(name: &str) -> Self {
+        let mut configuration = ConfigurationServiceBuilder::new();
+        configuration.insert::<AppHostConfig>(|web| {
+            web.app_name = name.to_owned();
+            web.run_id = uuid::Uuid::now_v7();
+        });
         let app = Self {
-            web_config: WebApplicationConfig {
-                app_name: name.to_owned(),
-                run_id: uuid::Uuid::now_v7(),
-                ip: HashSet::new(),
-                http_port: HashSet::new(),
-                https_port: HashSet::new(),
-            },
-            configuration: ConfigurationServiceBuilder::new(),
+            configuration,
             service: ServiceProviderScope::new(),
             hosted_services: Vec::new(),
             routing_builder: Default::default(),
@@ -46,35 +46,37 @@ impl ApplicationBuilder {
 
     #[track_caller]
     pub fn with_ip(&mut self, ip: impl Into<String>) -> &mut Self {
-        if self.web_config.ip.contains(&"0.0.0.0".parse().unwrap()) || self.web_config.ip.contains(&"::".parse().unwrap()) {
-            self.web_config.ip.clear();
-        }
-        self.web_config.ip.insert(ip.into().parse::<std::net::IpAddr>().expect("Invalid IP address format"));
+        let ip = ip.into().parse::<IpAddr>().expect("Invalid IP address format");
+        self.configuration.update::<AppHostConfig>(|web| {
+            if web.ip.iter().any(IpAddr::is_unspecified) {
+                web.ip.clear();
+            }
+            web.ip.insert(ip);
+        });
         self
     }
 
     #[track_caller]
     pub fn with_loopback_ip(&mut self) -> &mut Self {
-        if self.web_config.ip.contains(&"0.0.0.0".parse().unwrap()) || self.web_config.ip.contains(&"::".parse().unwrap()) {
-            self.web_config.ip.clear();
-        }
-        self.web_config.ip.insert("127.0.0.1".parse().unwrap());
-        self
+        self.with_ip("127.0.0.1")
     }
     /// Binds the application to all available network interfaces
     #[track_caller]
     pub fn with_any_ip(&mut self) -> &mut Self {
-        self.web_config.ip.clear();
-        self.web_config.ip.insert("0.0.0.0".parse().unwrap());
-        self.web_config.ip.insert("::".parse().unwrap());
+        self.configuration.update::<AppHostConfig>(|web| {
+            web.ip.clear();
+            web.ip.extend([IpAddr::V4(Ipv4Addr::UNSPECIFIED), IpAddr::V6(Ipv6Addr::UNSPECIFIED)]);
+        });
         self
     }
     #[track_caller]
     pub fn with_http_port(&mut self, port: u16) -> &mut Self {
-        if self.web_config.https_port.contains(&port) {
-            panic!("Port {} is already in use by HTTPS. Please choose a different port for HTTP.", port);
-        }
-        self.web_config.http_port.insert(port);
+        self.configuration.update::<AppHostConfig>(|web| {
+            if web.https_port.contains(&port) {
+                panic!("Port {} is already in use by HTTPS. Please choose a different port for HTTP.", port);
+            }
+            web.http_port.insert(port);
+        });
         self
     }
 
@@ -96,13 +98,16 @@ impl ApplicationBuilder {
     #[cfg(feature = "https")]
     #[track_caller]
     pub fn with_https_port(&mut self, port: u16, cert_path: impl AsRef<std::path::Path>, key_path: impl AsRef<std::path::Path>) -> &mut Self {
-        if self.web_config.http_port.contains(&port) {
+        let web = self.configuration.get::<AppHostConfig>().capture().unwrap();
+        if web.http_port.contains(&port) {
             panic!("Port {} is already in use by HTTP. Please choose a different port for HTTPS.", port);
         }
         match crate::http_listener::https::build_tls_server_config(cert_path.as_ref(), key_path.as_ref()) {
             Ok(config) => {
                 self.tls_config = Some(config);
-                self.web_config.https_port.insert(port);
+                self.configuration.update::<AppHostConfig>(|web| {
+                    web.https_port.insert(port);
+                });
             }
             Err(e) => panic!("Failed to load TLS certificate/key for HTTPS: {}", e),
         }
@@ -114,13 +119,14 @@ impl ApplicationBuilder {
         if self.configuration.has_watched_files() {
             self.add_hosted_service::<ConfigurationWatcherBackgroundService>();
         }
-        if self.web_config.ip.is_empty() {
-            self.web_config.ip.insert(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
-        }
-        if self.web_config.http_port.is_empty() && (!cfg!(feature = "https") || self.web_config.https_port.is_empty()) {
-            self.web_config.http_port.insert(8080);
-        }
-        self.configuration.insert_value(self.web_config);
+        self.configuration.update::<AppHostConfig>(|web| {
+            if web.ip.is_empty() {
+                web.ip.insert(IpAddr::V4(Ipv4Addr::LOCALHOST));
+            }
+            if web.http_port.is_empty() && (!cfg!(feature = "https") || web.https_port.is_empty()) {
+                web.http_port.insert(8080);
+            }
+        });
         let mut service = self.service;
         service.add_singleton::<ApplicationMetricService>();
         service.add_instance::<ConfigurationService>(Arc::new(self.configuration.build()), ServiceType::Singleton);

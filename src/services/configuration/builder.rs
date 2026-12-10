@@ -77,12 +77,8 @@ impl ConfigurationServiceBuilder {
     {
         let mut value: T = Default::default();
         custom(&mut value);
-        self.insert_value(value);
-        self
-    }
-
-    pub(crate) fn insert_value<T: Send + Sync + 'static>(&mut self, value: T) {
         self._inner.insert(TypeId::of::<T>(), CfgEntry::from_static_entry(value));
+        self
     }
 
     /// update a exist cfg (default if not loaded yet) with a custom function, if not exist insert a new one

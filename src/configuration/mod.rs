@@ -23,5 +23,5 @@ pub use rate_limit_config::RateLimitConfiguration;
 pub use request_timeout_config::RequestTimeoutConfiguration;
 pub use startup_app_config::StartupArgsConfiguration;
 pub use static_file_config::StaticFileConfiguration;
-mod web_application_config;
-pub use web_application_config::WebApplicationConfig;
+mod app_host_config;
+pub use app_host_config::AppHostConfig;

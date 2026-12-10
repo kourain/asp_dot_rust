@@ -742,17 +742,22 @@ async fn inline_middleware_wraps_and_can_short_circuit() {
 
 #[tokio::test]
 async fn web_metrics_follow_request_and_socket_lifetimes() {
-    use asp_dot_rust::{configuration::WebApplicationConfig, services::{ApplicationMetricService, configuration::ConfigurationService}};
+    use asp_dot_rust::{configuration::AppHostConfig, services::{ApplicationMetricService, configuration::ConfigurationService}};
     use std::sync::atomic::Ordering::Relaxed;
     use tokio::sync::Notify;
 
     let port = 18976;
     let mut builder = ApplicationBuilder::new("metrics-test");
+    let web_config = builder.configuration.get::<AppHostConfig>();
+    let initial_config = web_config.capture().unwrap();
+    assert_eq!(initial_config.app_name, "metrics-test");
+    assert!(!initial_config.run_id.is_nil());
     builder.with_loopback_ip().with_http_port(port);
+    assert!(web_config.capture().unwrap().http_port.contains(&port));
     let mut app = builder.build();
-    let config = app.service_provider.get_service::<ConfigurationService>().await.get::<WebApplicationConfig>().capture().unwrap();
+    let config = app.service_provider.get_service::<ConfigurationService>().await.get::<AppHostConfig>().capture().unwrap();
     assert_eq!(config.app_name, "metrics-test");
-    assert!(!config.run_id.is_nil());
+    assert_eq!(config.run_id, initial_config.run_id);
     assert!(config.http_port.contains(&port));
     let metrics = app.service_provider.get_service::<ApplicationMetricService>().await;
     let entered = Arc::new(Notify::new());

@@ -2,8 +2,8 @@ use std::{collections::HashSet, net::IpAddr};
 use uuid::Uuid;
 
 /// Application identity and listener addresses for this run.
-#[derive(Debug, Clone)]
-pub struct WebApplicationConfig {
+#[derive(Debug, Clone, Default)]
+pub struct AppHostConfig {
     pub app_name: String,
     pub run_id: Uuid,
     pub ip: HashSet<IpAddr>,

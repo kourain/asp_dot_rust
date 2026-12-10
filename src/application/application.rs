@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use crate::{
     ApplicationBuilder,
-    configuration::WebApplicationConfig,
+    configuration::AppHostConfig,
     hosted_service::ApplicationHostedService,
     http_listener::http::start_http_listener,
     logging::LOGGER,
@@ -59,7 +59,7 @@ impl Application {
 
         Self::run_bacground_service(hosted_services, &service_provider).await;
         let configuration = service_provider.get_service::<ConfigurationService>().await;
-        let web = configuration.get::<WebApplicationConfig>().capture().unwrap();
+        let web = configuration.get::<AppHostConfig>().capture().unwrap();
         let http = start_http_listener(&web.ip, web.http_port.clone(), service_provider.clone(), middleware_pipeline.clone());
         #[cfg(feature = "https")]
         let result = {
