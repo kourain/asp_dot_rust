@@ -185,7 +185,7 @@ impl AuditService {
 application is running, `capture()` gives the value now. `CfgOption<T>` and
 `CfgRequire<T>` are values captured when the service is built (see
 [`appsettings.md`](./appsettings.md) for `configure::<T>()` and
-`load_all_async()`).
+`ConfigurationServiceBuilder::build()`).
 
 ## Injecting into a controller
 

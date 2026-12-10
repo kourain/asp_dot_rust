@@ -1,5 +1,11 @@
 mod application_config;
-mod configuration_service;
-#[allow(deprecated)]
-pub use configuration_service::{CfgEntry, CfgEntryAllowReloadFile, ConfigurationService};
-pub(crate) use configuration_service::EntryValue;
+mod builder;
+mod entry;
+mod service;
+#[cfg(test)]
+mod tests;
+
+pub use builder::ConfigurationServiceBuilder;
+pub use entry::{CfgEntry, CfgEntryAllowReloadFile};
+pub(crate) use entry::EntryValue;
+pub use service::ConfigurationService;

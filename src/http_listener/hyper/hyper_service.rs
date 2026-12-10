@@ -66,6 +66,7 @@ pub(crate) async fn hyper_service<S>(
     middleware_pipeline: MiddlewareNext,
     routing_service: Serv<RoutingService>,
     hypercfg: CfgRequire<HyperConfig>,
+    metrics: Arc<crate::services::ApplicationMetricService>,
 ) -> std::io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -78,6 +79,7 @@ where
         let limits = limits.clone();
         let routing_service = routing_service.clone();
         let connection_id = connection_id.clone();
+        let request_guard = metrics.request();
         let routing_info = routing_service.resolve(req.uri(), req.method());
         async move {
             let max_body_size = max_body_size_of(&routing_info, &limits);
@@ -92,7 +94,7 @@ where
             let (custom_resp, head_rx) = HttpResponse::new_streaming(&custom_req.method);
 
             let http_context = HttpContext::new(custom_req, custom_resp, service_provider.create_scope());
-            Ok::<_, Infallible>(HandleError::run(middleware_pipeline, http_context, head_rx).await)
+            Ok::<_, Infallible>(HandleError::run(middleware_pipeline, http_context, head_rx, request_guard).await)
         }
     });
     let mut builder = auto_conn::Builder::new(hyper_util::rt::TokioExecutor::new());

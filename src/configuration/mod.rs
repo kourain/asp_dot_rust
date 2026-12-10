@@ -1,5 +1,6 @@
 mod compression_config;
 mod cors_config;
+mod environment;
 mod get_client_ip_config;
 mod hyper_config;
 mod jwt_auth_config;
@@ -14,6 +15,7 @@ pub use web_socket_options::WebSocketOptions;
 
 pub use compression_config::{CompressionConfiguration, CompressionLevel};
 pub use cors_config::CorsConfiguration;
+pub use environment::{Environment, EnvironmentVariables};
 pub use get_client_ip_config::GetClientIpConfiguration;
 pub use hyper_config::HyperConfig;
 pub use jwt_auth_config::JwtAuthConfiguration;
@@ -21,3 +23,5 @@ pub use rate_limit_config::RateLimitConfiguration;
 pub use request_timeout_config::RequestTimeoutConfiguration;
 pub use startup_app_config::StartupArgsConfiguration;
 pub use static_file_config::StaticFileConfiguration;
+mod web_application_config;
+pub use web_application_config::WebApplicationConfig;

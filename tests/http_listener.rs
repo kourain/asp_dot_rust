@@ -739,3 +739,45 @@ async fn inline_middleware_wraps_and_can_short_circuit() {
         assert_eq!(header_of(&response, "x-outer").as_deref(), Some("returned"));
     }
 }
+
+#[tokio::test]
+async fn web_metrics_follow_request_and_socket_lifetimes() {
+    use asp_dot_rust::{configuration::WebApplicationConfig, services::{ApplicationMetricService, configuration::ConfigurationService}};
+    use std::sync::atomic::Ordering::Relaxed;
+    use tokio::sync::Notify;
+
+    let port = 18976;
+    let mut builder = ApplicationBuilder::new("metrics-test");
+    builder.with_loopback_ip().with_http_port(port);
+    let mut app = builder.build();
+    let config = app.service_provider.get_service::<ConfigurationService>().await.get::<WebApplicationConfig>().capture().unwrap();
+    assert_eq!(config.app_name, "metrics-test");
+    assert!(!config.run_id.is_nil());
+    assert!(config.http_port.contains(&port));
+    let metrics = app.service_provider.get_service::<ApplicationMetricService>().await;
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let started = entered.clone();
+    let resume = release.clone();
+    app.Use(async move |_, _| {
+        started.notify_one();
+        resume.notified().await;
+    });
+    let server = tokio::spawn(app.run());
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let mut socket = loop {
+            if let Ok(socket) = TcpStream::connect(("127.0.0.1", port)).await { break socket; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        socket.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await.unwrap();
+        entered.notified().await;
+        assert_eq!(metrics.current_client_connection.load(Relaxed), 1);
+        assert_eq!(metrics.current_processing_request.load(Relaxed), 1);
+        release.notify_one();
+        socket.read_to_end(&mut Vec::new()).await.unwrap();
+        while metrics.current_client_connection.load(Relaxed) != 0 || metrics.current_processing_request.load(Relaxed) != 0 {
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("request did not complete");
+    server.abort();
+}

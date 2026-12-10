@@ -1,0 +1,139 @@
+use crate::{ArcAny, dependency_injection::CfgReload, logging::LOGGER};
+use arc_swap::ArcSwapOption;
+use regex::Regex;
+use serde::de::DeserializeOwned;
+use std::{
+    any::TypeId,
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+/// Value of an entry: `None` until the entry is loaded. Every `CfgReload` of the entry shares it,
+/// so a reload is seen by all of them.
+pub type EntryValue<T> = Arc<ArcSwapOption<T>>;
+
+/// Which changed TOML files may update an entry.
+pub enum CfgEntryAllowReloadFile {
+    /// Files can supply the initial value during build. Later file changes are ignored.
+    NotAllowed,
+    /// The entry is updated only from these files, a file matches when its path ends with the given path, e.g. `appsettings.toml`.
+    AllowedFileNames(Vec<&'static str>),
+    /// the entry is updated only from these file_full_paths
+    AllowedFullPaths(Vec<PathBuf>),
+    /// The entry is updated only from files whose full path matches the pattern.
+    AllowedRegexPattern(Regex),
+    /// The entry is updated from any file.
+    AllowedAll,
+}
+
+impl CfgEntryAllowReloadFile {
+    pub fn is_allow(&self, full_path_file: &str) -> bool {
+        match self {
+            CfgEntryAllowReloadFile::NotAllowed => false,
+            CfgEntryAllowReloadFile::AllowedFileNames(allowed_files) => allowed_files.iter().any(|file| Path::new(full_path_file).ends_with(file)),
+            CfgEntryAllowReloadFile::AllowedFullPaths(allowed_files) => allowed_files.iter().any(|file| full_path_file == file),
+            CfgEntryAllowReloadFile::AllowedRegexPattern(pattern) => pattern.is_match(full_path_file),
+            CfgEntryAllowReloadFile::AllowedAll => true,
+        }
+    }
+    pub fn is_not_allowed(&self) -> bool {
+        match self {
+            CfgEntryAllowReloadFile::NotAllowed => true,
+            _ => false,
+        }
+    }
+}
+
+pub struct CfgEntry {
+    /// an `EntryValue<T>` of the type the entry was made for
+    value: ArcAny,
+    type_name: &'static str,
+    updator: Option<Box<dyn Fn(&toml::Value) + Send + Sync>>,
+    allow_file: CfgEntryAllowReloadFile,
+}
+
+impl CfgEntry {
+    /// An entry bound to the section `toml_key`, its value is `None` until a file loads it.
+    pub(crate) fn create_new<T>(toml_key: &'static str, allow_file: CfgEntryAllowReloadFile, default_value: EntryValue<T>) -> Self
+    where
+        T: DeserializeOwned + Send + Sync + 'static,
+    {
+        let target = default_value.clone();
+        let updator = Box::new(move |toml_value: &toml::Value| {
+            // a section that is not in this file keeps the current value
+            let Some(section) = toml_value.get(toml_key) else {
+                return;
+            };
+            match section.clone().try_into::<T>() {
+                Ok(new_value) => target.store(Some(Arc::new(new_value))),
+                Err(e) => LOGGER::warn(format!("Failed to parse [{}] as {}: {}", toml_key, std::any::type_name::<T>(), e)),
+            }
+        }) as Box<dyn Fn(&toml::Value) + Send + Sync>;
+        Self {
+            value: default_value as ArcAny,
+            type_name: std::any::type_name::<T>(),
+            updator: Some(updator),
+            allow_file,
+        }
+    }
+    pub fn new<T>(toml_key: &'static str, allow_file: CfgEntryAllowReloadFile) -> Self
+    where
+        T: DeserializeOwned + Send + Sync + 'static,
+    {
+        let value: EntryValue<T> = Arc::new(ArcSwapOption::empty());
+        Self::create_new(toml_key, allow_file, value)
+    }
+    pub fn new_with_default_init<T>(toml_key: &'static str, allow_file: CfgEntryAllowReloadFile) -> Self
+    where
+        T: Default + DeserializeOwned + Send + Sync + 'static,
+    {
+        let value: EntryValue<T> = Arc::new(ArcSwapOption::new(Some(Arc::new(T::default()))));
+        Self::create_new(toml_key, allow_file, value)
+    }
+    /// An entry with a value that no file changes.
+    pub fn from_static_entry<T>(value: T) -> Self
+    where
+        T: Send + Sync + 'static,
+    {
+        let value: EntryValue<T> = Arc::new(ArcSwapOption::from_pointee(value));
+        Self {
+            value: value as ArcAny,
+            type_name: std::any::type_name::<T>(),
+            updator: None,
+            allow_file: CfgEntryAllowReloadFile::NotAllowed,
+        }
+    }
+
+    pub(crate) fn update_from_toml(&self, toml_value: &toml::Value, full_path_file: &str, is_first_time: bool) {
+        if let Some(updatetor) = &self.updator
+            && (self.allow_file.is_allow(full_path_file) || (is_first_time && self.allow_file.is_not_allowed()))
+        {
+            updatetor(toml_value);
+        }
+    }
+
+    #[track_caller]
+    pub fn downcast<T>(&self) -> CfgReload<T>
+    where
+        T: Send + Sync + 'static,
+    {
+        match self.value.clone().downcast::<ArcSwapOption<T>>() {
+            Ok(value) => CfgReload(value),
+            Err(_) => panic!("Configuration entry of type {} was asked as {}", self.type_name, std::any::type_name::<T>()),
+        }
+    }
+}
+
+#[track_caller]
+pub(super) fn get_entry<T: Send + Sync + 'static>(entries: &HashMap<TypeId, CfgEntry>) -> CfgReload<T> {
+    entries
+        .get(&TypeId::of::<T>())
+        .unwrap_or_else(|| {
+            panic!(
+                "Configuration of type {} was not registered, use `ConfigurationServiceBuilder::configure::<T>(key)`",
+                std::any::type_name::<T>()
+            )
+        })
+        .downcast::<T>()
+}

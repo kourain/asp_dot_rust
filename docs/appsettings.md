@@ -1,6 +1,12 @@
 # App Settings (TOML Configuration)
 
-`ConfigurationService` stores typed configuration entries. Bind a top-level TOML key to a Rust type to load its value from a file, or use `insert()` for a value supplied entirely by application code.
+`ApplicationBuilder::configuration` is a `ConfigurationServiceBuilder`. Use it to register TOML files, bind sections and insert typed values. Building the application transfers those entries to the `ConfigurationService` singleton, where services can read them and observe reloads.
+
+## Web application configuration and metrics
+
+`ApplicationBuilder::web_config` holds the application name, run UUID, bind addresses and HTTP/HTTPS ports. After `build()`, inject `CfgRequire<WebApplicationConfig>` to read the effective settings, including the default bind address and port.
+
+Import `asp_dot_rust::services::ApplicationMetricService` and inject `Serv<ApplicationMetricService>` to observe traffic across all listeners. Read the atomic fields with `.load(Ordering::Relaxed)`. The current request count follows middleware through response completion. The current connection count follows the accepted socket through TLS and protocol upgrades.
 
 ## Core concepts
 
@@ -10,7 +16,7 @@
 | Entry | `configure::<T>(key)` | Binds the top-level value at `key` to `T`. The entry has no value until a file loads it. |
 | Entry with a policy | `configure_entry::<T>(key, allow_file)` | Same as `configure`, `allow_file` tells which files may update the entry. |
 | Static entry | `insert::<T>(\|cfg\| ...)` | Builds `T` from `T::default()` and the closure, no file changes it. |
-| Load | `load_all_async()` | Reads registered files and applies eligible entries. `Application::run` calls it before it builds the middleware pipeline and opens a port. |
+| Load | `build()` | Reads registered files and applies eligible entries. `ApplicationBuilder::build` calls it before it builds the middleware pipeline and opens a port. |
 | Get | `get::<T>() -> CfgReload<T>` | The only way to get a configuration, see below. |
 
 ## Loading a TOML file and binding a section
@@ -40,14 +46,14 @@ builder
     .configure::<RateLimitConfiguration>("rate_limit")
     .configure::<JwtAuthConfiguration>("jwt");
 
-// `Application::run` does this before it opens a port, call it yourself to read a value earlier
-builder.configuration.load_all_async().await;
+let app = builder.build();
+let configuration = app.service_provider.get_service::<asp_dot_rust::services::configuration::ConfigurationService>().await;
 
-let rate_limit = builder.configuration.get::<RateLimitConfiguration>().capture().unwrap();
+let rate_limit = configuration.get::<RateLimitConfiguration>().capture().unwrap();
 assert_eq!(rate_limit.max_requests, 100);
 ```
 
-`ApplicationBuilder::new()` registers the literal path `.\appsettings.toml` for watching. On Windows this resolves relative to the working directory. On other platforms, pass a native path such as `"appsettings.toml"` explicitly. Adding the same resolved path again updates its watch flag. File and entry registration can happen in either order before `load_all_async()`.
+`ApplicationBuilder::new()` registers the literal path `.\appsettings.toml` for watching. On Windows this resolves relative to the working directory. On other platforms, pass a native path such as `"appsettings.toml"` explicitly. Adding the same resolved path again updates its watch flag. File and entry registration can happen in either order before `build()`.
 
 Any type that implements `serde::de::DeserializeOwned + Send + Sync + 'static` can be bound.
 
@@ -90,18 +96,18 @@ impl RateLimiterService {
 // let max = self.live.capture().unwrap().max_requests;
 ```
 
-`Application::run` loads the configuration files before building the middleware pipeline. `CfgOption<T>` captures the entry's current value when injected. If the section loads later, `CfgReload<T>` picks up the value on the next capture.
+`ApplicationBuilder::build()` loads the configuration files before returning the application. `CfgOption<T>` captures the entry's current value when injected. If the section loads later, `CfgReload<T>` picks up the value on the next capture.
 
 ## Hot reload
 
 Every `add_toml_file(path, true)` file is watched by `ConfigurationWatcherBackgroundService`, which `ApplicationBuilder::build()` adds to the application. When a file changes it is read again and every entry that is allowed to follow it is updated.
 
 - The folder of each file is watched, so a file replaced by an editor (write a temp file, then rename) or created later is still seen. Events are collected for 2 seconds before the reload.
-- A file added with `watch_file_change = false` is read by `load_all_async()` only.
+- A file added with `watch_file_change = false` is read by `build()` only.
 - `configure_entry::<T>(key, policy)` controls which files can supply the value. `AllowedAll` accepts every registered file, `AllowedFileNames(vec!["appsettings.toml"])` matches a path suffix, `AllowedFullPaths(Vec<PathBuf>)` matches exact paths, and `AllowedRegexPattern(regex)` tests the full path.
-- `NotAllowed` permits matching keys from files during the **first** `load_all_async()` call. It skips subsequent manual loads and watcher updates for that entry.
+- `NotAllowed` permits matching keys from files when the builder is consumed. Watcher updates skip that entry.
 - A section that is not in the file keeps the current value. A file that cannot be read or parsed, or a section that does not match `T`, is logged and the current values are kept.
-- `load_all_async()` applies files in registration order. The last successfully applied value wins. The watcher processes only changed files. If several change in the same batch, their processing order is unspecified.
+- `build()` applies files in registration order. The last successfully applied value wins. The watcher processes only changed files. If several change in the same batch, their processing order is unspecified.
 - An entry made by `insert::<T>()` is never changed by a file.
 
 ## Missing files and sections
@@ -118,14 +124,14 @@ Every `add_toml_file(path, true)` file is watched by `ConfigurationWatcherBackgr
 
 | Method | On | Description |
 | ------ | -- | ----------- |
-| `add_toml_file(path, watch_file_change)` | `ConfigurationService` | Add a TOML file, nothing is read. |
-| `configure::<T>(key)` | `ConfigurationService` | Bind `key` to `T`, updated from any file. |
-| `configure_entry::<T>(key, allow_file)` | `ConfigurationService` | Same as `configure`, with a `CfgEntryAllowReloadFile` policy. |
-| `configure_default_entry::<T>(key, policy)` | `ConfigurationService` | Bind a key with an initial `T::default()` and a file policy. |
-| `insert::<T>(custom)` | `ConfigurationService` | Replace the entry with a static value made from `T::default()` and `custom`. |
-| `update::<T>(custom)` | `ConfigurationService` | Modify a clone of the current value (or its default) and publish it to existing handles. If the type is absent, insert a static entry. |
+| `add_toml_file(path, watch_file_change)` | `ConfigurationServiceBuilder` | Add a TOML file, nothing is read. |
+| `configure::<T>(key)` | `ConfigurationServiceBuilder` | Bind `key` to `T`, updated from any file. |
+| `configure_entry::<T>(key, allow_file)` | `ConfigurationServiceBuilder` | Same as `configure`, with a `CfgEntryAllowReloadFile` policy. |
+| `configure_default_entry::<T>(key, policy)` | `ConfigurationServiceBuilder` | Bind a key with an initial `T::default()` and a file policy. |
+| `insert::<T>(custom)` | `ConfigurationServiceBuilder` | Replace the entry with a static value made from `T::default()` and `custom`. |
+| `update::<T>(custom)` | `ConfigurationServiceBuilder` | Modify a clone of the current value (or its default) and publish it to existing handles. If the type is absent, insert a static entry. |
 | `contains::<T>()` | `ConfigurationService` | Check whether `T` is registered, it may still have no value. |
 | `get::<T>()` | `ConfigurationService` | Returns the `CfgReload<T>` handle. Panics if `T` is unregistered. |
-| `load_all_async()` | `ConfigurationService` | Load eligible values from registered files in order. |
+| `build()` | `ConfigurationServiceBuilder` | Load eligible values from registered files in order. |
 | `capture()` | `CfgReload<T>` | The `CfgOption<T>` value now. |
 | `has_value()` / `unwrap()` / `unwrap_or_default()` | `CfgOption<T>` | Check / get the `CfgRequire<T>`, panics without a value / get it or `T::default()`. |

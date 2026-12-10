@@ -1,7 +1,8 @@
-use std::{collections::HashSet, net::IpAddr, sync::Arc};
+use std::sync::Arc;
 
 use crate::{
     ApplicationBuilder,
+    configuration::WebApplicationConfig,
     hosted_service::ApplicationHostedService,
     http_listener::http::start_http_listener,
     logging::LOGGER,
@@ -10,11 +11,6 @@ use crate::{
 };
 
 pub struct Application {
-    pub name: String,
-    pub runner_id: uuid::Uuid,
-    pub(crate) ip: HashSet<IpAddr>,
-    pub(crate) http_port: HashSet<u16>,
-    pub(crate) https_port: HashSet<u16>,
     #[cfg(feature = "https")]
     pub(crate) tls_config: Option<Arc<rustls::ServerConfig>>,
     pub service_provider: ServiceProviderScope,
@@ -35,26 +31,12 @@ impl Application {
             });
         }
     }
-    fn prepare_ip_port(ip: &mut HashSet<IpAddr>, http_port: &mut HashSet<u16>, _https_port: &HashSet<u16>) {
-        if ip.is_empty() {
-            ip.insert("127.0.0.1".parse::<std::net::IpAddr>().unwrap());
-        }
-        #[cfg(feature = "https")]
-        if http_port.is_empty() && _https_port.is_empty() {
-            http_port.insert(8080);
-        }
-        #[cfg(not(feature = "https"))]
-        if http_port.is_empty() {
-            http_port.insert(8080);
-        }
-    }
     async fn prepare_service_provider(
         mut service_provider: ServiceProviderScope,
         mut routing_builder: RoutingServiceBuilder,
         middleware_builder: &ApplicationMiddlewaresBuilder,
     ) -> Arc<ServiceProviderScope> {
         let configuration = service_provider.get_service::<ConfigurationService>().await;
-        configuration.load_all_async().await;
         let controllers = std::mem::take(&mut routing_builder.dependencies);
         let (routing_sv, open_api_sv) = routing_builder.build();
         service_provider.store_instance(Arc::new(routing_sv));
@@ -65,11 +47,6 @@ impl Application {
     }
     pub async fn run(self) {
         let Self {
-            name: _,
-            runner_id: _,
-            mut ip,
-            mut http_port,
-            https_port,
             #[cfg(feature = "https")]
             tls_config,
             service_provider,
@@ -77,17 +54,18 @@ impl Application {
             _hosted_services: hosted_services,
             routing_builder,
         } = self;
-        Self::prepare_ip_port(&mut ip, &mut http_port, &https_port);
         let service_provider = Self::prepare_service_provider(service_provider, routing_builder, &middleware_builder).await;
         let middleware_pipeline = middleware_builder.build_pipeline(&service_provider).await;
 
         Self::run_bacground_service(hosted_services, &service_provider).await;
-        let http = start_http_listener(&ip, http_port, service_provider.clone(), middleware_pipeline.clone());
+        let configuration = service_provider.get_service::<ConfigurationService>().await;
+        let web = configuration.get::<WebApplicationConfig>().capture().unwrap();
+        let http = start_http_listener(&web.ip, web.http_port.clone(), service_provider.clone(), middleware_pipeline.clone());
         #[cfg(feature = "https")]
         let result = {
-            if !https_port.is_empty() {
+            if !web.https_port.is_empty() {
                 let tls_config = tls_config.expect("HTTPS ports require a loaded TLS certificate");
-                let https = crate::http_listener::https::start_https_listener(&ip, https_port, service_provider, middleware_pipeline, tls_config);
+                let https = crate::http_listener::https::start_https_listener(&web.ip, web.https_port.clone(), service_provider, middleware_pipeline, tls_config);
                 tokio::try_join!(http, https).map(|_| ())
             } else {
                 http.await
