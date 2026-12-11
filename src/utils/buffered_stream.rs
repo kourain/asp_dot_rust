@@ -9,7 +9,7 @@ use std::{
 };
 use tokio::io::{AsyncRead, ReadBuf};
 
-type BodyError = Box<dyn Error + Send + Sync>;
+use crate::{AspError, AspResult};
 
 // Keep the original error discoverable through source() on every replay.
 #[derive(Clone, Debug)]
@@ -137,10 +137,10 @@ impl<S: AsyncRead + Unpin> AsyncRead for BufferStream<S> {
 impl<S> BufferStream<S>
 where
     S: Body<Data = Bytes> + Unpin,
-    S::Error: Into<BodyError>,
+    S::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
     #[cfg(feature = "controller")]
-    pub(crate) async fn buffer_to_end(&mut self) -> Result<(), BodyError> {
+    pub(crate) async fn buffer_to_end(&mut self) -> AspResult {
         self.enable_buffering();
         self.position = self.buffered().len();
         while let Some(frame) = self.read_source_frame(usize::MAX).await {
@@ -149,7 +149,7 @@ where
         Ok(())
     }
 
-    pub async fn read_to_end(&mut self) -> Result<Vec<u8>, BodyError> {
+    pub async fn read_to_end(&mut self) -> AspResult<Vec<u8>> {
         let mut bytes = self.replay(usize::MAX).unwrap_or_default().to_vec();
         while let Some(frame) = self.read_source_frame(usize::MAX).await {
             if let Ok(data) = frame?.into_data() {
@@ -158,16 +158,16 @@ where
         }
         Ok(bytes)
     }
-    pub async fn frame(&mut self) -> Option<Result<Frame<Bytes>, BodyError>> {
+    pub async fn frame(&mut self) -> Option<AspResult<Frame<Bytes>>> {
         if let Some(bytes) = self.replay(usize::MAX) {
             return Some(Ok(Frame::data(Bytes::copy_from_slice(bytes))));
         }
         self.read_source_frame(usize::MAX).await
     }
 
-    async fn read_source_frame(&mut self, max: usize) -> Option<Result<Frame<Bytes>, BodyError>> {
+    async fn read_source_frame(&mut self, max: usize) -> Option<AspResult<Frame<Bytes>>> {
         if let Some(error) = &self.failure {
-            return Some(Err(error.clone().into()));
+            return Some(Err(AspError::new(error.clone())));
         }
         if self.pending.is_empty() {
             if self.eof {
@@ -178,11 +178,11 @@ where
                     Ok(bytes) => self.pending = bytes,
                     Err(frame) => return Some(Ok(frame)),
                 },
-                Some(Err(error)) if self.buffer.is_none() => return Some(Err(error.into())),
+                Some(Err(error)) if self.buffer.is_none() => return Some(Err(AspError::new(error))),
                 Some(Err(error)) => {
                     let failure = BufferedFailure(Arc::from(error.into()));
                     self.failure = Some(failure.clone());
-                    return Some(Err(failure.into()));
+                    return Some(Err(AspError::new(failure)));
                 }
                 None => {
                     self.eof = true;
@@ -195,7 +195,7 @@ where
         Some(Ok(Frame::data(bytes)))
     }
 
-    pub async fn read(&mut self, dst: &mut [u8]) -> Result<usize, BodyError> {
+    pub async fn read(&mut self, dst: &mut [u8]) -> AspResult<usize> {
         if dst.is_empty() {
             return Ok(0);
         }
@@ -212,7 +212,7 @@ where
         }
         Ok(0)
     }
-    pub async fn read_exact(&mut self, size: usize) -> Result<Vec<u8>, BodyError> {
+    pub async fn read_exact(&mut self, size: usize) -> AspResult<Vec<u8>> {
         let mut result = vec![0; size];
         let mut offset = 0;
         while offset < size {

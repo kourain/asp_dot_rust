@@ -163,7 +163,8 @@ pub fn inject(_args: TokenStream, item: TokenStream) -> TokenStream {
 /// injection, or derive [`DependencyInjectableMiddleware`] on the struct.
 /// Constructor dependencies are resolved once when building the pipeline.
 /// Parameters after `&mut HttpContext` in `invoke_async` use the request scope.
-/// Call `self.next.next_async(http_context).await` to continue the pipeline.
+/// `invoke_async` can return `()`, `AspResult`, or `Result<(), E>` when `E` converts into `AspError`.
+/// Use `self.next.next_async(http_context).await?` to propagate errors.
 #[proc_macro_attribute]
 pub fn middleware(args: TokenStream, item: TokenStream) -> TokenStream {
     dependency_injection::inject_middleware::expand(args, item)

@@ -2,6 +2,7 @@ mod content_negotiation;
 pub mod results;
 
 use crate::{
+    controller::RoutingError,
     http_context::{HttpContext, HttpResponse},
     logging::LOGGER,
 };
@@ -63,8 +64,8 @@ pub(crate) async fn write_result(request_headers: &HeaderMap, response: &mut Htt
 pub async fn write_borrowed_result<C: Send + Sync>(
     controller: &mut C,
     context: fn(&mut C) -> &mut HttpContext,
-    invoke: impl for<'a> FnOnce(&'a C) -> futures::future::BoxFuture<'a, Box<dyn ActionResult + 'a>> + Send,
-) {
+    invoke: impl for<'a> FnOnce(&'a C) -> futures::future::BoxFuture<'a, Result<Box<dyn ActionResult + 'a>, RoutingError>> + Send,
+) -> Result<(), RoutingError> {
     struct Writer<'a, C> {
         controller: &'a mut C,
         context: fn(&mut C) -> &mut HttpContext,
@@ -80,6 +81,7 @@ pub async fn write_borrowed_result<C: Send + Sync>(
     let headers = ctx.request.headers.clone();
     let response = ctx.response.take_writer();
     let mut writer = Writer { controller, context, response };
-    let result = invoke(writer.controller).await;
+    let result = invoke(writer.controller).await?;
     write_result(&headers, &mut writer.response, result).await;
+    Ok(())
 }

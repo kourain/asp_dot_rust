@@ -161,18 +161,18 @@ impl RouteRegistration {
                 #main_crate_path::controller::write_borrowed_result(
                     self, |controller| &mut controller.http_context,
                     move |controller| ::std::boxed::Box::pin(async move {
-                        ::std::boxed::Box::<dyn #main_crate_path::controller::ActionResult + '_>::from(
+                        #main_crate_path::controller::IntoActionResult::into_action_result(
                             controller.#method_name(#(#bind_args),*) #await_call
                         )
                     })
-                ).await;
+                ).await?;
                 ::core::result::Result::Ok(::core::option::Option::None)
             }
         } else {
             quote! {
-                ::core::result::Result::Ok(::core::option::Option::Some(::std::boxed::Box::<dyn #main_crate_path::controller::ActionResult>::from(
+                #main_crate_path::controller::IntoActionResult::into_action_result(
                     self.#method_name(#(#bind_args),*) #await_call
-                )))
+                ).map(::core::option::Option::Some)
             }
         };
 
@@ -183,6 +183,25 @@ impl RouteRegistration {
                 #invoke
             }
         });
+    }
+}
+
+// Rust 2024 opaque returns capture the receiver by default, including inside AspResult.
+fn set_action_lifetime(ty: &mut syn::Type) {
+    match ty {
+        syn::Type::ImplTrait(opaque) if !opaque.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Lifetime(_))) => {
+            opaque.bounds.push(syn::parse_quote!('static));
+        }
+        syn::Type::Path(path) => {
+            if let Some(segment) = path.path.segments.last_mut()
+                && (segment.ident == "AspResult" || segment.ident == "Result")
+                && let syn::PathArguments::AngleBracketed(args) = &mut segment.arguments
+                && let Some(syn::GenericArgument::Type(ok)) = args.args.first_mut()
+            {
+                set_action_lifetime(ok);
+            }
+        }
+        _ => {}
     }
 }
 
@@ -296,12 +315,8 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
             };
             let (bind_lets, bind_args) = generate_bind_code(&params);
             route_registration.push_match_route(&method_name_lit, method_name, &impl_method.sig, bind_lets, &bind_args, &cfg_attrs);
-            // Rust 2024 opaque returns capture the receiver lifetime by default.
-            if let syn::ReturnType::Type(_, ty) = &mut impl_method.sig.output
-                && let syn::Type::ImplTrait(opaque) = ty.as_mut()
-                && !opaque.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Lifetime(_)))
-            {
-                opaque.bounds.push(syn::parse_quote!('static));
+            if let syn::ReturnType::Type(_, ty) = &mut impl_method.sig.output {
+                set_action_lifetime(ty);
             }
         }
     }

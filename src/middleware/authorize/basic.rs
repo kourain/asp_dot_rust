@@ -1,5 +1,5 @@
 use crate::{
-    Application, dependency_injection::DependencyInjectableMiddleware, http_context::{HttpContext, HttpHeaderExt, USER_CONTEXT_KEY}, middleware::{AuthUser, Middleware, MiddlewareNext}, services::service_provider::ServiceProviderScope,
+    Application, AspResult, dependency_injection::DependencyInjectableMiddleware, http_context::{HttpContext, HttpHeaderExt, USER_CONTEXT_KEY}, middleware::{AuthUser, Middleware, MiddlewareNext}, services::service_provider::ServiceProviderScope,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 
@@ -17,25 +17,20 @@ impl DependencyInjectableMiddleware for BasicAuthorizeMiddleware {
 
 #[async_trait::async_trait]
 impl Middleware for BasicAuthorizeMiddleware {
-    async fn inject_invoke_async(&self, http_context: &mut HttpContext) {
-        self.invoke_async(http_context).await;
-    }
-}
-
-impl BasicAuthorizeMiddleware {
-    async fn invoke_async(&self, http_context: &mut HttpContext) {
-        match try_parse_basic(http_context) {
+    async fn inject_invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
+        match parse_basic(http_context) {
             Ok(user) => {
                 http_context.set_item(USER_CONTEXT_KEY, user);
-                self.next.next_async(http_context).await;
+                return self.next.next_async(http_context).await;
             }
             Err(()) => write_unauthorized(http_context),
         }
+        Ok(())
     }
 }
 
 /// Decode `Authorization: Basic base64(username:password)` into `AuthUser`.
-fn try_parse_basic(http_context: &HttpContext) -> Result<AuthUser, ()> {
+fn parse_basic(http_context: &HttpContext) -> Result<AuthUser, ()> {
     let auth_header = http_context.request.headers.authorization().ok_or(())?;
     let mut parts = auth_header.splitn(2, char::is_whitespace);
     let scheme = parts.next().ok_or(())?;
