@@ -5,13 +5,15 @@
 mod action_result_body;
 
 use std::{
+    backtrace::BacktraceStatus,
     io,
+    process::Command,
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
 use asp_dot_rust::{
-    Application, ApplicationBuilder, api_controller,
+    Application, ApplicationBuilder, AspError, AspResult, HttpErrorResponse, api_controller,
     configuration::CompressionConfiguration,
     controller::{ActionResult, FromQuery, FromRoute, get, results, route},
     http_context::{HttpContext, HttpHeaderExt, HttpResponse},
@@ -255,6 +257,12 @@ impl StreamController {
         // the client must not wait for this
         tokio::time::sleep(Duration::from_millis(500)).await;
         results::ok("")
+    }
+
+    #[get("/stream/request-error-backtrace")]
+    #[inline(never)]
+    async fn request_error_backtrace_origin(&self) -> AspResult {
+        Err(io::Error::other("test controller error for backtrace").into())
     }
 
     #[get("/stream/abort")]
@@ -799,11 +807,96 @@ async fn abort_after_the_first_write_breaks_the_stream() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn middleware_error_after_the_first_write_breaks_the_stream() {
+    static CLIENT_RECEIVED_CHUNK: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+    asp_dot_rust::middleware!(FailDuringStream, |ctx, _next| -> AspResult {
+        ctx.response.write_async(b"partial").await?;
+        CLIENT_RECEIVED_CHUNK.notified().await;
+        let response = HttpErrorResponse::new(http::StatusCode::SERVICE_UNAVAILABLE, b"replacement".to_vec());
+        Err(AspError::new("middleware failed during streaming").with_response(response))
+    });
+
+    let port = start_server(|app| {
+        app.use_middleware::<FailDuringStream>();
+    })
+    .await;
+    let mut conn = Conn::connect(port).await;
+    conn.send("GET", "/complete/text", &[]).await;
+    let head = conn.read_head().await;
+    assert_eq!(head.status, 200);
+    assert_eq!(conn.read_chunk().await.unwrap().unwrap(), b"partial");
+    CLIENT_RECEIVED_CHUNK.notify_one();
+    assert!(conn.read_chunk().await.is_err(), "the stream ended as if it was complete");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn abort_before_the_first_write_does_nothing() {
     let port = start_server(|_| {}).await;
     let (head, body) = Conn::connect(port).await.get("/stream/abort_before", &[]).await;
     assert_eq!(head.status, 200);
     assert_eq!(body, b"still complete");
+}
+
+#[tokio::test]
+async fn asp_error_backtrace_is_captured_and_logged_at_the_origin() {
+    const CHILD: &str = "ASP_TEST_ERROR_BACKTRACE_CHILD";
+    const LOG_MESSAGE: &str = "Unhandled request error: test controller error for backtrace";
+    const BACKTRACE_LABEL: &str = "\nBacktrace:\n";
+
+    let Ok(setting) = std::env::var(CHILD) else {
+        // Rust caches the capture setting, so test each value in a fresh process.
+        for setting in ["1", "0"] {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "asp_error_backtrace_is_captured_and_logged_at_the_origin", "--nocapture"])
+                .env(CHILD, setting)
+                .env("RUST_LIB_BACKTRACE", setting)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "RUST_LIB_BACKTRACE={setting}\n{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        }
+        return;
+    };
+
+    let capture_enabled = setting == "1";
+    LOGGER::disable_default_logger();
+    let mut logs = LOGGER::spawn_log_receiver();
+    let port = start_server(|app| {
+        app.Use(async move |ctx, next| -> AspResult {
+            let error = next(ctx).await.expect_err("expected the controller to return an AspError");
+            let expected_status = if capture_enabled { BacktraceStatus::Captured } else { BacktraceStatus::Disabled };
+            assert_eq!(error.backtrace().status(), expected_status);
+            assert!(std::error::Error::source(&error).unwrap().is::<io::Error>());
+            Err(error)
+        });
+    })
+    .await;
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (head, body) = Conn::connect(port).await.get("/stream/request-error-backtrace", &[]).await;
+        assert_eq!(head.status, 500);
+        assert_eq!(body, b"Internal Server Error");
+
+        loop {
+            if let LogCommand::Log(log) = logs.recv().await.unwrap()
+                && log.message.contains(LOG_MESSAGE)
+            {
+                assert_eq!(log.level, LogLevel::Error);
+                if capture_enabled {
+                    let (_, backtrace) = log.message.split_once(BACKTRACE_LABEL).expect("expected a backtrace in the log");
+                    assert!(!backtrace.trim().is_empty());
+                    if cfg!(debug_assertions) {
+                        assert!(backtrace.contains("request_error_backtrace_origin"), "{backtrace}");
+                    }
+                } else {
+                    assert!(!log.message.contains(BACKTRACE_LABEL));
+                }
+                break;
+            }
+        }
+    })
+    .await
+    .expect("request error was not logged");
 }
 
 // ---------------------------------------------------------------------------
@@ -882,7 +975,7 @@ async fn panic_while_creating_a_middleware_future_returns_500() {
 
     #[async_trait::async_trait]
     impl Middleware for PanicBeforeFuture {
-        async fn inject_invoke_async(&self, _: &mut HttpContext) {
+        async fn inject_invoke_async(&self, _: &mut HttpContext) -> AspResult {
             panic!("test panic before creating a middleware future");
         }
     }

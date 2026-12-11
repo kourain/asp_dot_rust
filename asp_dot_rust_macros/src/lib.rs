@@ -221,6 +221,7 @@ pub fn inject(_args: TokenStream, item: TokenStream) -> TokenStream {
 /// Place it on `impl T { fn new(next: MiddlewareNext, ..); async fn invoke_async(&self, ctx, ..) }`. <br>
 /// - parameters of `new` are resolved once when the pipeline is built (`MiddlewareNext`, `Serv<T>`, `CfgOption<T>`, `CfgRequire<T>`, `CfgReload<T>`). <br>
 /// - parameters of `invoke_async` after `ctx` are resolved on every request from the request scope (`Serv<T>`, `CfgOption<T>`...). <br>
+/// - `invoke_async` can return `()`, `AspResult`, or `Result<(), E>` if `E` converts into `AspError`. Use `next.next_async(ctx).await?` to propagate errors. <br>
 /// - it implements `Middleware` for the type and implements `DependencyInjectableMiddleware` when the block contains `fn new`. <br>
 /// - for field injection, put `#[derive(DependencyInjectableMiddleware)]` on the struct and omit `fn new` from the annotated impl.
 ///
@@ -233,8 +234,8 @@ pub fn inject(_args: TokenStream, item: TokenStream) -> TokenStream {
 ///     pub fn new(next: MiddlewareNext) -> Self {
 ///         Self { next }
 ///     }
-///     pub async fn invoke_async(&self, http_context: &mut HttpContext) {
-///         self.next.next_async(http_context).await;
+///     pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
+///         self.next.next_async(http_context).await
 ///     }
 /// }
 /// ```

@@ -7,6 +7,7 @@ use http::{StatusCode, header::ALLOW};
 use crate::{
     dependency_injection::DependencyInjectableMiddleware,
     http_context::{HttpContext, HttpHeaderExt, HttpResponse},
+    AspResult,
     middleware::{Middleware, MiddlewareNext},
     services::{
         routing::RoutingResult::{Found, MethodNotAllowed, NotFound},
@@ -31,7 +32,7 @@ impl DependencyInjectableMiddleware for RoutingMiddleware {
 
 #[async_trait::async_trait]
 impl Middleware for RoutingMiddleware {
-    async fn inject_invoke_async(&self, http_context: &mut HttpContext) {
+    async fn inject_invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
         match &http_context.request.routing_info.route_info {
             Found(route) => {
                 let route = route.clone();
@@ -44,7 +45,7 @@ impl Middleware for RoutingMiddleware {
                         let is_query = http_context.request.method == Method::QUERY;
                         if is_query && content_type_media(&http_context.request.headers).is_none() {
                             set_status_response(&mut http_context.response, StatusCode::BAD_REQUEST);
-                            return;
+                            return Ok(());
                         }
 
                         let action_name = route.action_name;
@@ -52,7 +53,7 @@ impl Middleware for RoutingMiddleware {
                         match controller.routing(action_name).await {
                             Ok(result) => {
                                 if http_context.response.has_finished() {
-                                    return;
+                                    return Ok(());
                                 }
                                 if !http_context.response.has_started() {
                                     let status_code = result.status_code();
@@ -88,6 +89,7 @@ impl Middleware for RoutingMiddleware {
                                 response.headers.set_content_length(response.body.len());
                             }
                             Err(RoutingError::ActionNotFound) => set_status_response(&mut http_context.response, StatusCode::NOT_FOUND),
+                            Err(RoutingError::Action(error)) => return Err(error),
                         }
                     }
                 };
@@ -100,5 +102,6 @@ impl Middleware for RoutingMiddleware {
             }
             NotFound => set_status_response(&mut http_context.response, StatusCode::NOT_FOUND),
         }
+        Ok(())
     }
 }

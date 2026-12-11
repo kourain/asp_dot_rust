@@ -162,7 +162,7 @@ impl RouteRegistration {
             #(#cfg_attrs)*
             #method_name_lit => {
                 #bind_lets
-                ::core::result::Result::Ok(::std::boxed::Box::<dyn #main_crate_path::controller::ActionResult + '_>::from(#invoke))
+                #main_crate_path::controller::IntoActionResult::into_action_result(#invoke)
             }
         });
     }

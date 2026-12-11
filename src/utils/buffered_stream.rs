@@ -7,7 +7,7 @@ use std::{
 };
 use tokio::io::{AsyncRead, ReadBuf};
 
-type BodyError = Box<dyn std::error::Error + Send + Sync>;
+use crate::{AspError, AspResult};
 
 /// bufferable stream
 pub struct BufferStream<S> {
@@ -120,10 +120,10 @@ impl<S: AsyncRead + Unpin> AsyncRead for BufferStream<S> {
 impl<S> BufferStream<S>
 where
     S: Body<Data = Bytes> + Unpin,
-    S::Error: Into<BodyError>,
+    S::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
     #[cfg(feature = "controller")]
-    pub(crate) async fn buffer_to_end(&mut self) -> Result<(), BodyError> {
+    pub(crate) async fn buffer_to_end(&mut self) -> AspResult {
         self.enable_buffering();
         self.position = self.data.len();
         while let Some(frame) = self.frame().await {
@@ -132,7 +132,7 @@ where
         Ok(())
     }
 
-    pub async fn read_to_end(&mut self) -> Result<Vec<u8>, BodyError> {
+    pub async fn read_to_end(&mut self) -> AspResult<Vec<u8>> {
         let mut bytes = Vec::new();
         while let Some(frame) = self.frame().await {
             if let Ok(data) = frame?.into_data() {
@@ -141,11 +141,11 @@ where
         }
         Ok(bytes)
     }
-    pub async fn frame(&mut self) -> Option<Result<Frame<Bytes>, BodyError>> {
+    pub async fn frame(&mut self) -> Option<AspResult<Frame<Bytes>>> {
         self.next_frame(usize::MAX).await
     }
 
-    async fn next_frame(&mut self, max: usize) -> Option<Result<Frame<Bytes>, BodyError>> {
+    async fn next_frame(&mut self, max: usize) -> Option<AspResult<Frame<Bytes>>> {
         if self.position < self.data.len() {
             return Some(Ok(Frame::data(Bytes::copy_from_slice(self.replay(max)))));
         }
@@ -162,7 +162,7 @@ where
                     Err(frame) => return Some(Ok(frame)),
                 },
                 Some(Err(error)) => {
-                    let error = error.into();
+                    let error = AspError::new(error);
                     if self.buffering {
                         self.failure = Some(error.to_string());
                     }
@@ -179,7 +179,7 @@ where
         Some(Ok(Frame::data(bytes)))
     }
 
-    pub async fn read(&mut self, dst: &mut [u8]) -> Result<usize, BodyError> {
+    pub async fn read(&mut self, dst: &mut [u8]) -> AspResult<usize> {
         if dst.is_empty() {
             return Ok(0);
         }
@@ -193,7 +193,7 @@ where
         }
         Ok(0)
     }
-    pub async fn read_exact(&mut self, size: usize) -> Result<Vec<u8>, BodyError> {
+    pub async fn read_exact(&mut self, size: usize) -> AspResult<Vec<u8>> {
         let mut result = Vec::new();
         result.resize(size, 0);
         let true_size = self.read(&mut result).await?;

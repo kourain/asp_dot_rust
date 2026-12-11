@@ -2,7 +2,7 @@ mod socket;
 
 use crate::http_context::{HttpContext, HttpRequest, HttpResponse};
 use crate::services::configuration::ConfigurationService;
-use crate::{Application, configuration::WebSocketOptions, dependency_injection::CfgRequire, middleware::MiddlewareNext};
+use crate::{Application, AspResult, configuration::WebSocketOptions, dependency_injection::CfgRequire, middleware::MiddlewareNext};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, Version, header};
 use hyper::upgrade::OnUpgrade;
@@ -43,17 +43,17 @@ impl crate::dependency_injection::DependencyInjectableMiddleware for WebSocketMi
 
 #[async_trait::async_trait]
 impl crate::middleware::Middleware for WebSocketMiddleware {
-    async fn inject_invoke_async(&self, ctx: &mut HttpContext) {
+    async fn inject_invoke_async(&self, ctx: &mut HttpContext) -> AspResult {
         if ctx.get_item::<WebSocketManager>(WEB_SOCKET_MANAGER_CONTEXT_KEY).is_none()
             && let Some(manager) = WebSocketManager::from_request(&mut ctx.request, &self.options)
         {
             if !origin_allowed(&ctx.request.headers, &self.options.allowed_origins) {
                 ctx.response.status_code = StatusCode::FORBIDDEN;
-                return;
+                return Ok(());
             }
             ctx.set_item(WEB_SOCKET_MANAGER_CONTEXT_KEY, manager);
         }
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::{services::routing::{DecodableValue, ResolvedRoute}, utils::ReadOnlyInternal};
+use crate::{AspResult, services::routing::{DecodableValue, ResolvedRoute}, utils::ReadOnlyInternal};
 use http::{HeaderMap, Uri};
 use hyper::body::Incoming;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ pub struct HttpRequest {
     pub extensions: http::Extensions,
     pub headers: HeaderMap<http::HeaderValue>,
     /// Request body: live stream or in-memory buffer after `enable_buffering`.
-    /// Reading more than `max_body_size` bytes from the stream fails with `LengthLimitError`.
+    /// Reading more than `max_body_size` bytes returns an error with `LengthLimitError` as its source.
     pub body: BufferStream<Limited<Incoming>>,
     pub client_socket_addr: std::net::SocketAddr,
     pub local_socket_addr: std::net::SocketAddr,
@@ -57,8 +57,9 @@ impl HttpRequest {
     }
 
     /// Set the body read position (only after buffering). Use `0` to read again from the start.
-    pub fn seek_body(&mut self, pos: usize) -> Result<(), String> {
-        self.body.seek(std::io::SeekFrom::Start(pos as u64)).map(|_| ()).map_err(|e| e.to_string())
+    pub fn seek_body(&mut self, pos: usize) -> AspResult {
+        self.body.seek(std::io::SeekFrom::Start(pos as u64))?;
+        Ok(())
     }
 
     /// The matched endpoint

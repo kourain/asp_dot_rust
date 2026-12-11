@@ -130,7 +130,7 @@ impl RequestMiddleware {
         _: CfgReload<ReloadableRequestConfiguration>,
         _: Cfg<AliasRequestConfiguration>,
     ) {
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await.unwrap();
     }
 }
 
@@ -185,7 +185,7 @@ impl OptionalConfigurationMiddleware {
     }
 
     async fn invoke_async(&self, ctx: &mut HttpContext) {
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await.unwrap();
     }
 }
 
@@ -200,7 +200,7 @@ impl ReloadableConfigurationMiddleware {
     }
 
     async fn invoke_async(&self, ctx: &mut HttpContext) {
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await.unwrap();
     }
 }
 
@@ -215,7 +215,7 @@ impl ConfigurationMiddleware {
     }
 
     async fn invoke_async(&self, ctx: &mut HttpContext) {
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await.unwrap();
     }
 }
 

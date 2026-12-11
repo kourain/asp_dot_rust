@@ -8,8 +8,8 @@ use crate::{
 use futures::future::{Either, select};
 #[cfg(panic = "unwind")]
 use futures_util::FutureExt;
-#[cfg(panic = "unwind")]
-use http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
+use http::{HeaderValue, StatusCode, header};
+use std::backtrace::BacktraceStatus;
 #[cfg(panic = "unwind")]
 use std::{
     any::Any,
@@ -38,7 +38,7 @@ impl HandleError {
         let start = std::time::Instant::now();
         let pipeline = async move {
             #[cfg(panic = "unwind")]
-            {
+            let result = {
                 let request = Self {
                     connection_id: http_context.request.connection_id.clone(),
                     request_id: *http_context.request.request_id,
@@ -46,30 +46,57 @@ impl HandleError {
                 };
                 REQUEST_PANIC
                     .scope(request, async {
-                        if let Err(payload) = AssertUnwindSafe(async { middleware.next_async(&mut http_context).await }).catch_unwind().await {
-                            let report = REQUEST_PANIC.with(|request| {
-                                request
-                                    .report
-                                    .take()
-                                    .unwrap_or_else(|| Self::format_message(&request.connection_id, &request.request_id, payload.as_ref(), None))
-                            });
-                            LOGGER::error(report);
-                            if http_context.response.has_started() {
-                                http_context.abort();
-                            } else {
-                                http_context.response.status_code = StatusCode::INTERNAL_SERVER_ERROR;
-                                http_context.response.headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
-                                http_context.response.body = b"Internal Server Error".to_vec();
-                            }
+                        let payload = match AssertUnwindSafe(async { middleware.next_async(&mut http_context).await }).catch_unwind().await {
+                            Ok(result) => return result,
+                            Err(payload) => payload,
+                        };
+                        let report = REQUEST_PANIC.with(|request| {
+                            request
+                                .report
+                                .take()
+                                .unwrap_or_else(|| Self::format_message(&request.connection_id, &request.request_id, payload.as_ref(), None))
+                        });
+                        LOGGER::error(report);
+                        if http_context.response.has_started() {
+                            http_context.abort();
+                        } else {
+                            http_context.response.status_code = StatusCode::INTERNAL_SERVER_ERROR;
+                            http_context.response.headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+                            http_context.response.body = b"Internal Server Error".to_vec();
                         }
+                        Ok(())
                     })
-                    .await;
-            }
+                    .await
+            };
             #[cfg(panic = "abort")]
-            {
+            let result = {
                 // Set the build strategy before middleware can send the response headers.
                 http_context.response.headers.insert_str("X-AspRs-Panic", "abort");
-                middleware.next_async(&mut http_context).await;
+                middleware.next_async(&mut http_context).await
+            };
+            if let Err(error) = result {
+                let message = format!("Request {}:{}, Unhandled request error: {error}", http_context.request.connection_id, *http_context.request.request_id);
+                let backtrace = error.backtrace();
+                if backtrace.status() == BacktraceStatus::Captured {
+                    LOGGER::error(format!("{message}\nBacktrace:\n{backtrace}"));
+                } else {
+                    LOGGER::error(message);
+                }
+                if http_context.response.has_started() {
+                    http_context.abort();
+                } else {
+                    let response = &mut http_context.response;
+                    for name in [header::CONTENT_ENCODING, header::CONTENT_RANGE, header::CONTENT_TYPE, header::ETAG, header::LAST_MODIFIED] {
+                        response.headers.remove(name);
+                    }
+                    let error_response = error.into_response().unwrap_or_default();
+                    response.status_code = error_response.status_code;
+                    response.headers.extend(error_response.headers);
+                    response.body = error_response.body;
+                    for name in [header::CONTENT_LENGTH, header::TRANSFER_ENCODING, header::TRAILER] {
+                        response.headers.remove(name);
+                    }
+                }
             }
 
             LOGGER::info(format!(

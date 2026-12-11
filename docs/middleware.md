@@ -8,13 +8,14 @@ Register a middleware type with `app.use_middleware::<LogMiddleware>()`. The pip
 
 ### Register an inline handler
 
-Call `Use` on the application after `build()`. Code after `next(ctx).await` runs when the inner middleware returns. To end a request early, set the response and return before calling `next`.
+Call `Use` on the application after `build()`. Use `next(ctx).await?` to pass an error to the caller. To end a request early, set the response and return before calling `next`.
 
 ```rust
-app.Use(async |ctx, next| {
+app.Use(async |ctx, next| -> asp_dot_rust::AspResult {
     let started = std::time::Instant::now();
-    next(ctx).await;
+    next(ctx).await?;
     asp_dot_rust::logging::LOGGER::debug(format!("Request took {:?}", started.elapsed()));
+    Ok(())
 });
 ```
 
@@ -24,7 +25,7 @@ app.Use(async |ctx, next| {
 use asp_dot_rust::{
     http_context::HttpContext,
     macros::{DependencyInjectableMiddleware, middleware},
-    middleware::MiddlewareNext,
+    AspResult, middleware::MiddlewareNext,
 };
 
 #[derive(DependencyInjectableMiddleware)]
@@ -33,10 +34,8 @@ pub struct LogMiddleware {
 }
 #[middleware]
 impl LogMiddleware {
-    pub async fn invoke_async(&self, http_context: &mut HttpContext) {
-        // before the handler
-        self.next.next_async(http_context).await;
-        // after the handler
+    pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
+        self.next.next_async(http_context).await
     }
 }
 ```
@@ -44,7 +43,7 @@ impl LogMiddleware {
 ### Inject constructor parameters with `fn new`
 
 ```rust
-use asp_dot_rust::{http_context::HttpContext, macros::middleware, middleware::MiddlewareNext};
+use asp_dot_rust::{AspResult, http_context::HttpContext, macros::middleware, middleware::MiddlewareNext};
 
 pub struct LogMiddleware {
     next: MiddlewareNext,
@@ -54,10 +53,8 @@ impl LogMiddleware {
     pub fn new(next: MiddlewareNext) -> Self {
         Self { next }
     }
-    pub async fn invoke_async(&self, http_context: &mut HttpContext) {
-        // before the handler
-        self.next.next_async(http_context).await;
-        // after the handler
+    pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
+        self.next.next_async(http_context).await
     }
 }
 ```
@@ -73,6 +70,8 @@ impl LogMiddleware {
 `#[middleware]` implements `Middleware` using `invoke_async`. When the block contains `fn new`, it also implements `DependencyInjectableMiddleware` using that constructor. When the block contains only `invoke_async`, provide `DependencyInjectableMiddleware` via the derive or a manual implementation.
 
 `DependencyInjectableMiddleware::inject` takes ownership of `MiddlewareNext` and passes it directly to the constructor or stores it in the derived field.
+
+`invoke_async` can return `()` or a result whose error converts into `AspError`. The `Middleware` trait declares `inject_invoke_async` with return type `Result<(), AspError>`. The framework logs errors that reach the HTTP listener and returns HTTP 500 or aborts a response whose headers have already been sent.
 
 ## Built-in middleware
 
@@ -95,5 +94,5 @@ Register middleware on the `Application` returned by `build()`. The first one re
 - A middleware is a singleton, take request scoped services in the parameters of `invoke_async`, not in `new`.
 - Middlewares are created when the application runs, after all services are registered.
 - Call `app.use_factory(|next| ...)` to construct middleware once when the pipeline is built.
-- The macro `middleware!(pub Name, |ctx, next| { next.next_async(ctx).await; })` defines a middleware with only the field `next`.
+- The macro `middleware!(pub Name, |ctx, next| -> AspResult { next.next_async(ctx).await })` defines a middleware with only the field `next`.
 - Per request trace logging of each middleware was removed from the pipeline.

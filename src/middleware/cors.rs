@@ -4,6 +4,7 @@ use crate::{
     dependency_injection::{CfgOption, CfgRequire, Serv},
     http_context::{HttpContext, HttpHeaderExt, append_vary},
     macros::middleware,
+    AspResult,
     middleware::MiddlewareNext,
 };
 use http::header;
@@ -22,20 +23,19 @@ impl CorsMiddleware {
             configuration: configuration.unwrap_or_default(),
         }
     }
-    pub async fn invoke_async(&self, http_context: &mut HttpContext) {
+    pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
         {
             append_vary(&mut http_context.response.headers, "Origin");
             let request_origin = http_context.request.headers.origin();
 
             let Some(origin) = request_origin else {
-                self.next.next_async(http_context).await;
-                return;
+                return self.next.next_async(http_context).await;
             };
 
             if !self.configuration.is_origin_allowed(&origin) {
                 http_context.response.status_code = http::StatusCode::FORBIDDEN;
                 http_context.response.body = http::StatusCode::FORBIDDEN.canonical_reason().unwrap_or("Forbidden").as_bytes().to_vec();
-                return;
+                return Ok(());
             }
 
             let allow_origin = if self.configuration.is_origin_allowed(&origin) { &origin } else { "" };
@@ -67,10 +67,10 @@ impl CorsMiddleware {
             if http_context.request.method == http::Method::OPTIONS && http_context.request.headers.contains_key(header::ACCESS_CONTROL_REQUEST_METHOD) {
                 http_context.response.headers.insert_str("Access-Control-Max-Age", self.configuration.max_age.to_string());
                 http_context.response.status_code = http::StatusCode::NO_CONTENT;
-                return;
+                return Ok(());
             }
         }
-        self.next.next_async(http_context).await;
+        self.next.next_async(http_context).await
     }
 }
 impl Application {

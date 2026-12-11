@@ -5,7 +5,7 @@ use super::error::BindError;
 /// Buffer once and leave the request cursor at the start for the next binder or the action.
 pub(super) async fn read_body_for_binding(request: &mut HttpRequest) -> Result<&[u8], BindError> {
     request.body.buffer_to_end().await.map_err(|e| BindError::BodyRead(e.to_string()))?;
-    request.seek_body(0).map_err(BindError::BodyRead)?;
+    request.seek_body(0).map_err(|e| BindError::BodyRead(e.to_string()))?;
     Ok(request.body.buffered())
 }
 

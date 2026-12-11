@@ -6,7 +6,7 @@ mod static_files;
 mod wrapper_types;
 
 use asp_dot_rust::{
-    Application, ApplicationBuilder, api_controller,
+    Application, ApplicationBuilder, AspError, AspResult, HttpErrorResponse, api_controller,
     controller::{ControllerActionFieldValidate, ActionResult, Body, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromQuery, FromRoute, Validate, ValidationError, get, post, query, results, route},
     http_context::{HttpContext, HttpHeaderExt},
     logging::LOGGER,
@@ -52,6 +52,17 @@ impl Validate for LimitedSearch {
     }
 }
 
+struct ReservationService;
+
+impl ReservationService {
+    fn reserve(&self) -> AspResult {
+        let mut response = HttpErrorResponse::new(http::StatusCode::TOO_MANY_REQUESTS, br#"{"error":"queue_full"}"#.to_vec());
+        response.headers.insert_str("content-type", "application/json");
+        response.headers.insert_str("retry-after", "30");
+        Err(AspError::new("private reservation queue details").with_response(response))
+    }
+}
+
 #[controller_route]
 #[controller_inject]
 impl ListenerController {
@@ -61,6 +72,29 @@ impl ListenerController {
     #[get("/listener")]
     pub async fn listener(&self) -> impl ActionResult {
         results::ok("listening")
+    }
+    #[get("/fallible-controller/{id}")]
+    async fn fallible_controller(&self, id: FromRoute<u32>) -> AspResult<impl ActionResult> {
+        if *id == 0 {
+            Err(std::io::Error::other("private controller error"))?;
+        }
+        Ok(results::created(format!("item {id}", id = *id)))
+    }
+    #[get("/fallible-controller-boxed")]
+    fn fallible_controller_boxed(&self) -> AspResult<Box<dyn ActionResult + '_>> {
+        Ok(results::ok(self.http_context.request.raw_path()).into())
+    }
+    #[get("/fallible-controller-empty")]
+    async fn fallible_controller_empty(&self) -> AspResult {
+        Ok(())
+    }
+    #[post("/reservation")]
+    async fn reserve(&mut self) -> AspResult {
+        self.http_context.response.headers.insert_str("content-encoding", "gzip");
+        self.http_context.response.headers.insert_str("content-length", "999");
+        self.http_context.response.headers.insert_str("x-request-marker", "preserved");
+        ReservationService.reserve()?;
+        Ok(())
     }
     #[post("/upload")]
     pub async fn upload(&self) -> impl ActionResult {
@@ -188,14 +222,14 @@ impl ListenerController {
     }
 }
 
-asp_dot_rust::middleware!(pub RuntimeMiddleware, |ctx, next| {
+asp_dot_rust::middleware!(pub RuntimeMiddleware, |ctx, next| -> AspResult {
     ctx.response.headers.insert_str("X-Runtime-Middleware", "active");
-    next.next_async(ctx).await;
+    next.next_async(ctx).await
 });
 
-asp_dot_rust::middleware!(pub VaryByLanguage, |ctx, next| {
+asp_dot_rust::middleware!(pub VaryByLanguage, |ctx, next| -> AspResult {
     ctx.response.headers.insert_str("Vary", "Accept-Language");
-    next.next_async(ctx).await;
+    next.next_async(ctx).await
 });
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -719,7 +753,7 @@ async fn inline_middleware_wraps_and_can_short_circuit() {
     let port = 18769;
     start(port, |_| {}, |app| {
         app.Use(async |ctx, next| {
-            next(ctx).await;
+            next(ctx).await.unwrap();
             ctx.response.headers.insert_str("x-outer", "returned");
         });
         let body = String::from("handled");
@@ -727,9 +761,9 @@ async fn inline_middleware_wraps_and_can_short_circuit() {
             if ctx.request.path() == "/inline" {
                 ctx.response.status_code = http::StatusCode::OK;
                 ctx.response.body = body.as_bytes().to_vec();
-                return;
+                return Ok(());
             }
-            next(ctx).await;
+            next(ctx).await
         });
     }).await;
 
@@ -738,4 +772,89 @@ async fn inline_middleware_wraps_and_can_short_circuit() {
         assert_eq!(body_of(&response), expected);
         assert_eq!(header_of(&response, "x-outer").as_deref(), Some("returned"));
     }
+}
+
+asp_dot_rust::middleware!(FallibleMiddleware, |ctx, next| -> AspResult {
+    if ctx.request.path().starts_with("/middleware-error") {
+        ctx.response.headers.insert_str("content-encoding", "gzip");
+        ctx.response.body = b"unfinished response".to_vec();
+        Err(std::io::Error::other("private error details"))?;
+    }
+    next.next_async(ctx).await
+});
+
+asp_dot_rust::middleware!(CatchMiddlewareError, |ctx, next| -> AspResult {
+    if ctx.request.path() == "/middleware-error-caught" {
+        let error = next.next_async(ctx).await.expect_err("expected middleware error");
+        let source = std::error::Error::source(&error).and_then(|source| source.downcast_ref::<std::io::Error>());
+        assert_eq!(source.map(std::io::Error::kind), Some(std::io::ErrorKind::Other));
+        ctx.response.headers.remove(http::header::CONTENT_ENCODING);
+        ctx.response.status_code = http::StatusCode::BAD_GATEWAY;
+        ctx.response.body = b"Recovered".to_vec();
+        return Ok(());
+    }
+    next.next_async(ctx).await
+});
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fallible_middleware_handles_ok_and_err() {
+    let port = 18770;
+    start(port, |_| {}, |app| {
+        app.Use(async |ctx, next| next(ctx).await);
+        app.use_middleware::<CatchMiddlewareError>();
+        app.use_middleware::<FallibleMiddleware>();
+    })
+    .await;
+
+    let success = raw_request(port, "GET", "/listener", "").await;
+    assert_eq!(status_of(&success), 200);
+    assert_eq!(body_of(&success), "listening");
+
+    let failure = raw_request(port, "GET", "/middleware-error", "").await;
+    assert_eq!(status_of(&failure), 500);
+    assert_eq!(body_of(&failure), "Internal Server Error");
+    assert_eq!(header_of(&failure, "content-type"), None);
+    assert_eq!(header_of(&failure, "content-encoding"), None);
+
+    let caught = raw_request(port, "GET", "/middleware-error-caught", "").await;
+    assert_eq!(status_of(&caught), 502);
+    assert_eq!(body_of(&caught), "Recovered");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn controller_actions_accept_asp_result() {
+    let port = 18771;
+    start(port, |_| {}, |_| {}).await;
+
+    for (path, status, body) in [
+        ("/listener", 200, "listening"),
+        ("/fallible-controller/1", 201, "item 1"),
+        ("/fallible-controller/0", 500, "Internal Server Error"),
+        ("/fallible-controller-boxed", 200, "/fallible-controller-boxed"),
+        ("/fallible-controller-empty", 204, ""),
+    ] {
+        let response = raw_request(port, "GET", path, "").await;
+        assert_eq!(status_of(&response), status, "{path}: {response}");
+        assert_eq!(body_of(&response), body, "{path}");
+    }
+
+    let binding_error = raw_request(port, "GET", "/fallible-controller/invalid", "").await;
+    assert_eq!(status_of(&binding_error), 404, "{binding_error}");
+    assert!(body_of(&binding_error).contains("cannot parse route parameter `id`"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn service_error_sets_the_http_response() {
+    let port = 18772;
+    start(port, |_| {}, |_| {}).await;
+
+    let response = raw_request(port, "POST", "/reservation", "").await;
+    let expected_body = r#"{"error":"queue_full"}"#;
+    assert_eq!(status_of(&response), 429, "{response}");
+    assert_eq!(body_of(&response), expected_body);
+    assert_eq!(header_of(&response, "content-type").as_deref(), Some("application/json"));
+    assert_eq!(header_of(&response, "retry-after").as_deref(), Some("30"));
+    assert_eq!(header_of(&response, "x-request-marker").as_deref(), Some("preserved"));
+    assert_eq!(header_of(&response, "content-encoding"), None);
+    assert_eq!(header_of(&response, "content-length"), Some(expected_body.len().to_string()));
 }

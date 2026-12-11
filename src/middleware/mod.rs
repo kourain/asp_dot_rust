@@ -15,6 +15,7 @@ pub(crate) mod web_sockets;
 
 use crate::dependency_injection::{Dependency, DependencyInjectableMiddleware};
 use crate::http_context::HttpContext;
+use crate::{AspError, AspResult};
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -25,8 +26,8 @@ impl MiddlewareNext {
     pub(crate) fn new<M: Middleware + 'static>(middleware: M) -> Self {
         Self(Arc::new(middleware))
     }
-    #[inline]
-    pub fn next_async<'a>(&'a self, http_context: &'a mut HttpContext) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+    /// Runs the next middleware and returns its error to the caller.
+    pub fn next_async<'a>(&'a self, http_context: &'a mut HttpContext) -> Pin<Box<dyn Future<Output = AspResult> + Send + 'a>> {
         self.0.inject_invoke_async(http_context)
     }
 }
@@ -43,20 +44,39 @@ pub trait Middleware: DependencyInjectableMiddleware + Send + Sync {
             ..Default::default()
         }
     }
-    async fn inject_invoke_async(&self, http_context: &mut HttpContext);
+    async fn inject_invoke_async(&self, http_context: &mut HttpContext) -> Result<(), AspError>;
 }
 
-/// Defines a middleware that has only the field `next`: `middleware!(pub Name, |ctx, next| { next.next_async(ctx).await; });`
+/// Adapts an `invoke_async` return value to the middleware pipeline.
+#[doc(hidden)]
+pub trait MiddlewareOutcome {
+    fn into_middleware_result(self) -> AspResult;
+}
+
+impl MiddlewareOutcome for () {
+    fn into_middleware_result(self) -> AspResult {
+        Ok(())
+    }
+}
+
+impl<E: Into<AspError>> MiddlewareOutcome for Result<(), E> {
+    fn into_middleware_result(self) -> AspResult {
+        self.map_err(Into::into)
+    }
+}
+
+/// Defines a middleware with only a `next` field. An explicit return type can follow
+/// `|ctx, next|`, for example `-> asp_dot_rust::AspResult`.
 #[macro_export]
 macro_rules! middleware {
-    ($vis:vis $name:ident, |$ctx:ident, $next:ident| $body:block) => {
+    ($vis:vis $name:ident, |$ctx:ident, $next:ident| $(-> $output:ty)? $body:block) => {
         #[derive($crate::macros::DependencyInjectableMiddleware)]
         $vis struct $name {
             next: $crate::middleware::MiddlewareNext,
         }
         #[$crate::macros::middleware]
         impl $name {
-            pub async fn invoke_async(&self, $ctx: &mut $crate::http_context::HttpContext) {
+            pub async fn invoke_async(&self, $ctx: &mut $crate::http_context::HttpContext) $(-> $output)? {
                 let $next = &self.next;
                 $body
             }

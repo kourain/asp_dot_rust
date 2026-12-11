@@ -31,7 +31,9 @@ impl LimitController {
     async fn read_all(&mut self) -> &'static str {
         let body = &mut self.http_context.request.body;
         while let Some(frame) = body.frame().await {
-            if frame.is_err() {
+            if let Err(error) = frame {
+                let source = std::error::Error::source(&error).unwrap();
+                assert!(source.is::<http_body_util::LengthLimitError>(), "{source}");
                 return "limit";
             }
         }

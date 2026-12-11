@@ -64,11 +64,12 @@ fn middleware_invoke(invoke: &ImplItemFn, main_crate: &TokenStream2) -> Result<T
         fn dependencies() -> #main_crate::dependency_injection::Dependency {
             #main_crate::dependency_injection::Dependency { constructor: <Self as #main_crate::dependency_injection::DependencyInjectableMiddleware>::constructor_dependencies(), inject_call: #invoke }
         }
-        async fn inject_invoke_async(&self, http_context: &mut #main_crate::http_context::HttpContext) {
+        async fn inject_invoke_async(&self, http_context: &mut #main_crate::http_context::HttpContext) -> ::core::result::Result<(), #main_crate::AspError> {
             let service_scope = &http_context.service_provider;
             #configuration
             #(#bindings)*
-            self.invoke_async(http_context #(, #values)*).await;
+            let outcome = self.invoke_async(http_context #(, #values)*).await;
+            #main_crate::middleware::MiddlewareOutcome::into_middleware_result(outcome)
         }
     })
 }

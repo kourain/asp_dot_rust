@@ -3,7 +3,7 @@ use std::{io, path::Path};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-use crate::{Application, configuration::StaticFileConfiguration, dependency_injection::CfgOption, http_context::{HttpHeaderExt, HttpResponse}, macros::middleware, middleware::MiddlewareNext};
+use crate::{Application, AspResult, configuration::StaticFileConfiguration, dependency_injection::CfgOption, http_context::{HttpHeaderExt, HttpResponse}, macros::middleware, middleware::MiddlewareNext};
 
 pub struct StaticFileMiddleware {
     next: MiddlewareNext,
@@ -117,7 +117,7 @@ impl StaticFileMiddleware {
         }
     }
 
-    pub async fn invoke_async(&self, http_context: &mut crate::http_context::HttpContext) {
+    pub async fn invoke_async(&self, http_context: &mut crate::http_context::HttpContext) -> AspResult {
         let path = http_context.request.path();
         let request_path = path.trim_start_matches('/');
         // Reject empty path and path traversal segments before joining.
@@ -169,9 +169,9 @@ impl StaticFileMiddleware {
                     response.status_code = StatusCode::INTERNAL_SERVER_ERROR;
                 }
             }
-            return;
+            return Ok(());
         }
-        self.next.next_async(http_context).await;
+        self.next.next_async(http_context).await
     }
 }
 impl Application {

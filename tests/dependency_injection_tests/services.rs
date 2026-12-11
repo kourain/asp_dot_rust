@@ -241,6 +241,6 @@ impl NotifierMiddleware {
     }
 
     async fn invoke_async(&self, ctx: &mut HttpContext, #[di(key = "email")] _email: Serv<dyn Notifier>, _all: Servs<dyn Notifier>) {
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await.unwrap();
     }
 }

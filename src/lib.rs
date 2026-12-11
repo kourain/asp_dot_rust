@@ -6,6 +6,7 @@ pub mod configuration;
 #[cfg(feature = "controller")]
 pub mod controller;
 pub mod dependency_injection;
+mod error;
 pub mod extensions;
 pub mod hosted_service;
 pub mod http_context;
@@ -34,6 +35,7 @@ pub mod prelude {
     pub use crate::http_context::HttpContextRef;
     pub use crate::middleware::Middleware;
     pub use crate::services::app_queue::AppQueueService;
+    pub use crate::{AspError, AspResult, HttpErrorResponse};
 }
 pub mod utils;
 pub mod third_party {
@@ -63,6 +65,7 @@ pub mod third_party {
 }
 
 pub use application::{Application, ApplicationBuilder};
+pub use error::{AspError, AspResult, HttpErrorResponse};
 
 pub type MutexAsync<T> = tokio::sync::Mutex<T>;
 pub type ArcAny = std::sync::Arc<dyn std::any::Any + Send + Sync + 'static>;

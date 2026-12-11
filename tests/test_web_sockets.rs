@@ -149,7 +149,7 @@ async fn handshake_uses_the_headers_at_the_websocket_middleware() {
         |app| {
             app.Use(async |ctx, next| {
                 ctx.request.headers.remove(header::SEC_WEBSOCKET_VERSION);
-                next(ctx).await;
+                next(ctx).await
             })
             .use_web_sockets()
         },
