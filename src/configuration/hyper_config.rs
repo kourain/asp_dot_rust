@@ -11,6 +11,10 @@ pub struct HyperConfig {
     pub http2_keep_alive_interval: u64,
     /// How long to wait for an HTTP/2 keep-alive PING to be acknowledged before the connection is considered dead and closed.
     pub http2_keep_alive_timeout: u64,
+
+    pub max_socket_connections: usize,
+    pub max_http_requests_per_socket: usize,
+    pub max_http_requests_per_socket_idle_timeout: u64,
 }
 impl Default for HyperConfig {
     fn default() -> Self {
@@ -20,6 +24,9 @@ impl Default for HyperConfig {
             header_read_timeout: 10,
             http2_keep_alive_interval: 20,
             http2_keep_alive_timeout: 10,
+            max_socket_connections: 1000,
+            max_http_requests_per_socket: 100,
+            max_http_requests_per_socket_idle_timeout: 30,
         }
     }
 }

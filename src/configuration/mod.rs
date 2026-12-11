@@ -24,4 +24,4 @@ pub use request_timeout_config::RequestTimeoutConfiguration;
 pub use startup_app_config::StartupArgsConfiguration;
 pub use static_file_config::StaticFileConfiguration;
 mod app_host_config;
-pub use app_host_config::AppHostConfig;
+pub use app_host_config::WebHostConfig;

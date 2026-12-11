@@ -12,6 +12,7 @@ use std::{
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::task::JoinSet;
 
 /// The socket owns its count through TLS negotiation and HTTP upgrades.
 pub(crate) struct ClientConnection {
@@ -74,8 +75,18 @@ where
         let routing_service = routing_service.clone();
         let hypercfg = hypercfg.clone();
         async move {
+            let mut connections = JoinSet::new();
             loop {
-                match listener.accept().await {
+                let accepted = tokio::select! {
+                    accepted = listener.accept() => accepted,
+                    completed = connections.join_next(), if !connections.is_empty() => {
+                        if let Some(Err(error)) = completed {
+                            LOGGER::error(format!("{scheme} connection task failed: {error}"));
+                        }
+                        continue;
+                    }
+                };
+                match accepted {
                     Ok((stream, _)) => {
                         let guard = metrics.connection();
                         let (client_addr, local_addr) = match (stream.peer_addr(), stream.local_addr()) {
@@ -91,7 +102,7 @@ where
                         let hypercfg = hypercfg.capture().unwrap_or_default();
                         let stream = prepare_stream(ClientConnection { stream, _guard: guard });
                         let metrics = metrics.clone();
-                        tokio::spawn(async move {
+                        connections.spawn(async move {
                             let stream = match stream.await {
                                 Ok(stream) => stream,
                                 Err(error) => {
