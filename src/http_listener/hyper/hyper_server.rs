@@ -9,6 +9,7 @@ use std::{
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
+    time::Duration,
 };
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
@@ -88,7 +89,10 @@ where
                 };
                 match accepted {
                     Ok((stream, _)) => {
-                        let guard = metrics.connection();
+                        let hypercfg = hypercfg.capture().unwrap_or_default();
+                        let Some(guard) = metrics.try_connection(hypercfg.max_socket_connections) else {
+                            continue;
+                        };
                         let (client_addr, local_addr) = match (stream.peer_addr(), stream.local_addr()) {
                             (Ok(c), Ok(l)) => (c, l),
                             (Err(e), _) | (_, Err(e)) => {
@@ -99,11 +103,19 @@ where
                         let app_service_provider = app_service_provider.clone();
                         let middleware_pipeline = middleware_pipeline.clone();
                         let routing_service = routing_service.clone();
-                        let hypercfg = hypercfg.capture().unwrap_or_default();
                         let stream = prepare_stream(ClientConnection { stream, _guard: guard });
                         let metrics = metrics.clone();
                         connections.spawn(async move {
-                            let stream = match stream.await {
+                            let idle_timeout = Duration::from_secs(hypercfg.max_http_requests_per_socket_idle_timeout);
+                            let prepared = if idle_timeout.is_zero() {
+                                stream.await
+                            } else {
+                                let Ok(prepared) = tokio::time::timeout(idle_timeout, stream).await else {
+                                    return;
+                                };
+                                prepared
+                            };
+                            let stream = match prepared {
                                 Ok(stream) => stream,
                                 Err(error) => {
                                     LOGGER::warn(format!("TLS handshake failed with {client_addr}: {error}"));

@@ -449,7 +449,7 @@ async fn hosted_service_failure_stops_workers_and_http() {
     result.expect("the hosted services and HTTP listener should stop together");
 }
 
-fn limits(max_headers: usize, max_body: usize) -> impl FnOnce(&mut ApplicationBuilder) {
+fn limits(max_headers: u32, max_body: usize) -> impl FnOnce(&mut ApplicationBuilder) {
     move |builder| {
         builder.configuration.insert(|c: &mut HyperConfig| {
             c.max_request_headers_size = max_headers;

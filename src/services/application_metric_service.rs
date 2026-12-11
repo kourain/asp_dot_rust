@@ -33,12 +33,14 @@ impl ApplicationMetricService {
         }
     }
 
-    pub(crate) fn connection(self: &Arc<Self>) -> MetricGuard {
-        self.current_client_connection.fetch_add(1, Ordering::Relaxed);
-        MetricGuard {
+    pub(crate) fn try_connection(self: &Arc<Self>, limit: usize) -> Option<MetricGuard> {
+        self.current_client_connection
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| (current < limit).then(|| current + 1))
+            .ok()?;
+        Some(MetricGuard {
             metrics: self.clone(),
             current: |m| &m.current_client_connection,
-        }
+        })
     }
 }
 
