@@ -1,4 +1,4 @@
-use super::connection::ClientSocket;
+use super::{ServerLimits, connection::ClientSocket};
 use crate::{
     logging::LOGGER,
     middleware::MiddlewareNext,
@@ -7,14 +7,16 @@ use crate::{
 use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::sync::Semaphore;
+
+/// Pause after a failed accept, so an exhausted resource does not spin the loop.
+const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
 pub(crate) async fn serve_listeners<S, F>(
     listeners: Vec<TcpListener>,
     scheme: &str,
     app_service_provider: Arc<ServiceProviderScope>,
     middleware_pipeline: MiddlewareNext,
-    socket_slots: &Arc<Semaphore>,
+    limits: &ServerLimits,
     prepare_stream: impl Fn(ClientSocket) -> F + Sync,
 ) -> std::io::Result<()>
 where
@@ -42,13 +44,14 @@ where
                             LOGGER::warn("Failed to read local socket address, dropping connection");
                             continue;
                         };
-                        let Some(stream) = ClientSocket::try_open(stream, socket_slots) else {
+                        let Some(stream) = ClientSocket::try_open(stream, &limits.socket_slots) else {
                             continue;
                         };
                         let hypercfg = hypercfg.capture().unwrap_or_default();
                         let app_service_provider = app_service_provider.clone();
                         let middleware_pipeline = middleware_pipeline.clone();
                         let routing_service = routing_service.clone();
+                        let request_slots = limits.request_slots.clone();
                         let stream = prepare_stream(stream);
                         tokio::spawn(async move {
                             let timeout = Duration::from_secs(hypercfg.max_http_requests_per_socket_idle_timeout);
@@ -64,7 +67,7 @@ where
                                     return;
                                 }
                             };
-                            if let Err(e) = super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg).await {
+                            if let Err(e) = super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots).await {
                                 LOGGER::error(format!("Error occurred: {}", e));
                             }
                         });
@@ -76,6 +79,7 @@ where
                             }
                             _ => {
                                 LOGGER::error(format!("Failed to accept {scheme} connection: {error}"));
+                                tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
                             }
                         }
                         continue;

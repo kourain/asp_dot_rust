@@ -70,11 +70,12 @@ fn hyper_settings_default_omitted_fields() {
     assert_eq!(empty.header_read_timeout, 10);
     assert_eq!(empty.http2_keep_alive_interval, 20);
     assert_eq!(empty.http2_keep_alive_timeout, 10);
+    assert_eq!(empty.max_concurrent_requests, 10_000);
 
     let partial: HyperConfig = toml::from_str("max_http_requests_per_socket_idle_timeout = 0").unwrap();
     assert_eq!(partial.max_http_requests_per_socket_idle_timeout, 0);
     assert_eq!(partial.header_read_timeout, 10);
-    assert_eq!(partial.max_socket_connections, 65_536);
+    assert_eq!(partial.max_socket_connections, HyperConfig::default().max_socket_connections);
 }
 
 #[test]
@@ -82,7 +83,7 @@ fn previous_hyper_settings_still_load() {
     let config: HyperConfig =
         toml::from_str("max_request_body_size = 4096\nmax_request_headers_size = 8192\nheader_read_timeout = 3\nhttp2_keep_alive_interval = 20\nhttp2_keep_alive_timeout = 10").unwrap();
     assert_eq!(config.max_request_body_size, 4096);
-    assert_eq!(config.max_socket_connections, 65_536);
+    assert_eq!(config.max_socket_connections, HyperConfig::default().max_socket_connections);
     assert_eq!(config.max_http2_requests_per_socket, 20);
     assert_eq!(config.max_http_requests_per_socket_idle_timeout, 30);
 }
@@ -170,6 +171,69 @@ async fn http2_limits_streams_and_pings_do_not_extend_idle_time() {
     .unwrap();
 }
 
+#[tokio::test]
+async fn request_limit_is_shared_across_connections_and_released_after_the_body() {
+    timeout(Duration::from_secs(10), async {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut builder = ApplicationBuilder::new("request-limit");
+        builder.with_loopback_ip().with_http_port(port);
+        builder.configuration.insert::<HyperConfig>(|cfg| cfg.max_concurrent_requests = 1);
+        let mut app = builder.build();
+        let release = Arc::new(Semaphore::new(0));
+        let gate = release.clone();
+        app.Use(async move |ctx, _| {
+            ctx.response.write_async("first").await.unwrap();
+            gate.acquire().await.unwrap().forget();
+            ctx.response.write_async("last").await.unwrap();
+        });
+        drop(listener);
+        let task = tokio::spawn(app.run());
+        let connect = || async {
+            loop {
+                if let Ok(socket) = TcpStream::connect(("127.0.0.1", port)).await {
+                    break socket;
+                }
+                sleep(Duration::from_millis(10)).await;
+            }
+        };
+        let request = || Request::get(format!("http://127.0.0.1:{port}/")).body(Empty::<Bytes>::new()).unwrap();
+
+        let (mut h2, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(connect().await)).await.unwrap();
+        let h2_driver = tokio::spawn(connection);
+        let first = h2.send_request(request()).await.unwrap();
+        assert_eq!(first.status(), 200);
+
+        // A stream on the same connection and a request on another one are both refused.
+        assert_eq!(h2.send_request(request()).await.unwrap().status(), 503);
+        let (mut h1, connection) = http1::handshake(TokioIo::new(connect().await)).await.unwrap();
+        let h1_driver = tokio::spawn(connection);
+        assert_eq!(h1.send_request(request()).await.unwrap().status(), 503);
+
+        release.add_permits(1);
+        assert_eq!(first.into_body().collect().await.unwrap().to_bytes(), "firstlast");
+
+        // The refused HTTP/1.1 connection stays open and is admitted once the slot is free.
+        release.add_permits(1);
+        let response = loop {
+            h1.ready().await.unwrap();
+            let response = h1.send_request(request()).await.unwrap();
+            if response.status() != 503 {
+                break response;
+            }
+            sleep(Duration::from_millis(10)).await;
+        };
+        assert_eq!(response.status(), 200);
+        assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "firstlast");
+
+        h1_driver.abort();
+        h2_driver.abort();
+        task.abort();
+    })
+    .await
+    .unwrap();
+}
+
 #[cfg(feature = "websocket")]
 #[tokio::test]
 async fn upgraded_socket_stays_active_until_websocket_close() {
@@ -181,11 +245,15 @@ async fn upgraded_socket_stays_active_until_websocket_close() {
         let mut builder = ApplicationBuilder::new("upgraded-socket");
         builder.with_loopback_ip().with_http_port(port);
         builder.configuration.insert::<HyperConfig>(|cfg| {
-            cfg.max_socket_connections = 1;
+            cfg.max_socket_connections = 2;
+            cfg.max_concurrent_requests = 1;
             cfg.max_http_requests_per_socket_idle_timeout = 1;
         });
         let mut app = builder.build();
         app.use_web_sockets().Use(async |ctx, _| {
+            if !ctx.web_sockets().is_web_socket_request() {
+                return;
+            }
             let mut ws = ctx.web_sockets().accept_web_socket_async().await.unwrap();
             while let Ok(Some(message)) = ws.receive_async().await {
                 if message.is_close() || ws.send_async(message).await.is_err() {
@@ -202,6 +270,12 @@ async fn upgraded_socket_stays_active_until_websocket_close() {
         };
         let (mut ws, _) = client_async(format!("ws://127.0.0.1:{port}/"), socket).await.unwrap();
         sleep(Duration::from_millis(1200)).await;
+        // The upgraded socket gave back its request slot, so a plain request is admitted.
+        let mut plain = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        plain.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        let mut status = [0; 12];
+        plain.read_exact(&mut status).await.unwrap();
+        assert_eq!(&status, b"HTTP/1.1 204");
         let mut refused = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         assert!(timeout(Duration::from_millis(750), refused.read_u8()).await.unwrap().is_err());
         ws.send(Message::text("open")).await.unwrap();

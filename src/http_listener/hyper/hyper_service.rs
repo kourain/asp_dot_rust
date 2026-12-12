@@ -9,11 +9,12 @@ use crate::{
         service_provider::ServiceProviderScope,
     },
 };
-use hyper::service::service_fn;
+use hyper::{body::Body as _, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto as auto_conn;
 use std::{convert::Infallible, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::Semaphore;
 use ulid::Ulid;
 
 use super::super::handle_error::HandleError;
@@ -59,6 +60,7 @@ fn exceeds_limits<B>(req: &http::Request<B>, limits: &HyperConfig, max_body_size
 /// queried from `io` itself) because a TLS stream no longer exposes
 /// `peer_addr`/`local_addr` directly; callers grab these from the raw
 /// `TcpStream` before wrapping it (e.g. before the TLS handshake).
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn hyper_service<S>(
     io: S,
     client_socket_addr: SocketAddr,
@@ -67,6 +69,7 @@ pub(crate) async fn hyper_service<S>(
     middleware_pipeline: MiddlewareNext,
     routing_service: Serv<RoutingService>,
     hypercfg: CfgRequire<HyperConfig>,
+    request_slots: Arc<Semaphore>,
 ) -> std::io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -75,7 +78,10 @@ where
     let limits = hypercfg.clone();
     let (busy, mut activity) = tokio::sync::watch::channel(0);
     let hyper_service = service_fn(move |req: http::Request<hyper::body::Incoming>| {
-        let request = RequestGuard::start(&busy);
+        // Never queue: a request over the server limit is refused at once.
+        let slot = request_slots.clone().try_acquire_owned().ok();
+        let overloaded = slot.is_none();
+        let request = RequestGuard::start(&busy, slot);
         let service_provider = service_provider.clone();
         let middleware_pipeline = middleware_pipeline.clone();
         let limits = limits.clone();
@@ -83,6 +89,12 @@ where
         let connection_id = connection_id.clone();
         let routing_info = routing_service.resolve(req.uri(), req.method());
         async move {
+            if overloaded {
+                // Keep an HTTP/1.x connection reusable when there is no unread body.
+                let close = req.version() <= http::Version::HTTP_11 && !req.body().is_end_stream();
+                let response = HttpResponse::status_only(http::StatusCode::SERVICE_UNAVAILABLE, close);
+                return Ok::<_, Infallible>(request.wrap_response(response));
+            }
             let max_body_size = max_body_size_of(&routing_info, &limits);
             if let Some(status) = exceeds_limits(&req, &limits, max_body_size) {
                 LOGGER::warn(format!("{} {} {} refused with {}", client_socket_addr, req.method(), req.uri(), status));
@@ -90,6 +102,12 @@ where
                 let response = HttpResponse::status_only(status, req.version() <= http::Version::HTTP_11);
                 return Ok::<_, Infallible>(request.wrap_response(response));
             }
+            #[cfg(feature = "websocket")]
+            let req = {
+                let mut req = req;
+                req.extensions_mut().insert(super::RequestSlot::new(&request));
+                req
+            };
             let custom_req = HttpRequest::from_http(req, routing_info, max_body_size, client_socket_addr, local_listen_socket_addr, connection_id);
 
             // The response sends its head through `head_rx` as soon as the first byte is written or the response is complete

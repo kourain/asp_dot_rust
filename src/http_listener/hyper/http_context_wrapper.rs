@@ -2,22 +2,26 @@ use http::Response;
 use http_body::{Body, Frame, SizeHint};
 use std::{
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{OwnedSemaphorePermit, watch};
 
-/// Keep the idle timer paused until both middleware and response body finish.
-pub(crate) struct RequestGuard(watch::Sender<usize>);
+/// Keep the idle timer paused and the request slot taken until both middleware and response body finish.
+pub(crate) struct RequestGuard {
+    busy: watch::Sender<usize>,
+    #[cfg_attr(not(feature = "websocket"), allow(dead_code))]
+    slot: Mutex<Option<OwnedSemaphorePermit>>,
+}
 
 impl RequestGuard {
-    pub(super) fn start(busy: &watch::Sender<usize>) -> Arc<Self> {
+    pub(super) fn start(busy: &watch::Sender<usize>, slot: Option<OwnedSemaphorePermit>) -> Arc<Self> {
         busy.send_if_modified(|count| {
             *count += 1;
             *count == 1
         });
-        Arc::new(Self(busy.clone()))
+        Arc::new(Self { busy: busy.clone(), slot: Mutex::new(slot) })
     }
 
     pub(super) fn wrap_response<B>(self: Arc<Self>, response: Response<B>) -> Response<ResponseBody<B>> {
@@ -27,10 +31,28 @@ impl RequestGuard {
 
 impl Drop for RequestGuard {
     fn drop(&mut self) {
-        self.0.send_if_modified(|count| {
+        self.busy.send_if_modified(|count| {
             *count -= 1;
             *count == 0
         });
+    }
+}
+
+/// Lets an upgraded request give back its request slot while its connection stays busy.
+#[cfg(feature = "websocket")]
+#[derive(Clone)]
+pub(crate) struct RequestSlot(std::sync::Weak<RequestGuard>);
+
+#[cfg(feature = "websocket")]
+impl RequestSlot {
+    pub(super) fn new(request: &Arc<RequestGuard>) -> Self {
+        Self(Arc::downgrade(request))
+    }
+
+    pub(crate) fn release(&self) {
+        if let Some(request) = self.0.upgrade() {
+            request.slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        }
     }
 }
 

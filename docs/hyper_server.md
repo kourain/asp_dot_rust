@@ -1,6 +1,6 @@
 # HyperConfig (HTTP server tuning)
 
-`HyperConfig` controls request limits and connection timers for every HTTP listener. The application reads `max_socket_connections` once at startup. All other settings reload for new connections. Requests on an existing connection keep that connection's snapshot.
+`HyperConfig` controls request limits and connection timers for every HTTP listener. The application reads `max_socket_connections` and `max_concurrent_requests` once at startup. All other settings reload for new connections. Requests on an existing connection keep that connection's snapshot.
 
 | Field | Type and default | Effect |
 | ----- | ---------------- | ------ |
@@ -9,9 +9,14 @@
 | `http2_keep_alive_timeout` | `u64`, 10 seconds | Time to wait for acknowledgement of a keep-alive ping. |
 | `max_request_body_size` | `usize`, 100 MiB | Default request body limit. A matched route can override it with `#[max_body_size(...)]`. |
 | `max_request_headers_size` | `usize`, 32 KiB | Caps parsed request headers. HTTP/2 also receives this value as its maximum header list size, capped at `u32::MAX`. |
-| `max_socket_connections` | `usize`, 65,536 | Total open sockets across HTTP and HTTPS listeners, including TLS handshakes, idle sockets and upgraded WebSockets. The server closes excess sockets immediately. Zero refuses every socket. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. |
+| `max_socket_connections` | `usize`, derived from `ulimit -n` | Total open sockets across HTTP and HTTPS listeners, including TLS handshakes, idle sockets and upgraded WebSockets. The server closes excess sockets immediately. Zero refuses every socket. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. [Default value](#default-socket-limit) |
+| `max_concurrent_requests` | `usize`, 10,000 | Requests processed at the same time across all HTTP and HTTPS listeners, counted until middleware and the response body finish. Excess requests get **503** immediately without queuing and without running middleware. An accepted WebSocket upgrade gives its slot back. Zero refuses every request. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. |
 | `max_http2_requests_per_socket` | `u32`, 20 | Maximum concurrent HTTP/2 streams per socket. Completing a stream frees capacity. |
 | `max_http_requests_per_socket_idle_timeout` | `u64`, 30 seconds | Maximum TLS handshake time and maximum time without active HTTP requests. Zero disables both timers. HTTP/2 PINGs do not restart the idle timer. |
+
+## Default socket limit
+
+On Unix, the default is the soft open file limit minus a reserve of one eighth (at least 128, at most half), capped at 65,536. A limit of 1,024 gives 896. On other platforms the default is 65,536. An explicit value is used as is, and the server logs a warning when it exceeds the open file limit. The server does not raise the limit itself. After a failed `accept`, such as when file descriptors run out, the listener waits 100 ms before retrying.
 
 Before the middleware pipeline runs, ASP.RS checks the request headers, counting the name length, value length and four bytes of overhead per field. An excess returns **431**. A declared `Content-Length` above the effective body limit returns **413**. The incoming body stream also enforces the limit while it is read. [Per-route body limits](./routing.md#request-body-limit-per-route)
 
@@ -29,7 +34,7 @@ builder.configuration.update::<HyperConfig>(|cfg| {
 });
 ```
 
-To bind a file of your choice, call `builder.configuration.add_toml_file("server.toml", true).configure::<HyperConfig>("hyper_server")`. Every field in `[hyper_server]` is optional. Each successful load replaces the section and fills omitted fields from `HyperConfig::default()`. An empty section restores all defaults. Restart the application to apply a new socket limit. [TOML configuration](./appsettings.md)
+To bind a file of your choice, call `builder.configuration.add_toml_file("server.toml", true).configure::<HyperConfig>("hyper_server")`. Every field in `[hyper_server]` is optional. Each successful load replaces the section and fills omitted fields from `HyperConfig::default()`. An empty section restores all defaults. Restart the application to apply a new socket or request limit. [TOML configuration](./appsettings.md)
 
 ## HTTPS / TLS
 
