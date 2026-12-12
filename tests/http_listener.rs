@@ -352,9 +352,9 @@ async fn hosted_service_failure_stops_workers_and_http() {
         dependency_injection::Serv,
         hosted_service::BackGroundService,
         macros::inject,
-        services::{ApplicationMetricService, service_provider::ServiceType},
+        services::service_provider::ServiceType,
     };
-    use std::{future::pending, io, sync::atomic::Ordering};
+    use std::{future::pending, io};
     use tokio::sync::Notify;
 
     #[derive(Default)]
@@ -417,8 +417,14 @@ async fn hosted_service_failure_stops_workers_and_http() {
     let mut builder = ApplicationBuilder::new("hosted-service-failure");
     builder.service.add_instance(signals.clone(), ServiceType::Singleton);
     builder.with_loopback_ip().with_http_port(port).add_hosted_service::<FailingWorker>().add_hosted_service::<PendingWorker>();
-    let app = builder.build();
-    let metrics = app.service_provider.get_service::<ApplicationMetricService>().await;
+    let mut app = builder.build();
+    // the request never completes, so the accepted connection stays open until the host stops
+    let accepted = Arc::new(Notify::new());
+    let request_seen = accepted.clone();
+    app.Use(async move |_, _| {
+        request_seen.notify_one();
+        pending::<()>().await;
+    });
     let mut run = tokio::spawn(app.run());
 
     let result = tokio::time::timeout(Duration::from_secs(5), async {
@@ -429,9 +435,8 @@ async fn hosted_service_failure_stops_workers_and_http() {
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         };
-        while metrics.current_client_connection.load(Ordering::Relaxed) == 0 {
-            tokio::task::yield_now().await;
-        }
+        socket.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        accepted.notified().await;
         signals.fail.notify_one();
         let error = (&mut run).await.expect_err("the failed worker should stop the app");
         let message = error.into_panic().downcast::<&str>().expect("expected the original panic payload");
@@ -449,7 +454,7 @@ async fn hosted_service_failure_stops_workers_and_http() {
     result.expect("the hosted services and HTTP listener should stop together");
 }
 
-fn limits(max_headers: u32, max_body: usize) -> impl FnOnce(&mut ApplicationBuilder) {
+fn limits(max_headers: usize, max_body: usize) -> impl FnOnce(&mut ApplicationBuilder) {
     move |builder| {
         builder.configuration.insert(|c: &mut HyperConfig| {
             c.max_request_headers_size = max_headers;
@@ -844,51 +849,4 @@ async fn inline_middleware_wraps_and_can_short_circuit() {
         assert_eq!(body_of(&response), expected);
         assert_eq!(header_of(&response, "x-outer").as_deref(), Some("returned"));
     }
-}
-
-#[tokio::test]
-async fn web_metrics_follow_request_and_socket_lifetimes() {
-    use asp_dot_rust::{configuration::WebHostConfig, services::{ApplicationMetricService, configuration::ConfigurationService}};
-    use std::sync::atomic::Ordering::Relaxed;
-    use tokio::sync::Notify;
-
-    let port = 18976;
-    let mut builder = ApplicationBuilder::new("metrics-test");
-    let web_config = builder.configuration.get::<WebHostConfig>();
-    let initial_config = web_config.capture().unwrap();
-    assert_eq!(initial_config.app_name, "metrics-test");
-    assert!(!initial_config.run_id.is_nil());
-    builder.with_loopback_ip().with_http_port(port);
-    assert!(web_config.capture().unwrap().http_port.contains(&port));
-    let mut app = builder.build();
-    let config = app.service_provider.get_service::<ConfigurationService>().await.get::<WebHostConfig>().capture().unwrap();
-    assert_eq!(config.app_name, "metrics-test");
-    assert_eq!(config.run_id, initial_config.run_id);
-    assert!(config.http_port.contains(&port));
-    let metrics = app.service_provider.get_service::<ApplicationMetricService>().await;
-    let entered = Arc::new(Notify::new());
-    let release = Arc::new(Notify::new());
-    let started = entered.clone();
-    let resume = release.clone();
-    app.Use(async move |_, _| {
-        started.notify_one();
-        resume.notified().await;
-    });
-    let server = tokio::spawn(app.run());
-    tokio::time::timeout(Duration::from_secs(10), async {
-        let mut socket = loop {
-            if let Ok(socket) = TcpStream::connect(("127.0.0.1", port)).await { break socket; }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        };
-        socket.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").await.unwrap();
-        entered.notified().await;
-        assert_eq!(metrics.current_client_connection.load(Relaxed), 1);
-        assert_eq!(metrics.current_processing_request.load(Relaxed), 1);
-        release.notify_one();
-        socket.read_to_end(&mut Vec::new()).await.unwrap();
-        while metrics.current_client_connection.load(Relaxed) != 0 || metrics.current_processing_request.load(Relaxed) != 0 {
-            tokio::task::yield_now().await;
-        }
-    }).await.expect("request did not complete");
-    server.abort();
 }

@@ -1,4 +1,5 @@
 use crate::{ArcAny, dependency_injection::CfgReload, logging::LOGGER};
+use std::any::Any;
 use arc_swap::ArcSwapOption;
 use regex::Regex;
 use serde::de::DeserializeOwned;
@@ -45,12 +46,16 @@ impl CfgEntryAllowReloadFile {
     }
 }
 
+/// A change made in code, applied again after every value read from a file.
+type PostConfigure = Box<dyn Fn(&mut dyn Any) + Send + Sync>;
+
 pub struct CfgEntry {
     /// an `EntryValue<T>` of the type the entry was made for
     value: ArcAny,
     type_name: &'static str,
-    updator: Option<Box<dyn Fn(&toml::Value) + Send + Sync>>,
+    updator: Option<Box<dyn Fn(&toml::Value, &[PostConfigure]) + Send + Sync>>,
     allow_file: CfgEntryAllowReloadFile,
+    post_configures: Vec<PostConfigure>,
 }
 
 impl CfgEntry {
@@ -60,21 +65,27 @@ impl CfgEntry {
         T: DeserializeOwned + Send + Sync + 'static,
     {
         let target = default_value.clone();
-        let updator = Box::new(move |toml_value: &toml::Value| {
+        let updator = Box::new(move |toml_value: &toml::Value, post_configures: &[PostConfigure]| {
             // a section that is not in this file keeps the current value
             let Some(section) = toml_value.get(toml_key) else {
                 return;
             };
             match section.clone().try_into::<T>() {
-                Ok(new_value) => target.store(Some(Arc::new(new_value))),
+                Ok(mut new_value) => {
+                    for post_configure in post_configures {
+                        post_configure(&mut new_value);
+                    }
+                    target.store(Some(Arc::new(new_value)));
+                }
                 Err(e) => LOGGER::warn(format!("Failed to parse [{}] as {}: {}", toml_key, std::any::type_name::<T>(), e)),
             }
-        }) as Box<dyn Fn(&toml::Value) + Send + Sync>;
+        }) as Box<dyn Fn(&toml::Value, &[PostConfigure]) + Send + Sync>;
         Self {
             value: default_value as ArcAny,
             type_name: std::any::type_name::<T>(),
             updator: Some(updator),
             allow_file,
+            post_configures: Vec::new(),
         }
     }
     pub fn new<T>(toml_key: &'static str, allow_file: CfgEntryAllowReloadFile) -> Self
@@ -102,15 +113,34 @@ impl CfgEntry {
             type_name: std::any::type_name::<T>(),
             updator: None,
             allow_file: CfgEntryAllowReloadFile::NotAllowed,
+            post_configures: Vec::new(),
         }
+    }
+
+    /// Keeps `custom` so it runs again on every value read from a file.
+    /// An entry that no file updates does not keep it.
+    pub(crate) fn add_post_configure<T: 'static>(&mut self, custom: impl Fn(&mut T) + Send + Sync + 'static) {
+        if self.updator.is_none() {
+            return;
+        }
+        self.post_configures.push(Box::new(move |value: &mut dyn Any| {
+            if let Some(value) = value.downcast_mut::<T>() {
+                custom(value);
+            }
+        }));
     }
 
     pub(crate) fn update_from_toml(&self, toml_value: &toml::Value, full_path_file: &str, is_first_time: bool) {
         if let Some(updatetor) = &self.updator
             && (self.allow_file.is_allow(full_path_file) || (is_first_time && self.allow_file.is_not_allowed()))
         {
-            updatetor(toml_value);
+            updatetor(toml_value, &self.post_configures);
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn allows_file(&self, full_path_file: &str) -> bool {
+        self.allow_file.is_allow(full_path_file)
     }
 
     #[track_caller]

@@ -34,15 +34,9 @@ pub(super) struct HandleError {
 pub(super) struct HandleError;
 
 impl HandleError {
-    pub(super) async fn run(
-        middleware: MiddlewareNext,
-        mut http_context: HttpContext,
-        head_rx: oneshot::Receiver<ResponseHead>,
-        request_guard: crate::services::application_metric_service::MetricGuard,
-    ) -> ResponseHead {
+    pub(super) async fn run(middleware: MiddlewareNext, mut http_context: HttpContext, head_rx: oneshot::Receiver<ResponseHead>) -> ResponseHead {
         let start = std::time::Instant::now();
         let pipeline = async move {
-            let _request_guard = request_guard;
             #[cfg(panic = "unwind")]
             {
                 let request = Self {
@@ -147,16 +141,9 @@ impl HandleError {
                 if receiver.strip_prefix(handler_module).and_then(|symbol| symbol.split("::").nth(1)) == Some("run") {
                     break;
                 }
-                let panic_runtime = [
-                    "std::panicking::",
-                    "core::panicking::",
-                    "std::sys::backtrace::",
-                    "std::backtrace::",
-                    "rust_begin_unwind",
-                    "__rustc::rust_begin_unwind",
-                ]
-                .iter()
-                .any(|prefix| symbol.starts_with(prefix));
+                let panic_runtime = ["std::panicking::", "core::panicking::", "std::sys::backtrace::", "std::backtrace::", "rust_begin_unwind", "__rustc::rust_begin_unwind"]
+                    .iter()
+                    .any(|prefix| symbol.starts_with(prefix));
                 let future_adapter = (symbol.starts_with("core::future::future::") && symbol.contains("::poll"))
                     || ((symbol.starts_with("<alloc::boxed::Box<") || symbol.starts_with("<core::pin::Pin<")) && symbol.contains(" as core::future::future::Future>::poll"));
                 keep_location = !panic_runtime && !future_adapter;

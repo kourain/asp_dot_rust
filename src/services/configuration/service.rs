@@ -27,12 +27,6 @@ impl ConfigurationService {
     }
 }
 
-impl Default for ConfigurationService {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[inject]
 impl ConfigurationService {
     pub fn new() -> Self {

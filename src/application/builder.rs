@@ -4,7 +4,6 @@ use crate::{
     hosted_service::{ApplicationHostedService, ConfigurationWatcherBackgroundService, WebApplicationHostService},
     logging::LOGGER,
     middleware::app_middlewares::ApplicationMiddlewaresBuilder,
-    services::ApplicationMetricService,
     services::{
         configuration::{ConfigurationService, ConfigurationServiceBuilder},
         routing::{RoutingService, RoutingServiceBuilder},
@@ -43,7 +42,7 @@ impl ApplicationBuilder {
     #[track_caller]
     pub fn with_ip(&mut self, ip: impl Into<String>) -> &mut Self {
         let ip = ip.into().parse::<IpAddr>().expect("Invalid IP address format");
-        self.configuration.update::<WebHostConfig>(|web| {
+        self.configuration.update::<WebHostConfig>(move |web| {
             if web.ip.iter().any(IpAddr::is_unspecified) {
                 web.ip.clear();
             }
@@ -67,10 +66,11 @@ impl ApplicationBuilder {
     }
     #[track_caller]
     pub fn with_http_port(&mut self, port: u16) -> &mut Self {
-        self.configuration.update::<WebHostConfig>(|web| {
-            if web.https_port.contains(&port) {
-                panic!("Port {} is already in use by HTTPS. Please choose a different port for HTTP.", port);
-            }
+        // checked here and not in the closure, so the panic points to the caller
+        if self.configuration.get::<WebHostConfig>().capture().unwrap().https_port.contains(&port) {
+            panic!("Port {} is already in use by HTTPS. Please choose a different port for HTTP.", port);
+        }
+        self.configuration.update::<WebHostConfig>(move |web| {
             web.http_port.insert(port);
         });
         self
@@ -100,7 +100,7 @@ impl ApplicationBuilder {
         }
         match crate::http_listener::https::build_tls_server_config(cert_path.as_ref(), key_path.as_ref()) {
             Ok(config) => {
-                self.configuration.update::<WebHostConfig>(|web| {
+                self.configuration.update::<WebHostConfig>(move |web| {
                     web.https_port.insert(port);
                     web.tls_config = Some(config.clone());
                 });
@@ -125,7 +125,6 @@ impl ApplicationBuilder {
             }
         });
         let mut service = self.service;
-        service.add_singleton::<ApplicationMetricService>();
         service.add_instance::<ConfigurationService>(Arc::new(self.configuration.build()), ServiceType::Singleton);
         service.add_singleton::<RoutingService>();
 

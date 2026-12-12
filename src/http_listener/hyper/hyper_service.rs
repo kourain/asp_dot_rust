@@ -17,7 +17,6 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use ulid::Ulid;
 
 use super::super::handle_error::HandleError;
-use super::request_idle::{ConnectionActivity, TrackedBody};
 
 /// Size of the headers: name + value + 4 bytes (`: ` and CRLF) for each of them.
 fn headers_size(headers: &http::HeaderMap) -> usize {
@@ -35,7 +34,7 @@ fn max_body_size_of(route: &ResolvedRoute, limits: &HyperConfig) -> usize {
 /// The status to refuse the request with when it is over `max_request_headers_size` (431)
 /// or its declared `Content-Length` is over `max_body_size` (413).
 fn exceeds_limits<B>(req: &http::Request<B>, limits: &HyperConfig, max_body_size: usize) -> Option<http::StatusCode> {
-    if headers_size(req.headers()) > limits.max_request_headers_size as usize {
+    if headers_size(req.headers()) > limits.max_request_headers_size {
         return Some(http::StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE);
     }
     let declared_length = req
@@ -67,43 +66,36 @@ pub(crate) async fn hyper_service<S>(
     middleware_pipeline: MiddlewareNext,
     routing_service: Serv<RoutingService>,
     hypercfg: CfgRequire<HyperConfig>,
-    metrics: Arc<crate::services::ApplicationMetricService>,
 ) -> std::io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let connection_id: Arc<Ulid> = Arc::new(Ulid::generate());
     let limits = hypercfg.clone();
-    let activity = ConnectionActivity::new();
-    let request_activity = activity.clone();
     let hyper_service = service_fn(move |req: http::Request<hyper::body::Incoming>| {
-        let request = (req.version() != http::Version::HTTP_2).then(|| request_activity.start_request());
         let service_provider = service_provider.clone();
         let middleware_pipeline = middleware_pipeline.clone();
         let limits = limits.clone();
         let routing_service = routing_service.clone();
         let connection_id = connection_id.clone();
-        let request_guard = metrics.request();
         let routing_info = routing_service.resolve(req.uri(), req.method());
         async move {
             let max_body_size = max_body_size_of(&routing_info, &limits);
-            let response = if let Some(status) = exceeds_limits(&req, &limits, max_body_size) {
+            if let Some(status) = exceeds_limits(&req, &limits, max_body_size) {
                 LOGGER::warn(format!("{} {} {} refused with {}", client_socket_addr, req.method(), req.uri(), status));
                 // the request body is not read, an HTTP/1.x connection can not be reused
-                HttpResponse::status_only(status, req.version() <= http::Version::HTTP_11)
-            } else {
-                let custom_req = HttpRequest::from_http(req, routing_info, max_body_size, client_socket_addr, local_listen_socket_addr, connection_id);
+                return Ok::<_, Infallible>(HttpResponse::status_only(status, req.version() <= http::Version::HTTP_11));
+            }
+            let custom_req = HttpRequest::from_http(req, routing_info, max_body_size, client_socket_addr, local_listen_socket_addr, connection_id);
 
-                // The response sends its head through `head_rx` as soon as the first byte is written or the response is complete
-                let (custom_resp, head_rx) = HttpResponse::new_streaming(&custom_req.method);
+            // The response sends its head through `head_rx` as soon as the first byte is written or the response is complete
+            let (custom_resp, head_rx) = HttpResponse::new_streaming(&custom_req.method);
 
-                let http_context = HttpContext::new(custom_req, custom_resp, service_provider.create_scope());
-                HandleError::run(middleware_pipeline, http_context, head_rx, request_guard).await
-            };
-            Ok::<_, Infallible>(response.map(|inner| TrackedBody { inner, _request: request }))
+            let http_context = HttpContext::new(custom_req, custom_resp, service_provider.create_scope());
+            Ok::<_, Infallible>(HandleError::run(middleware_pipeline, http_context, head_rx).await)
         }
     });
-    let mut builder = auto_conn::Builder::new(activity.clone());
+    let mut builder = auto_conn::Builder::new(hyper_util::rt::TokioExecutor::new());
     // HTTP/1.1 keep-alive is already on by default, but without a timer it
     // never times out: a client that opens a connection and stops sending
     // requests (or headers) would hold the socket/task open indefinitely.
@@ -115,8 +107,7 @@ where
         .timer(TokioTimer::new())
         .keep_alive_interval(Duration::from_secs(hypercfg.http2_keep_alive_interval))
         .keep_alive_timeout(Duration::from_secs(hypercfg.http2_keep_alive_timeout))
-        .max_concurrent_streams(hypercfg.max_http2_requests_per_socket)
-        .max_header_list_size(hypercfg.max_request_headers_size);
+        .max_header_list_size(u32::try_from(hypercfg.max_request_headers_size).unwrap_or(u32::MAX));
     let io = TokioIo::new(io);
     #[cfg(feature = "websocket")]
     let connection = {
@@ -126,10 +117,5 @@ where
     };
     #[cfg(not(feature = "websocket"))]
     let connection = builder.serve_connection(io, hyper_service);
-    let idle_timeout = Duration::from_secs(hypercfg.max_http_requests_per_socket_idle_timeout);
-    tokio::select! {
-        biased;
-        result = connection => result.map_err(std::io::Error::other),
-        _ = activity.wait_for_idle_timeout(idle_timeout), if !idle_timeout.is_zero() => Ok(()),
-    }
+    connection.await.map_err(std::io::Error::other)
 }

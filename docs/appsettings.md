@@ -2,11 +2,9 @@
 
 `ApplicationBuilder::configuration` is a `ConfigurationServiceBuilder`. Use it to register TOML files, bind sections and insert typed values. Building the application transfers those entries to the `ConfigurationService` singleton, where services can read them and observe reloads.
 
-## Web application configuration and metrics
+## Web application configuration
 
 `ApplicationBuilder::new()` registers `WebHostConfig` in `builder.configuration`. It holds the application name, run UUID, bind addresses and HTTP/HTTPS ports. The IP and port methods update this entry through `builder.configuration.update::<WebHostConfig>(...)`. After `build()`, inject `CfgRequire<WebHostConfig>` to read the effective settings, including the default bind address and port.
-
-Import `asp_dot_rust::services::ApplicationMetricService` and inject `Serv<ApplicationMetricService>` to observe traffic across all listeners. Read the atomic fields with `.load(Ordering::Relaxed)`. The current request count follows middleware through response completion. The current connection count follows the accepted socket through TLS and protocol upgrades.
 
 ## Core concepts
 
@@ -53,7 +51,7 @@ let rate_limit = configuration.get::<RateLimitConfiguration>().capture().unwrap(
 assert_eq!(rate_limit.max_requests, 100);
 ```
 
-`ApplicationBuilder::new()` registers the literal path `.\appsettings.toml` for watching. On Windows this resolves relative to the working directory. On other platforms, pass a native path such as `"appsettings.toml"` explicitly. Adding the same resolved path again updates its watch flag. File and entry registration can happen in either order before `build()`.
+`ApplicationBuilder::new()` registers `appsettings.toml` in the working directory for watching, on every platform. Adding the same resolved path again updates its watch flag. File and entry registration can happen in either order before `build()`.
 
 Any type that implements `serde::de::DeserializeOwned + Send + Sync + 'static` can be bound.
 
@@ -129,7 +127,7 @@ Every `add_toml_file(path, true)` file is watched by `ConfigurationWatcherBackgr
 | `configure_entry::<T>(key, allow_file)` | `ConfigurationServiceBuilder` | Same as `configure`, with a `CfgEntryAllowReloadFile` policy. |
 | `configure_default_entry::<T>(key, policy)` | `ConfigurationServiceBuilder` | Bind a key with an initial `T::default()` and a file policy. |
 | `insert::<T>(custom)` | `ConfigurationServiceBuilder` | Replace the entry with a static value made from `T::default()` and `custom`. |
-| `update::<T>(custom)` | `ConfigurationServiceBuilder` | Modify a clone of the current value (or its default) and publish it to existing handles. If the type is absent, insert a static entry. |
+| `update::<T>(custom)` | `ConfigurationServiceBuilder` | Modify a clone of the current value (or its default) and publish it to existing handles. For an entry bound to a file, `custom` runs again after every value read from a file, in registration order. If the type is absent, insert a static entry. |
 | `contains::<T>()` | `ConfigurationService` | Check whether `T` is registered, it may still have no value. |
 | `get::<T>()` | `ConfigurationService` | Returns the `CfgReload<T>` handle. Panics if `T` is unregistered. |
 | `build()` | `ConfigurationServiceBuilder` | Load eligible values from registered files in order. |

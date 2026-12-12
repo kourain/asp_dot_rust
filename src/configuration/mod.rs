@@ -15,7 +15,7 @@ pub use web_socket_options::WebSocketOptions;
 
 pub use compression_config::{CompressionConfiguration, CompressionLevel};
 pub use cors_config::CorsConfiguration;
-pub use environment::{Environment, EnvironmentVariables};
+pub use environment::Environment;
 pub use get_client_ip_config::GetClientIpConfiguration;
 pub use hyper_config::HyperConfig;
 pub use jwt_auth_config::JwtAuthConfiguration;

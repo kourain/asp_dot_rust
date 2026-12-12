@@ -1,6 +1,6 @@
 # HyperConfig (HTTP server tuning)
 
-`HyperConfig` controls request limits and connection timers for HTTP and HTTPS listeners. The listener captures the current configuration when it accepts a TCP connection. A successful configuration reload applies to future connections. Requests on an existing connection keep that connection's snapshot. If the socket cap is lowered, existing sockets count toward the new cap until they close.
+`HyperConfig` controls request limits and connection timers for every HTTP listener. The listener captures the current configuration when it accepts a TCP connection. A successful configuration reload applies to future connections. Requests on an existing connection keep that connection's snapshot.
 
 | Field | Type and default | Effect |
 | ----- | ---------------- | ------ |
@@ -8,16 +8,13 @@
 | `http2_keep_alive_interval` | `u64`, 20 seconds | Interval between HTTP/2 keep-alive pings. |
 | `http2_keep_alive_timeout` | `u64`, 10 seconds | Time to wait for acknowledgement of a keep-alive ping. |
 | `max_request_body_size` | `usize`, 100 MiB | Default request body limit. A matched route can override it with `#[max_body_size(...)]`. |
-| `max_request_headers_size` | `u32`, 32 KiB | Caps parsed request headers. HTTP/2 also receives this value as its maximum header list size. |
-| `max_socket_connections` | `usize`, 65,536 | Maximum open client sockets across all listeners in the application, including TLS handshakes and upgraded WebSockets. The server closes new sockets when the cap is reached. Zero refuses every new socket. |
-| `max_http2_requests_per_socket` | `u32`, 20 | Maximum concurrent HTTP/2 streams per connection. A completed stream frees capacity for another request. |
-| `max_http_requests_per_socket_idle_timeout` | `u64`, 30 seconds | Maximum time to wait for a TLS handshake or keep an HTTP/1 or HTTP/2 connection open without active requests. HTTP/2 PINGs leave the idle deadline in place. Zero disables this timeout. The HTTP/1 header read timeout can close the connection sooner. |
+| `max_request_headers_size` | `usize`, 32 KiB | Caps parsed request headers. HTTP/2 also receives this value as its maximum header list size, capped at `u32::MAX`. |
 
 Before the middleware pipeline runs, ASP.RS checks the request headers, counting the name length, value length and four bytes of overhead per field. An excess returns **431**. A declared `Content-Length` above the effective body limit returns **413**. The incoming body stream also enforces the limit while it is read. [Per-route body limits](./routing.md#request-body-limit-per-route)
 
 ## Configure the listener
 
-The builder registers `HyperConfig::default()` under the TOML key `hyper_server`. The built-in file policy matches the full path constructed from the executable directory and `\appsettings.toml`. The default watched file is relative to the working directory, so those paths can differ. Use `configuration.update()` for an in-code change that preserves the file binding.
+The builder registers `HyperConfig::default()` under the TOML key `hyper_server`, updated only from the default `appsettings.toml` in the working directory. Use `configuration.update()` for an in-code change, it runs again after every value read from the file.
 
 ```rust
 use asp_dot_rust::{ApplicationBuilder, configuration::HyperConfig};
@@ -29,7 +26,7 @@ builder.configuration.update::<HyperConfig>(|cfg| {
 });
 ```
 
-To bind a file of your choice, call `builder.configuration.add_toml_file("server.toml", true).configure::<HyperConfig>("hyper_server")`. Omitted fields use `HyperConfig::default()`. Older TOML files can use `max_http_requests_per_socket` as an alias for `max_http2_requests_per_socket`. [TOML configuration](./appsettings.md)
+To bind a file of your choice, call `builder.configuration.add_toml_file("server.toml", true).configure::<HyperConfig>("hyper_server")`. Supply all five fields in the TOML section. If the registered entry has no value, a new connection uses `HyperConfig::default()`. [TOML configuration](./appsettings.md)
 
 ## HTTPS / TLS
 

@@ -136,14 +136,6 @@ async fn a_configuration_that_is_not_registered_has_no_value() {
     assert!(!builder.configuration.contains::<SectionTwo>());
 }
 
-#[test]
-#[allow(deprecated)]
-fn cfg_option_is_the_same_type_as_cfg() {
-    let option: CfgOption<SectionOne> = CfgOption::default();
-    let old: crate::dependency_injection::CfgOption<SectionOne> = option;
-    assert!(!old.has_value());
-}
-
 #[tokio::test]
 async fn a_handle_follows_every_reload_and_a_capture_does_not() {
     let dir = TempDir::new("handle");
@@ -328,4 +320,52 @@ async fn run_does_not_repeat_the_initial_load() {
     assert_eq!(handle.capture().unwrap().app_name, "from_run");
 
     task.abort();
+}
+
+#[tokio::test]
+async fn update_runs_again_after_the_file_is_loaded_and_reloaded() {
+    let dir = TempDir::new("update_after_load");
+    let file = dir.write("appsettings.toml", &app_settings_toml("from_file", 1));
+    let mut builder = ApplicationBuilder::new("TestUpdateAfterLoad");
+    builder
+        .configuration
+        .add_toml_file(&file, true)
+        .configure::<AppSettings>("app_setting")
+        .update::<AppSettings>(|cfg| cfg.max_connections = 99);
+    let configuration = builder.configuration.build();
+
+    // the file sets app_name, the code change is applied on top of it
+    let loaded = configuration.get::<AppSettings>().capture().unwrap();
+    assert_eq!(loaded.app_name, "from_file");
+    assert_eq!(loaded.max_connections, 99);
+
+    dir.write("appsettings.toml", &app_settings_toml("reloaded", 2));
+    configuration.reload_toml_file_paths([file.clone()].into()).await;
+    let reloaded = configuration.get::<AppSettings>().capture().unwrap();
+    assert_eq!(reloaded.app_name, "reloaded");
+    assert_eq!(reloaded.max_connections, 99);
+}
+
+#[tokio::test]
+async fn updates_run_in_registration_order() {
+    let dir = TempDir::new("update_order");
+    let file = dir.write("appsettings.toml", "[one]\nvalue = 1\n");
+    let mut builder = ApplicationBuilder::new("TestUpdateOrder");
+    builder
+        .configuration
+        .add_toml_file(&file, true)
+        .configure::<SectionOne>("one")
+        .update::<SectionOne>(|cfg| cfg.value += 10)
+        .update::<SectionOne>(|cfg| cfg.value *= 2);
+    let configuration = builder.configuration.build();
+
+    assert_eq!(configuration.get::<SectionOne>().capture().unwrap().value, 22);
+}
+
+#[test]
+fn the_default_file_is_the_one_hyper_config_follows() {
+    let builder = super::ConfigurationServiceBuilder::new();
+    let default_file = std::path::absolute("appsettings.toml").unwrap();
+    assert!(builder.watched_files_for_test().contains(&default_file));
+    assert!(builder.allow_file_for_test::<crate::configuration::HyperConfig>(default_file.to_str().unwrap()));
 }
