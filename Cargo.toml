@@ -1,6 +1,6 @@
 [package]
 name = "asp_dot_rust"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 authors = ["kourain <maiquyen16503@gmail.com>"]
 license = "MPL-2.0"
@@ -26,7 +26,7 @@ websocket = ["dep:tokio-tungstenite"]
 
 [dependencies]
 arc-swap = "1.9.5"
-async-compression = { version = "0.4.52", features = [
+async-compression = { version = "0.4.54", features = [
     "tokio",
     "gzip",
     "zlib",
@@ -35,20 +35,20 @@ async-compression = { version = "0.4.52", features = [
 ] }
 async-trait = "0.1.92"
 base64 = { version = "0.23.1", optional = true }
-chrono = "0.4.45"
+chrono = "0.4.46"
 colored = "3.1.1"
 dashmap = "6.2.1"
 futures = "0.3.34"
 futures-util = "0.3.34"
 inventory = { version = "0.3.25", optional = true }
 jsonwebtoken = { version = "12.0.0", optional = true }
-hyper = { version = "1.13.0", features = [
+hyper = { version = "1.13.1", features = [
     "client",
     "server",
     "http1",
     "http2",
 ] }
-hyper-util = { version = "0.1.21", features = [
+hyper-util = { version = "0.1.22", features = [
     "client",
     "client-legacy",
     "server",
@@ -62,14 +62,14 @@ http = "1.6.0"
 matchit = "0.9.2"
 notify = "9.0.0"
 notify-debouncer-full = "0.8.0"
-regex = "1.13.1"
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+regex = "1.13.2"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 quick-xml = { version = "0.42.0", optional = true, features = ["serialize"] }
-rustls = { version = "0.23.48", default-features = false, optional = true, features = ["aws_lc_rs", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, optional = true, features = ["aws_lc_rs", "std", "tls12"] }
 serde_urlencoded = { version = "0.7.1", optional = true }
-tokio = { version = "1.54.1", features = ["full"] }
-tokio-rustls = { version = "0.26.4", default-features = false, optional = true, features = ["tls12"] }
+tokio = { version = "1.54.2", features = ["full"] }
+tokio-rustls = { version = "0.26.6", default-features = false, optional = true, features = ["tls12"] }
 tokio-tungstenite = { version = "0.30", optional = true, default-features = false, features = ["handshake"] }
 toml = "1.2.3"
 typeid = "1.0.3"
@@ -88,7 +88,7 @@ name = "web_socket_echo"
 required-features = ["websocket"]
 
 [target.'cfg(all(target_arch = "x86_64", target_os = "windows", target_env = "msvc"))'.dependencies]
-aws-lc-rs = { version = "1.18", optional = true, features = ["prebuilt-nasm"] }
+aws-lc-rs = { version = "1.20.0", optional = true, features = ["prebuilt-nasm"] }
 
 [target.'cfg(unix)'.dependencies]
 rlimit = "0.12.0"
