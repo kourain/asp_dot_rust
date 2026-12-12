@@ -3,7 +3,11 @@ use std::{any::type_name, io, sync::Arc};
 use async_trait::async_trait;
 
 use crate::{
-    application::ApplicationRuntime, configuration::WebHostConfig, dependency_injection::Serv, hosted_service::BackGroundService, http_listener::http::start_http_listener,
+    application::ApplicationRuntime,
+    configuration::{HyperConfig, WebHostConfig},
+    dependency_injection::Serv,
+    hosted_service::BackGroundService,
+    http_listener::{http::start_http_listener, hyper::ServerLimits},
     services::configuration::ConfigurationService,
 };
 
@@ -24,11 +28,12 @@ impl WebApplicationHostService {
         let service_provider = self.runtime.service_provider.upgrade().expect("the root service provider must outlive the web host");
         let pipeline = &self.runtime.middleware_pipeline;
         let web = self.configuration.get::<WebHostConfig>().capture().unwrap();
-        let http = start_http_listener(&web.ip, web.http_port.clone(), Arc::clone(&service_provider), pipeline.clone());
+        let limits = ServerLimits::new(&self.configuration.get::<HyperConfig>().capture().unwrap_or_default());
+        let http = start_http_listener(&web.ip, web.http_port.clone(), Arc::clone(&service_provider), pipeline.clone(), &limits);
         #[cfg(feature = "https")]
         if !web.https_port.is_empty() {
             let tls_config = web.tls_config.clone().ok_or_else(|| io::Error::other("HTTPS ports require a loaded TLS certificate"))?;
-            let https = crate::http_listener::https::start_https_listener(&web.ip, web.https_port.clone(), service_provider, pipeline.clone(), tls_config);
+            let https = crate::http_listener::https::start_https_listener(&web.ip, web.https_port.clone(), service_provider, pipeline.clone(), tls_config, &limits);
             tokio::try_join!(http, https)?;
             return Ok(());
         }
