@@ -1,4 +1,8 @@
-use std::{collections::HashSet, net::IpAddr, sync::Arc};
+use std::{
+    collections::HashSet,
+    net::IpAddr,
+    sync::{Arc, atomic::AtomicUsize},
+};
 
 use crate::{
     ApplicationBuilder,
@@ -82,12 +86,13 @@ impl Application {
         let middleware_pipeline = middleware_builder.build_pipeline(&service_provider).await;
 
         Self::run_bacground_service(hosted_services, &service_provider).await;
-        let http = start_http_listener(&ip, http_port, service_provider.clone(), middleware_pipeline.clone());
+        let open_sockets = Arc::new(AtomicUsize::new(0));
+        let http = start_http_listener(&ip, http_port, service_provider.clone(), middleware_pipeline.clone(), &open_sockets);
         #[cfg(feature = "https")]
         let result = {
             if !https_port.is_empty() {
                 let tls_config = tls_config.expect("HTTPS ports require a loaded TLS certificate");
-                let https = crate::http_listener::https::start_https_listener(&ip, https_port, service_provider, middleware_pipeline, tls_config);
+                let https = crate::http_listener::https::start_https_listener(&ip, https_port, service_provider, middleware_pipeline, tls_config, &open_sockets);
                 tokio::try_join!(http, https).map(|_| ())
             } else {
                 http.await

@@ -9,6 +9,9 @@
 | `http2_keep_alive_timeout` | `u64`, 10 seconds | Time to wait for acknowledgement of a keep-alive ping. |
 | `max_request_body_size` | `usize`, 100 MiB | Default request body limit. A matched route can override it with `#[max_body_size(...)]`. |
 | `max_request_headers_size` | `usize`, 32 KiB | Caps parsed request headers. HTTP/2 also receives this value as its maximum header list size, capped at `u32::MAX`. |
+| `max_socket_connections` | `usize`, 65,536 | Total open sockets across HTTP and HTTPS listeners, including TLS handshakes, idle sockets and upgraded WebSockets. The server closes excess sockets. Zero refuses every socket. |
+| `max_http2_requests_per_socket` | `u32`, 20 | Maximum concurrent HTTP/2 streams per socket. Completing a stream frees capacity. |
+| `max_http_requests_per_socket_idle_timeout` | `u64`, 30 seconds | Maximum TLS handshake time and maximum time without active HTTP requests. Zero disables both timers. HTTP/2 PINGs do not restart the idle timer. |
 
 Before the middleware pipeline runs, ASP.RS checks the request headers, counting the name length, value length and four bytes of overhead per field. An excess returns **431**. A declared `Content-Length` above the effective body limit returns **413**. The incoming body stream also enforces the limit while it is read. [Per-route body limits](./routing.md#request-body-limit-per-route)
 
@@ -26,7 +29,7 @@ builder.configuration.update::<HyperConfig>(|cfg| {
 });
 ```
 
-To bind a file of your choice, call `builder.configuration.add_toml_file("server.toml", true).configure::<HyperConfig>("hyper_server")`. Supply all five fields in the TOML section. If the registered entry has no value, a new connection uses `HyperConfig::default()`. [TOML configuration](./appsettings.md)
+To bind a file of your choice, call `builder.configuration.add_toml_file("server.toml", true).configure::<HyperConfig>("hyper_server")`. Every field in `[hyper_server]` is optional. Each successful load replaces the section and fills omitted fields from `HyperConfig::default()`. An empty section restores all defaults. If the socket limit is lowered, open sockets count toward the new limit until they close. [TOML configuration](./appsettings.md)
 
 ## HTTPS / TLS
 

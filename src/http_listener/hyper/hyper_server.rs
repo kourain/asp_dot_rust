@@ -1,18 +1,23 @@
+use super::connection::ClientSocket;
 use crate::{
     logging::LOGGER,
     middleware::MiddlewareNext,
     services::{configuration::ConfigurationService, routing::RoutingService, service_provider::ServiceProviderScope},
 };
-use std::sync::Arc;
+use std::{
+    sync::{Arc, atomic::AtomicUsize},
+    time::Duration,
+};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 
 pub(crate) async fn serve_listeners<S, F>(
     listeners: Vec<TcpListener>,
     scheme: &str,
     app_service_provider: Arc<ServiceProviderScope>,
     middleware_pipeline: MiddlewareNext,
-    prepare_stream: impl Fn(TcpStream) -> F + Sync,
+    open_sockets: &Arc<AtomicUsize>,
+    prepare_stream: impl Fn(ClientSocket) -> F + Sync,
 ) -> std::io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -34,21 +39,28 @@ where
         async move {
             loop {
                 match listener.accept().await {
-                    Ok((stream, _)) => {
-                        let (client_addr, local_addr) = match (stream.peer_addr(), stream.local_addr()) {
-                            (Ok(c), Ok(l)) => (c, l),
-                            (Err(e), _) | (_, Err(e)) => {
-                                LOGGER::warn(format!("Failed to read socket address, dropping connection: {}", e));
-                                continue;
-                            }
+                    Ok((stream, client_addr)) => {
+                        let hypercfg = hypercfg.capture().unwrap_or_default();
+                        let Ok(local_addr) = stream.local_addr() else {
+                            LOGGER::warn("Failed to read local socket address, dropping connection");
+                            continue;
+                        };
+                        let Some(stream) = ClientSocket::try_open(stream, open_sockets, hypercfg.max_socket_connections) else {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                            continue;
                         };
                         let app_service_provider = app_service_provider.clone();
                         let middleware_pipeline = middleware_pipeline.clone();
                         let routing_service = routing_service.clone();
-                        let hypercfg = hypercfg.capture().unwrap_or_default();
                         let stream = prepare_stream(stream);
                         tokio::spawn(async move {
-                            let stream = match stream.await {
+                            let timeout = Duration::from_secs(hypercfg.max_http_requests_per_socket_idle_timeout);
+                            let prepared = if timeout.is_zero() {
+                                stream.await
+                            } else {
+                                tokio::time::timeout(timeout, stream).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+                            };
+                            let stream = match prepared {
                                 Ok(stream) => stream,
                                 Err(error) => {
                                     LOGGER::warn(format!("TLS handshake failed with {client_addr}: {error}"));

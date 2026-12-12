@@ -34,9 +34,10 @@ pub(super) struct HandleError {
 pub(super) struct HandleError;
 
 impl HandleError {
-    pub(super) async fn run(middleware: MiddlewareNext, mut http_context: HttpContext, head_rx: oneshot::Receiver<ResponseHead>) -> ResponseHead {
+    pub(super) async fn run(middleware: MiddlewareNext, mut http_context: HttpContext, head_rx: oneshot::Receiver<ResponseHead>, request: std::sync::Arc<super::hyper::RequestGuard>) -> ResponseHead {
         let start = std::time::Instant::now();
         let pipeline = async move {
+            let _request = request;
             #[cfg(panic = "unwind")]
             {
                 let request = Self {
