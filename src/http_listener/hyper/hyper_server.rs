@@ -7,6 +7,7 @@ use crate::{
 use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
+use tokio::task::JoinSet;
 
 /// Pause after a failed accept, so an exhausted resource does not spin the loop.
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
@@ -37,8 +38,19 @@ where
         let routing_service = routing_service.clone();
         let hypercfg = hypercfg.clone();
         async move {
+            // Dropping the listener future aborts its connections, so a stopped host closes them.
+            let mut connections = JoinSet::new();
             loop {
-                match listener.accept().await {
+                let accepted = tokio::select! {
+                    accepted = listener.accept() => accepted,
+                    completed = connections.join_next(), if !connections.is_empty() => {
+                        if let Some(Err(error)) = completed {
+                            LOGGER::error(format!("{scheme} connection task failed: {error}"));
+                        }
+                        continue;
+                    }
+                };
+                match accepted {
                     Ok((stream, client_addr)) => {
                         let Ok(local_addr) = stream.local_addr() else {
                             LOGGER::warn("Failed to read local socket address, dropping connection");
@@ -53,7 +65,7 @@ where
                         let routing_service = routing_service.clone();
                         let request_slots = limits.request_slots.clone();
                         let stream = prepare_stream(stream);
-                        tokio::spawn(async move {
+                        connections.spawn(async move {
                             let timeout = Duration::from_secs(hypercfg.max_http_requests_per_socket_idle_timeout);
                             let prepared = if timeout.is_zero() {
                                 stream.await
@@ -67,7 +79,9 @@ where
                                     return;
                                 }
                             };
-                            if let Err(e) = super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots).await {
+                            if let Err(e) =
+                                super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots).await
+                            {
                                 LOGGER::error(format!("Error occurred: {}", e));
                             }
                         });

@@ -337,10 +337,121 @@ async fn startup_fails_loudly_when_a_port_is_taken() {
     let mut builder = ApplicationBuilder::new("Taken");
     builder.with_loopback_ip().with_http_port(18704);
     builder.add_controllers();
-    let result = tokio::spawn(builder.build().run()).await;
+    let mut run = tokio::spawn(builder.build().run());
+    let result = tokio::time::timeout(Duration::from_secs(5), &mut run).await;
+    run.abort();
     drop(taken);
-    let error = result.expect_err("run() should have panicked");
-    assert!(error.is_panic());
+    let error = result.expect("the bind error should stop the app").expect_err("run() should have panicked");
+    let message = error.into_panic().downcast::<String>().expect("expected a hosted-service error");
+    assert!(message.contains("hosted_service::web_application_host_service::WebApplicationHostService:"), "{message}");
+}
+
+#[tokio::test]
+async fn hosted_service_failure_stops_workers_and_http() {
+    use asp_dot_rust::{
+        dependency_injection::Serv,
+        hosted_service::BackGroundService,
+        macros::inject,
+        services::service_provider::ServiceType,
+    };
+    use std::{future::pending, io};
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct Signals {
+        fail: Notify,
+        started: Notify,
+        stopped: Notify,
+    }
+
+    #[inject]
+    impl Signals {
+        fn new() -> Self {
+            Self::default()
+        }
+    }
+
+    struct FailingWorker(Serv<Signals>);
+
+    #[inject]
+    impl FailingWorker {
+        fn new(signals: Serv<Signals>) -> Self {
+            Self(signals)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl BackGroundService for FailingWorker {
+        async fn invoke_async(&mut self) {
+            self.0.fail.notified().await;
+            panic!("worker failed");
+        }
+    }
+
+    struct PendingWorker(Serv<Signals>);
+
+    #[inject]
+    impl PendingWorker {
+        fn new(signals: Serv<Signals>) -> Self {
+            Self(signals)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl BackGroundService for PendingWorker {
+        async fn invoke_async(&mut self) {
+            self.0.started.notify_one();
+            pending().await
+        }
+    }
+
+    impl Drop for PendingWorker {
+        fn drop(&mut self) {
+            self.0.stopped.notify_one();
+        }
+    }
+
+    let port = 18977;
+    let address = ("127.0.0.1", port);
+    let signals = Arc::new(Signals::default());
+    let mut builder = ApplicationBuilder::new("hosted-service-failure");
+    builder.service.add_instance(signals.clone(), ServiceType::Singleton);
+    builder.with_loopback_ip().with_http_port(port).add_hosted_service::<FailingWorker>().add_hosted_service::<PendingWorker>();
+    let mut app = builder.build();
+    // the request never completes, so the accepted connection stays open until the host stops
+    let accepted = Arc::new(Notify::new());
+    let request_seen = accepted.clone();
+    app.Use(async move |_, _| {
+        request_seen.notify_one();
+        pending::<()>().await;
+    });
+    let mut run = tokio::spawn(app.run());
+
+    let result = tokio::time::timeout(Duration::from_secs(5), async {
+        signals.started.notified().await;
+        let mut socket = loop {
+            if let Ok(socket) = TcpStream::connect(address).await {
+                break socket;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        socket.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        accepted.notified().await;
+        signals.fail.notify_one();
+        let error = (&mut run).await.expect_err("the failed worker should stop the app");
+        let message = error.into_panic().downcast::<&str>().expect("expected the original panic payload");
+        assert_eq!(*message, "worker failed");
+        signals.stopped.notified().await;
+        assert!(TcpStream::connect(address).await.is_err(), "the HTTP listener is still open");
+        match socket.read(&mut [0]).await {
+            Ok(0) => {}
+            Err(error) if error.kind() == io::ErrorKind::ConnectionReset => {}
+            result => panic!("the accepted HTTP connection was not closed: {result:?}"),
+        }
+    })
+    .await;
+    run.abort();
+    result.expect("the hosted services and HTTP listener should stop together");
 }
 
 fn limits(max_headers: usize, max_body: usize) -> impl FnOnce(&mut ApplicationBuilder) {

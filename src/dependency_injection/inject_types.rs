@@ -38,7 +38,7 @@ macro_rules! define_service_wrapper {
         }
 
         impl<T> $name<T> {
-            #[doc = concat!("use \n```no_run\n", stringify!($name), "::<T>::downcast(&arc_any).expect(\"Type mismatch when downcasting service\");\n```")]
+            #[doc = concat!("use \n```ignore\n", stringify!($name), "::<T>::downcast(&arc_any).expect(\"Type mismatch when downcasting service\");\n```")]
             pub fn downcast(
                 value: &$name<dyn ::std::any::Any + ::std::marker::Send + ::std::marker::Sync + 'static>,
             ) -> ::std::result::Result<

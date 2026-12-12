@@ -10,7 +10,7 @@
 | `max_request_body_size` | `usize`, 100 MiB | Default request body limit. A matched route can override it with `#[max_body_size(...)]`. |
 | `max_request_headers_size` | `usize`, 32 KiB | Caps parsed request headers. HTTP/2 also receives this value as its maximum header list size, capped at `u32::MAX`. |
 | `max_socket_connections` | `usize`, derived from `ulimit -n` | Total open sockets across HTTP and HTTPS listeners, including TLS handshakes, idle sockets and upgraded WebSockets. The server closes excess sockets immediately. Zero refuses every socket. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. [Default value](#default-socket-limit) |
-| `max_concurrent_requests` | `usize`, 10,000 | Requests processed at the same time across all HTTP and HTTPS listeners, counted until middleware and the response body finish. Excess requests get **503** immediately without queuing and without running middleware. An accepted WebSocket upgrade gives its slot back. Zero refuses every request. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. |
+| `max_concurrent_requests` | `usize`, 1,000,000 | Requests processed at the same time across all HTTP and HTTPS listeners, counted until middleware and the response body finish. Excess requests get **503** immediately without queuing and without running middleware. An accepted WebSocket upgrade gives its slot back. Zero refuses every request. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. |
 | `max_http2_requests_per_socket` | `u32`, 20 | Maximum concurrent HTTP/2 streams per socket. Completing a stream frees capacity. |
 | `max_http_requests_per_socket_idle_timeout` | `u64`, 30 seconds | Maximum TLS handshake time and maximum time without active HTTP requests. Zero disables both timers. HTTP/2 PINGs do not restart the idle timer. |
 
@@ -22,7 +22,7 @@ Before the middleware pipeline runs, ASP.RS checks the request headers, counting
 
 ## Configure the listener
 
-The builder registers `HyperConfig::default()` under the TOML key `hyper_server`. The built-in file policy matches the full path constructed from the executable directory and `\appsettings.toml`. The default watched file is relative to the working directory, so those paths can differ. Use `configuration.update()` for an in-code change that preserves the file binding.
+The builder registers `HyperConfig::default()` under the TOML key `hyper_server`, updated only from the default `appsettings.toml` in the working directory. Use `configuration.update()` for an in-code change, it runs again after every value read from the file.
 
 ```rust
 use asp_dot_rust::{ApplicationBuilder, configuration::HyperConfig};
