@@ -4,19 +4,17 @@ use crate::{
     middleware::MiddlewareNext,
     services::{configuration::ConfigurationService, routing::RoutingService, service_provider::ServiceProviderScope},
 };
-use std::{
-    sync::{Arc, atomic::AtomicUsize},
-    time::Duration,
-};
+use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
+use tokio::sync::Semaphore;
 
 pub(crate) async fn serve_listeners<S, F>(
     listeners: Vec<TcpListener>,
     scheme: &str,
     app_service_provider: Arc<ServiceProviderScope>,
     middleware_pipeline: MiddlewareNext,
-    open_sockets: &Arc<AtomicUsize>,
+    socket_slots: &Arc<Semaphore>,
     prepare_stream: impl Fn(ClientSocket) -> F + Sync,
 ) -> std::io::Result<()>
 where
@@ -40,15 +38,14 @@ where
             loop {
                 match listener.accept().await {
                     Ok((stream, client_addr)) => {
-                        let hypercfg = hypercfg.capture().unwrap_or_default();
                         let Ok(local_addr) = stream.local_addr() else {
                             LOGGER::warn("Failed to read local socket address, dropping connection");
                             continue;
                         };
-                        let Some(stream) = ClientSocket::try_open(stream, open_sockets, hypercfg.max_socket_connections) else {
-                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        let Some(stream) = ClientSocket::try_open(stream, socket_slots) else {
                             continue;
                         };
+                        let hypercfg = hypercfg.capture().unwrap_or_default();
                         let app_service_provider = app_service_provider.clone();
                         let middleware_pipeline = middleware_pipeline.clone();
                         let routing_service = routing_service.clone();

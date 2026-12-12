@@ -13,7 +13,7 @@ pub struct HyperConfig {
     /// How long to wait for an HTTP/2 keep-alive PING to be acknowledged before the connection is considered dead and closed.
     pub http2_keep_alive_timeout: u64,
 
-    /// Maximum open TCP sockets across all HTTP and HTTPS listeners.
+    /// Maximum open TCP sockets across all HTTP and HTTPS listeners. Read once at startup.
     pub max_socket_connections: usize,
     /// Maximum concurrent streams on one HTTP/2 connection.
     pub max_http2_requests_per_socket: u32,

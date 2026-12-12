@@ -1,6 +1,6 @@
 # HyperConfig (HTTP server tuning)
 
-`HyperConfig` controls request limits and connection timers for every HTTP listener. The listener captures the current configuration when it accepts a TCP connection. A successful configuration reload applies to future connections. Requests on an existing connection keep that connection's snapshot.
+`HyperConfig` controls request limits and connection timers for every HTTP listener. The application reads `max_socket_connections` once at startup. All other settings reload for new connections. Requests on an existing connection keep that connection's snapshot.
 
 | Field | Type and default | Effect |
 | ----- | ---------------- | ------ |
@@ -9,7 +9,7 @@
 | `http2_keep_alive_timeout` | `u64`, 10 seconds | Time to wait for acknowledgement of a keep-alive ping. |
 | `max_request_body_size` | `usize`, 100 MiB | Default request body limit. A matched route can override it with `#[max_body_size(...)]`. |
 | `max_request_headers_size` | `usize`, 32 KiB | Caps parsed request headers. HTTP/2 also receives this value as its maximum header list size, capped at `u32::MAX`. |
-| `max_socket_connections` | `usize`, 65,536 | Total open sockets across HTTP and HTTPS listeners, including TLS handshakes, idle sockets and upgraded WebSockets. The server closes excess sockets. Zero refuses every socket. |
+| `max_socket_connections` | `usize`, 65,536 | Total open sockets across HTTP and HTTPS listeners, including TLS handshakes, idle sockets and upgraded WebSockets. The server closes excess sockets immediately. Zero refuses every socket. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. |
 | `max_http2_requests_per_socket` | `u32`, 20 | Maximum concurrent HTTP/2 streams per socket. Completing a stream frees capacity. |
 | `max_http_requests_per_socket_idle_timeout` | `u64`, 30 seconds | Maximum TLS handshake time and maximum time without active HTTP requests. Zero disables both timers. HTTP/2 PINGs do not restart the idle timer. |
 
@@ -29,7 +29,7 @@ builder.configuration.update::<HyperConfig>(|cfg| {
 });
 ```
 
-To bind a file of your choice, call `builder.configuration.add_toml_file("server.toml", true).configure::<HyperConfig>("hyper_server")`. Every field in `[hyper_server]` is optional. Each successful load replaces the section and fills omitted fields from `HyperConfig::default()`. An empty section restores all defaults. If the socket limit is lowered, open sockets count toward the new limit until they close. [TOML configuration](./appsettings.md)
+To bind a file of your choice, call `builder.configuration.add_toml_file("server.toml", true).configure::<HyperConfig>("hyper_server")`. Every field in `[hyper_server]` is optional. Each successful load replaces the section and fills omitted fields from `HyperConfig::default()`. An empty section restores all defaults. Restart the application to apply a new socket limit. [TOML configuration](./appsettings.md)
 
 ## HTTPS / TLS
 

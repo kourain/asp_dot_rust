@@ -1,36 +1,27 @@
 use std::{
     io::{self, IoSlice},
     pin::Pin,
-    sync::{
-        Arc,
-        atomic::{AtomicUsize, Ordering::Relaxed},
-    },
+    sync::Arc,
     task::{Context, Poll},
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
     net::TcpStream,
+    sync::{OwnedSemaphorePermit, Semaphore},
 };
 
 /// Keep the slot until the TCP socket closes, including TLS and upgrades.
 pub(crate) struct ClientSocket {
     stream: TcpStream,
-    open_sockets: Arc<AtomicUsize>,
+    _permit: OwnedSemaphorePermit,
 }
 
 impl ClientSocket {
-    pub(super) fn try_open(stream: TcpStream, open_sockets: &Arc<AtomicUsize>, limit: usize) -> Option<Self> {
-        open_sockets.try_update(Relaxed, Relaxed, |n| (n < limit).then(|| n + 1)).ok()?;
+    pub(super) fn try_open(stream: TcpStream, socket_slots: &Arc<Semaphore>) -> Option<Self> {
         Some(Self {
             stream,
-            open_sockets: open_sockets.clone(),
+            _permit: socket_slots.clone().try_acquire_owned().ok()?,
         })
-    }
-}
-
-impl Drop for ClientSocket {
-    fn drop(&mut self) {
-        self.open_sockets.fetch_sub(1, Relaxed);
     }
 }
 
