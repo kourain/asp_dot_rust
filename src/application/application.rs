@@ -2,8 +2,9 @@ use std::{collections::HashSet, net::IpAddr, sync::Arc};
 
 use crate::{
     ApplicationBuilder,
+    configuration::HyperConfig,
     hosted_service::ApplicationHostedService,
-    http_listener::http::start_http_listener,
+    http_listener::{http::start_http_listener, hyper::ServerLimits},
     logging::LOGGER,
     middleware::app_middlewares::ApplicationMiddlewaresBuilder,
     services::{configuration::ConfigurationService, routing::RoutingServiceBuilder, service_provider::ServiceProviderScope},
@@ -82,12 +83,14 @@ impl Application {
         let middleware_pipeline = middleware_builder.build_pipeline(&service_provider).await;
 
         Self::run_bacground_service(hosted_services, &service_provider).await;
-        let http = start_http_listener(&ip, http_port, service_provider.clone(), middleware_pipeline.clone());
+        let configuration = service_provider.get_service::<ConfigurationService>().await;
+        let limits = ServerLimits::new(&configuration.get::<HyperConfig>().capture().unwrap_or_default());
+        let http = start_http_listener(&ip, http_port, service_provider.clone(), middleware_pipeline.clone(), &limits);
         #[cfg(feature = "https")]
         let result = {
             if !https_port.is_empty() {
                 let tls_config = tls_config.expect("HTTPS ports require a loaded TLS certificate");
-                let https = crate::http_listener::https::start_https_listener(&ip, https_port, service_provider, middleware_pipeline, tls_config);
+                let https = crate::http_listener::https::start_https_listener(&ip, https_port, service_provider, middleware_pipeline, tls_config, &limits);
                 tokio::try_join!(http, https).map(|_| ())
             } else {
                 http.await

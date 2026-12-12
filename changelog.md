@@ -5,6 +5,32 @@
 - Controller injection now takes `HttpContext` directly. `HttpContextRef` is a deprecated type alias, so existing controller constructors can migrate by renaming the type. [Routing guide](docs/routing.md)
 - `HttpContext` is a reference-counted handle. Cloning it shares the current request state. Request and response fields remain accessible through dereferencing.
 
+### 0.3.2 New
+
+- `HyperConfig.max_socket_connections` limits open sockets across all HTTP and HTTPS listeners.
+- `HyperConfig.max_concurrent_requests` limits requests processed at the same time and answers **503** to the excess.
+- `HyperConfig.max_http2_requests_per_socket` limits concurrent streams on one HTTP/2 connection.
+- `HyperConfig.max_http_requests_per_socket_idle_timeout` closes connections without active requests. [Server limits](docs/hyper_server.md)
+
+### 0.3.2 Fix
+
+- A failing `accept`, such as when file descriptors run out, no longer spins the listener loop.
+
+### 0.3.2 Change
+
+| Old | New | Note |
+| ---- | ----- | ----- |
+| 200 HTTP/2 streams per connection (hyper default) | 20 | `max_http2_requests_per_socket` |
+| No idle connection timeout | 30 seconds | `max_http_requests_per_socket_idle_timeout` |
+| No socket or request limit | Sockets from `ulimit -n` (up to 65,536) and 10,000 requests | Set larger values if needed |
+| Every `HyperConfig` TOML field required | Omitted fields use defaults | |
+
+### 0.3.2 Breaking Change
+
+| Old | New | Note |
+| ---- | ----- | ----- |
+| `HyperConfig` struct literal with five fields | Four new fields | Add `..Default::default()` |
+
 ## 0.3.1
 
 ### 0.3.1 New

@@ -1,6 +1,7 @@
 mod socket;
 
 use crate::http_context::{HttpContext, HttpRequest, HttpResponse};
+use crate::http_listener::hyper::RequestSlot;
 use crate::services::configuration::ConfigurationService;
 use crate::{Application, configuration::WebSocketOptions, dependency_injection::CfgRequire, middleware::MiddlewareNext};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
@@ -73,6 +74,7 @@ struct PendingUpgrade {
     on_upgrade: OnUpgrade,
     // HTTP/2 extended CONNECT does not use Sec-WebSocket-Accept.
     accept_key: Option<HeaderValue>,
+    request_slot: Option<RequestSlot>,
 }
 
 pub const WEB_SOCKET_MANAGER_CONTEXT_KEY: &str = "web_socket_manager";
@@ -117,7 +119,7 @@ impl WebSocketManager {
         };
         let on_upgrade = req.extensions.remove::<OnUpgrade>()?;
         Some(Self {
-            pending: Some(PendingUpgrade { on_upgrade, accept_key }),
+            pending: Some(PendingUpgrade { on_upgrade, accept_key, request_slot: req.extensions.get::<RequestSlot>().cloned() }),
             options: options.clone(),
             active_socket: None,
         })
@@ -204,9 +206,13 @@ impl WebSocketManager {
             timeout: context.keep_alive_timeout.or(options.keep_alive_timeout).filter(|timeout| !timeout.is_zero()),
         };
         let config = WebSocketConfig::default().max_message_size(options.max_message_size).max_frame_size(options.max_frame_size);
-        let PendingUpgrade { on_upgrade, accept_key } = pending.take().ok_or_else(|| io::Error::other("WebSocket upgrade already consumed"))?;
+        let PendingUpgrade { on_upgrade, accept_key, request_slot } = pending.take().ok_or_else(|| io::Error::other("WebSocket upgrade already consumed"))?;
         Self::commit_handshake(response, protocol, accept_key)?;
         let transport = on_upgrade.await.map_err(io::Error::other)?;
+        // An upgraded socket is bounded by the socket and stream limits, not by the request limit.
+        if let Some(slot) = request_slot {
+            slot.release();
+        }
         let (socket, abort_handle) = WebSocket::new(transport, keep_alive, config, options.close_timeout).await;
         *active_socket = Some(abort_handle);
         Ok(socket)
