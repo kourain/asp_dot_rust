@@ -9,7 +9,7 @@
 - Inject `CfgRequire<WebHostConfig>` to read the application name, run ID, bind addresses and HTTP/HTTPS ports. [Configuration guide](docs/appsettings.md)
 - `ASP_DOT_RUST_ENVIRONMENT` selects `Development`, `Staging` or `Production` case-insensitively. An unset variable defaults to `Development`. An invalid value stops startup. Inject `CfgRequire<Environment>` to read the [environment](docs/appsettings.md#environment).
 - `HttpContext::get_endpoint()` and `HttpRequest::get_endpoint()` expose the matched endpoint and its metadata. `HttpRequest::route_values()` and `query_values()` expose route and query parameters. [Routing guide](docs/routing.md)
-- `BufferStream` supports partial reads and replay. Call `request.enable_buffering()` before the first read you want to replay, then `request.seek_body(0)` to read the cached bytes again. Body binders still rewind the stream for the action.
+- `BufferStream` supports [partial reads and replay](docs/model_binding.md#body-buffering-multiple-reads). `request.body.read_exact(n).await` reads across HTTP frames even with buffering disabled. It returns `UnexpectedEof` if the body ends early. To replay bytes, call `request.enable_buffering()` before reading and `request.seek_body(0)` afterward. Body binders still rewind the stream for the action.
 
 ### 0.3.2 Fix
 
@@ -18,6 +18,11 @@
 - The default `appsettings.toml` now resolves relative to the working directory on every platform. The built-in `hyper_server` binding follows the same file.
 - Static file middleware checks decoded paths for filesystem roots, drive prefixes and remaining traversal segments before joining them to the document root.
 - Request panic reports filter additional Rust runtime and framework frames from backtraces.
+- [Body and form binders](docs/model_binding.md#errors) return HTTP 413 when an upload exceeds the body limit during reading, including chunked uploads. Other read failures still return 400.
+- [TOML reloads](docs/appsettings.md#hot-reload) preserve registration order. Editing a lower-priority file no longer overrides a section supplied by a later file.
+- `MemoryCacheService::get_or_update` runs the factory outside the cache lock, so the factory can access the cache. Concurrent misses can run several factories. An unexpired value inserted in the meantime takes precedence.
+- Before headers are sent, [request panic handling](docs/stream_response.md#rules) clears stale response headers and sets `Cache-Control: no-store` on the 500 response.
+- [WebSocket heartbeats](docs/web_sockets.md) pause while the receive queue is full, preventing false Pong timeouts when a handler reads slowly.
 
 ### 0.3.2 Change
 
@@ -29,6 +34,7 @@
 | No idle connection timeout | 30 seconds by default | Streaming responses keep the connection active. HTTP/2 PINGs do not reset the timer. Set `0` to disable both the idle and TLS handshake timers. |
 | All fields in `[hyper_server]` were required | Omitted fields use `HyperConfig::default()` | An empty section restores all defaults. |
 | `Application::run()` loaded TOML files | `ApplicationBuilder::build()` loads them in registration order | For file-backed entries, `update::<T>()` callbacks run again after each successful load or reload, in registration order. |
+| Full static file responses were buffered regardless of size | Files larger than 64 KiB stream in chunks of up to 64 KiB | [Buffered compression](docs/compression.md#behavior) still applies to eligible full responses up to 64 KiB. |
 | Background services ran independently of the web server | The web server runs as a [hosted service](docs/dependency_injection.md#hosted-services) | A hosted-service panic stops the other services, closes the listeners and aborts their connection tasks. |
 | Controllers received `HttpContextRef` | Controller constructors and derived controllers accept `HttpContext` directly with [asp_dot_rust_macros 0.3.1](asp_dot_rust_macros/changelog.md#031) | `HttpContextRef` remains a deprecated alias. Clones share request state. While one handle holds a mutable borrow, avoid accessing the context through another handle. [Controller injection](docs/dependency_injection.md) |
 
@@ -45,6 +51,8 @@
 | `ResolvedRoute.router_info`, `path_params` and `query_params` | `route_info`, `route_values` and `query_values` | Each `DecodableValue<String>` exposes `value` and `is_decoded`. Failed decoding preserves the raw text. |
 | `RequestBody` and `request.buffered_body()` | `BufferStream<Limited<Incoming>>` and `request.body.buffered()` | The buffer contains the bytes cached so far. `body.seek()` now takes `std::io::SeekFrom`. |
 | `request.enable_buffering().await` read the entire body | `request.enable_buffering()` enables caching from the current position | Remove `.await` and handle errors when reading the body. |
+| Body size errors used `BindError::BodyRead` | `BindError::PayloadTooLarge` | Add a case to exhaustive matches on `BindError`. The new variant maps to HTTP 413. |
+| CORS accepted `"*"` with credentials enabled | The middleware rejects that combination when the pipeline is built | [List explicit origins](docs/middleware.md#cors-with-credentials) or disable credentials. |
 | `HttpRequest.keep_alive` | Field removed | Hyper manages connection reuse. |
 
 ## 0.3.1

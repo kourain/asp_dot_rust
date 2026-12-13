@@ -128,14 +128,4 @@ impl ConfigurationServiceBuilder {
     pub fn build(self) -> ConfigurationService {
         ConfigurationService::from_entries(self._inner, self._toml_file_path)
     }
-
-    #[cfg(test)]
-    pub(super) fn watched_files_for_test(&self) -> Vec<PathBuf> {
-        self._toml_file_path.iter().filter(|(_, watch)| *watch).map(|(path, _)| path.clone()).collect()
-    }
-
-    #[cfg(test)]
-    pub(super) fn allow_file_for_test<T: 'static>(&self, full_path_file: &str) -> bool {
-        self._inner.get(&TypeId::of::<T>()).is_some_and(|entry| entry.allows_file(full_path_file))
-    }
 }

@@ -53,4 +53,5 @@ pub async fn stream(&mut self) -> impl ActionResult {
 - A streaming response keeps its [request slot](./hyper_server.md) until both the middleware and response body finish. The connection stays active while the response is in progress.
 - When `use_request_timeout()` is enabled, a timeout returns HTTP 408 before the headers are sent and breaks the stream afterward.
 - With `panic = "unwind"`, a panic returns HTTP 500 before the headers are sent and breaks the stream afterward. With `panic = "abort"`, a panic terminates the process.
+- Before the response starts, both the timeout and panic handlers replace the buffered body with a plain-text error and set `Cache-Control: no-store`. They remove stale headers such as `Content-Encoding`, `Content-Range`, `ETag` and `Location`.
 - `http_context.abort()` breaks the stream by hand. It does nothing before the first write.

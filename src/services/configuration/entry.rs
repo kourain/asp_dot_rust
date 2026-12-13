@@ -145,11 +145,6 @@ impl CfgEntry {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn allows_file(&self, full_path_file: &str) -> bool {
-        self.allow_file.is_allow(full_path_file)
-    }
-
     #[track_caller]
     pub fn downcast<T>(&self) -> CfgReload<T>
     where

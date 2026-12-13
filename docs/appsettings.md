@@ -120,14 +120,14 @@ impl RateLimiterService {
 
 ## Hot reload
 
-Every `add_toml_file(path, true)` file is watched by `ConfigurationWatcherBackgroundService`, which `ApplicationBuilder::build()` adds to the application. When a file changes it is read again and every entry that is allowed to follow it is updated.
+`ConfigurationWatcherBackgroundService` watches files registered with `add_toml_file(path, true)`. It reads only the changed files in each batch, in registration order.
+
+**The last registered file that successfully supplied a section takes priority.** This applies at startup and on reload. For example, if you register `base.toml` followed by `local.toml` and both supply `[mail]`, changing `base.toml` alone leaves the local mail settings in place. If `local.toml` later loses that section or contains an invalid value, the service keeps the last valid local settings and their priority.
 
 - The folder of each file is watched, so a file replaced by an editor (write a temp file, then rename) or created later is still seen. Events are collected for 2 seconds before the reload.
 - A file added with `watch_file_change = false` is read by `build()` only.
 - `configure_entry::<T>(key, policy)` controls which files can supply the value. `AllowedAll` accepts every registered file, `AllowedFileNames(vec!["appsettings.toml"])` matches a path suffix, `AllowedFullPaths(Vec<PathBuf>)` matches exact paths, and `AllowedRegexPattern(regex)` tests the full path.
 - `NotAllowed` permits matching keys from files when the builder is consumed. Watcher updates skip that entry.
-- A section that is not in the file keeps the current value. A file that cannot be read or parsed, or a section that does not match `T`, is logged and the current values are kept.
-- `build()` applies files in registration order. The last successfully applied value wins. The watcher processes only changed files. If several change in the same batch, their processing order is unspecified.
 - An entry made by `insert::<T>()` is never changed by a file.
 
 ## Missing files and sections

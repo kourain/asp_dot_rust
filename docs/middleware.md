@@ -82,13 +82,30 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | --- | --- | --- |
 | `use_compression()` | Compresses eligible buffered responses after the inner middleware returns. | Optional `CompressionConfiguration`. [Compression](./compression.md) |
 | `use_web_sockets()` | Lets mapped endpoints, middleware and controllers accept HTTP/1.1 and HTTP/2 WebSockets. | Enable `websocket`. Pass options directly with `use_web_sockets_with_options(options)`, or configure defaults with `builder.configuration.add_web_sockets(\|options\| { ... })`. [Echo endpoint example](./web_sockets.md) |
-| `use_cors()` | Applies the origin policy and answers allowed preflight requests. | Register `CorsConfiguration`. An empty entry uses its default. |
+| `use_cors()` | Applies the origin policy and answers allowed preflight requests. | Register `CorsConfiguration`. An empty entry uses its default. [CORS with credentials](#cors-with-credentials) |
 | `use_rate_limit()` | Counts requests per client socket IP and returns 429 when the limit is exceeded. | Requires a populated `RateLimitConfiguration`. |
 | `use_request_timeout()` | Limits the time spent in the inner pipeline. On timeout it returns 408 or aborts a response that has already started. | Requires a populated `RequestTimeoutConfiguration`. |
 | `use_static_files()` | GET serves a full file or one byte range. HEAD returns the full file headers without a body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
 | `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. | Enable `basic_auth`. |
 | `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Enable `jwt_auth` and supply `JwtAuthConfiguration`. |
 | `use_swagger()` | Serves the UI and generated API document. | Call `builder.add_swagger_gen()` before `build()` to register `OpenApiService`. [Swagger endpoints](./swagger.md#endpoints) |
+
+### CORS with credentials
+
+The default policy allows any origin and disables credentials. For credentialed requests, list each allowed origin explicitly. The middleware panics during pipeline construction if `allow_credentials` is true and `allowed_origins` contains `"*"`.
+
+```rust
+use asp_dot_rust::{ApplicationBuilder, configuration::CorsConfiguration};
+
+let mut builder = ApplicationBuilder::new("Api");
+builder.configuration.insert::<CorsConfiguration>(|cors| {
+    cors.allow_origin("https://app.example.com").allow_credentials();
+});
+let mut app = builder.build();
+app.use_cors();
+```
+
+`allow_origin()` replaces the default wildcard with the first explicit origin. Call it again for each additional origin. Calling `allow_any_origin()` restores the wildcard and disables credentials.
 
 ### Static file ranges
 

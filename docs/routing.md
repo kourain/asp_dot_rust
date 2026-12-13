@@ -263,8 +263,8 @@ impl FilesController {
 
 - `#[max_body_size(5)]` reads `5` as a `usize`. For the long form, use `#[attr(max_body_size = 5usize)]`. Both the long form and `ActionRoute::with_attribute` preserve the value's type. If the value has another type, the listener uses `HyperConfig::max_request_body_size`.
 - The listener selects the effective limit before constructing `HttpRequest` and passes it to the body stream. On a matched route, `endpoint.metadata.get::<usize>("max_body_size")` exposes an explicit override. The effective limit is not stored as a public request field.
-- A declared `Content-Length` over the limit is refused with 413, the body is not read.
-- `http_context.request.body` is a `BufferStream<Limited<Incoming>>`. Reading more than the limit fails with `LengthLimitError`. Call `request.enable_buffering()` before reading and `request.seek_body(0)` to replay the cached bytes. See [body buffering](./model_binding.md#body-buffering-multiple-reads).
+- The listener rejects a declared `Content-Length` over the limit with HTTP 413 before middleware runs. If a [body binder](./model_binding.md#errors) detects the excess while reading a chunked upload, it also returns 413.
+- When reading `request.body` directly, handle the read error yourself. The underlying error is `http_body_util::LengthLimitError`. With [buffering](./model_binding.md#body-buffering-multiple-reads) enabled, follow `Error::source()` to inspect it.
 - An unknown path or method uses the default limit.
 
 ## Known limitations
