@@ -13,6 +13,8 @@ pub async fn index(&mut self) -> impl ActionResult {
 }
 ```
 
+An action returning `impl ActionResult` should own its result data. To borrow from a controller, use a shared receiver and declare the borrow explicitly, for example `fn label(&self) -> Box<dyn ActionResult + '_>`. The framework writes that result while the controller is alive. An action taking `&mut self` can return owned data or write directly to the response.
+
 ## Streamed response
 
 Call `write_async` on `http_context.response`. It takes anything that is `AsRef<[u8]>` (`&[u8]`, `&str`, `Vec<u8>`, `String`). `write_bytes_async` takes `Vec<u8>`, `String`, `&'static str` or `Bytes` without copying.

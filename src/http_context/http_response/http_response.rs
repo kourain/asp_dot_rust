@@ -58,6 +58,26 @@ fn status_forbids_body(status: StatusCode) -> bool {
 }
 
 impl HttpResponse {
+    /// A shared action can inspect the current response while its result
+    /// writes through the original transport. The router restores it on drop.
+    #[cfg(feature = "controller")]
+    pub(crate) fn take_writer(&mut self) -> Self {
+        let view = Self {
+            status_code: self.status_code,
+            headers: self.headers.clone(),
+            body: self.body.clone(),
+            written_phase: self.written_phase,
+            is_head_request: self.is_head_request,
+            head_tx: None,
+            pending_body: None,
+            body_tx: None,
+            committed_status: self.committed_status,
+            #[cfg(feature = "websocket")]
+            upgrade_committed: self.upgrade_committed.clone(),
+        };
+        std::mem::replace(self, view)
+    }
+
     pub(crate) fn reset_error(&mut self, status: StatusCode) {
         use http::header;
         self.status_code = status;

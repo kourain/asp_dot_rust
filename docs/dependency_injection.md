@@ -215,6 +215,10 @@ impl HomeController {
 Without `fn new`, `#[controller_inject]` leaves construction to a derive
 or a manual `DependencyInjectableController` implementation.
 
+The router transfers the request guard to the controller's owned `HttpContext`. The controller needs no lifetime parameter or explicit lock. Dropping that context returns the guard directly to the router, even during cancellation or panic unwinding. Keep the active handle in the controller. Moving it into a background task delays its return and prevents the pipeline from accessing the request.
+
+`HttpContext::clone()` creates an inactive handle. Calling `try_acquire()` on it returns `false` while the router or controller holds the guard. Reading or writing through an inactive handle panics. Pass references to helpers and copy the specific values a background task needs.
+
 Use the derive to inject fields directly from the request scope:
 
 ```rust

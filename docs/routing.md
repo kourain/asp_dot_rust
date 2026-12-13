@@ -20,9 +20,9 @@ When upgrading to `asp_dot_rust` 0.3.2, check that `Cargo.lock` selects [`asp_do
 Controller constructors receive an owned `HttpContext` handle. Existing
 constructors can still use the deprecated `HttpContextRef` alias. When passing
 the context to a helper, borrow it as `&HttpContext` for reads or
-`&mut HttpContext` for mutation. Cloning a handle shares the request state.
-Access through cloned handles must be coordinated so that mutable borrows
-never overlap with other borrows of that state.
+`&mut HttpContext` for mutation. The controller holds exclusive access until
+its context drops. Middleware then regains access, including when a timeout
+cancels the action or a panic unwinds the controller. See [controller ownership](./dependency_injection.md#injecting-into-a-controller).
 
 ```rust
 use asp_dot_rust::{

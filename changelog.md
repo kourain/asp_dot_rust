@@ -36,7 +36,7 @@
 | `Application::run()` loaded TOML files | `ApplicationBuilder::build()` loads them in registration order | For file-backed entries, `update::<T>()` callbacks run again after each successful load or reload, in registration order. |
 | Full static file responses were buffered regardless of size | Files larger than 64 KiB stream in chunks of up to 64 KiB | [Buffered compression](docs/compression.md#behavior) still applies to eligible full responses up to 64 KiB. |
 | Background services ran independently of the web server | The web server runs as a [hosted service](docs/dependency_injection.md#hosted-services) | A hosted-service panic stops the other services, closes the listeners and aborts their connection tasks. |
-| Controllers received `HttpContextRef` | Controller constructors and derived controllers accept `HttpContext` directly with [asp_dot_rust_macros 0.3.1](asp_dot_rust_macros/changelog.md#031) | `HttpContextRef` remains a deprecated alias. Clones share request state. While one handle holds a mutable borrow, avoid accessing the context through another handle. [Controller injection](docs/dependency_injection.md) |
+| Controllers received `HttpContextRef` | Controller constructors and derived controllers accept `HttpContext` directly with [asp_dot_rust_macros 0.3.1](asp_dot_rust_macros/changelog.md#031) | `HttpContextRef` remains a deprecated alias. The router transfers exclusive access to the controller and recovers it when the context drops. [Controller injection](docs/dependency_injection.md) |
 
 ### 0.3.2 Breaking Change
 
@@ -53,6 +53,8 @@
 | `request.enable_buffering().await` read the entire body | `request.enable_buffering()` enables caching from the current position | Remove `.await` and handle errors when reading the body. |
 | Body size errors used `BindError::BodyRead` | `BindError::PayloadTooLarge` | Add a case to exhaustive matches on `BindError`. The new variant maps to HTTP 413. |
 | CORS accepted `"*"` with credentials enabled | The middleware rejects that combination when the pipeline is built | [List explicit origins](docs/middleware.md#cors-with-credentials) or disable credentials. |
+| Cloned `HttpContext` handles could directly access the same state | Clones start inactive | Use references in helpers. Call `try_acquire()` before accessing a clone. |
+| Manual `Controller::routing` returned a potentially borrowed result | Return `Result<Option<Box<dyn ActionResult>>, RoutingError>` | Return `Some(result)` for an owned result or `None` after writing it. [Borrowed action results](docs/stream_response.md#complete-response) require an explicit lifetime on a shared receiver's result. |
 | `HttpRequest.keep_alive` | Field removed | Hyper manages connection reuse. |
 
 ## 0.3.1

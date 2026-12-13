@@ -1,7 +1,10 @@
 #[cfg(feature = "controller")]
-use crate::{controller::{BindError, RoutingError}, http_context::content_type_media, logging::LOGGER};
+use crate::{
+    controller::{BindError, RoutingError},
+    http_context::content_type_media,
+};
 #[cfg(feature = "controller")]
-use http::{HeaderMap, Method};
+use http::Method;
 use http::{StatusCode, header::ALLOW};
 
 use crate::{
@@ -48,34 +51,15 @@ impl Middleware for RoutingMiddleware {
                         }
 
                         let action_name = route.action_name;
-                        let mut controller = activator_async(http_context.clone()).await;
-                        match controller.routing(action_name).await {
-                            Ok(result) => {
-                                if http_context.response.has_finished() {
-                                    return;
-                                }
-                                if !http_context.response.has_started() {
-                                    let status_code = result.status_code();
-                                    let mut headers = HeaderMap::new();
-                                    result.write_header(&mut headers);
-                                    let response = &mut http_context.response;
-                                    response.status_code = status_code;
-                                    response.headers.extend(headers);
-                                }
+                        let result = {
+                            let mut controller = activator_async(http_context.transfer_to_controller()).await;
+                            controller.routing(action_name).await
+                        };
+                        match result {
+                            Ok(None) => return,
+                            Ok(Some(result)) => {
                                 let context: &mut crate::http_context::HttpContextValue = http_context;
-                                let response = &mut context.response;
-                                response.body.clear();
-                                let written = result.write_body_async(&context.request.headers, response).await;
-                                drop(result);
-                                if let Err(error) = written {
-                                    LOGGER::debug(format!("Action result body not fully written: {error}"));
-                                    if response.has_started() {
-                                        response.abort();
-                                    } else {
-                                        set_status_response(response, StatusCode::INTERNAL_SERVER_ERROR);
-                                    }
-                                }
-                                response.set_buffered_content_length();
+                                crate::controller::write_result(&context.request.headers, &mut context.response, result).await;
                             }
                             Err(RoutingError::Bind(error)) => {
                                 let response = &mut http_context.response;
