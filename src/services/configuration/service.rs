@@ -20,8 +20,8 @@ impl ConfigurationService {
             _inner: entries,
             _toml_file_path: files,
         };
-        for (path, _) in &service._toml_file_path {
-            service.apply_toml_file(path, std::fs::read_to_string(path), true);
+        for (priority, (path, _)) in service._toml_file_path.iter().enumerate() {
+            service.apply_toml_file(priority, path, std::fs::read_to_string(path), true);
         }
         service
     }
@@ -65,20 +65,20 @@ impl ConfigurationService {
     }
 
     pub(crate) async fn reload_toml_file_paths(&self, file_paths: HashSet<PathBuf>) {
-        for file_path in file_paths {
-            if let Some((_, true)) = self._toml_file_path.iter().find(|(path, _)| path == &file_path) {
-                self.apply_toml_file(&file_path, tokio::fs::read_to_string(&file_path).await, false);
+        for (priority, (path, watch)) in self._toml_file_path.iter().enumerate() {
+            if *watch && file_paths.contains(path) {
+                self.apply_toml_file(priority, path, tokio::fs::read_to_string(path).await, false);
             }
         }
     }
 
     /// a file that cannot be read or parsed is skipped, the current values are kept
-    fn apply_toml_file(&self, file_path: &Path, content: std::io::Result<String>, is_firsttime: bool) {
+    fn apply_toml_file(&self, priority: usize, file_path: &Path, content: std::io::Result<String>, is_firsttime: bool) {
         match content {
             Ok(toml_content) => match toml::from_str::<toml::Value>(&toml_content) {
                 Ok(toml_value) => {
                     for entry in self._inner.values() {
-                        entry.update_from_toml(&toml_value, file_path.to_str().unwrap_or_default(), is_firsttime);
+                        entry.update_from_toml(priority, &toml_value, file_path.to_str().unwrap_or_default(), is_firsttime);
                     }
                 }
                 Err(e) => LOGGER::error(format!("Skipped {}: failed to parse ({})", file_path.display(), e)),

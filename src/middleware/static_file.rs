@@ -10,6 +10,8 @@ pub struct StaticFileMiddleware {
     static_dir_path: std::path::PathBuf,
 }
 
+const FILE_CHUNK_SIZE: u64 = 64 * 1024;
+
 enum FileRange {
     Full,
     Partial { start: u64, end: u64 },
@@ -64,14 +66,10 @@ fn requested_range(headers: &HeaderMap, len: u64) -> FileRange {
     FileRange::Partial { start, end: end.min(len - 1) }
 }
 
-async fn send_range(file: &mut File, response: &mut HttpResponse, start: u64, end: u64, file_len: u64) -> io::Result<()> {
-    file.seek(io::SeekFrom::Start(start)).await?;
-    let length = end - start + 1;
+async fn send_file(file: &mut File, response: &mut HttpResponse, length: u64) -> io::Result<()> {
     let mut reader = file.take(length);
-    let mut buffer = vec![0; length.min(64 * 1024) as usize];
-    response.status_code = StatusCode::PARTIAL_CONTENT;
+    let mut buffer = vec![0; length.min(FILE_CHUNK_SIZE) as usize];
     response.headers.insert_val(header::CONTENT_LENGTH, length);
-    response.headers.insert_val(header::CONTENT_RANGE, format!("bytes {start}-{end}/{file_len}"));
     while reader.limit() > 0 {
         let count = reader.read(&mut buffer).await?;
         if count == 0 {
@@ -86,11 +84,19 @@ async fn serve_get(path: &Path, headers: &HeaderMap, response: &mut HttpResponse
     let mut file = File::open(path).await?;
     let file_len = file.metadata().await?.len();
     match requested_range(headers, file_len) {
-        FileRange::Full => {
-            file.read_to_end(&mut response.body).await?;
+        // Keep small responses available to buffered middleware such as compression.
+        FileRange::Full if file_len <= FILE_CHUNK_SIZE => {
+            response.body.resize(file_len as usize, 0);
+            file.read_exact(&mut response.body).await?;
             response.headers.set_content_length(response.body.len());
         }
-        FileRange::Partial { start, end } => send_range(&mut file, response, start, end, file_len).await?,
+        FileRange::Full => send_file(&mut file, response, file_len).await?,
+        FileRange::Partial { start, end } => {
+            file.seek(io::SeekFrom::Start(start)).await?;
+            response.status_code = StatusCode::PARTIAL_CONTENT;
+            response.headers.insert_val(header::CONTENT_RANGE, format!("bytes {start}-{end}/{file_len}"));
+            send_file(&mut file, response, end - start + 1).await?;
+        }
         FileRange::Unsatisfiable => {
             response.status_code = StatusCode::RANGE_NOT_SATISFIABLE;
             response.headers.insert_val(header::CONTENT_RANGE, format!("bytes */{file_len}"));

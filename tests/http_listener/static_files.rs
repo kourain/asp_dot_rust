@@ -66,6 +66,11 @@ async fn static_files_serve_single_byte_ranges_and_forward_other_methods() {
     assert_eq!(body_of(&response), &large[7..70010]);
     assert!(header_of(&response, "content-encoding").is_none());
 
+    let full = raw_request(port, "GET", "/large.txt", "").await;
+    assert_eq!(status_of(&full), 200);
+    assert_eq!(body_of(&full), large);
+    assert_eq!(header_of(&full, "content-length"), Some(large.len().to_string()));
+
     let head = raw_request(port, "HEAD", "/sample.txt", "Range: bytes=2-5\r\n").await;
     assert_eq!(status_of(&head), 200);
     assert_eq!(header_of(&head, "content-length").as_deref(), Some("10"));

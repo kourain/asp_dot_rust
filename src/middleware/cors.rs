@@ -16,10 +16,12 @@ pub struct CorsMiddleware {
 #[middleware]
 impl CorsMiddleware {
     pub fn new(next: MiddlewareNext, routing_service: Serv<crate::services::routing::RoutingService>, configuration: CfgOption<CorsConfiguration>) -> Self {
+        let configuration = configuration.unwrap_or_default();
+        assert!(!(configuration.allow_credentials && configuration.allowed_origins.contains("*")), "CORS credentials require explicit allowed origins");
         Self {
             next,
             routing_service,
-            configuration: configuration.unwrap_or_default(),
+            configuration,
         }
     }
     pub async fn invoke_async(&self, http_context: &mut HttpContext) {

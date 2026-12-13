@@ -53,7 +53,7 @@ pub struct CfgEntry {
     /// an `EntryValue<T>` of the type the entry was made for
     value: ArcAny,
     type_name: &'static str,
-    updator: Option<Box<dyn Fn(&toml::Value, &[PostConfigure]) + Send + Sync>>,
+    updator: Option<Box<dyn Fn(usize, &toml::Value, &[PostConfigure]) + Send + Sync>>,
     allow_file: CfgEntryAllowReloadFile,
     post_configures: Vec<PostConfigure>,
 }
@@ -65,21 +65,28 @@ impl CfgEntry {
         T: DeserializeOwned + Send + Sync + 'static,
     {
         let target = default_value.clone();
-        let updator = Box::new(move |toml_value: &toml::Value, post_configures: &[PostConfigure]| {
+        // Missing or invalid sections retain the last successful value and its priority.
+        let winning_file = std::sync::Mutex::new(None);
+        let updator = Box::new(move |priority: usize, toml_value: &toml::Value, post_configures: &[PostConfigure]| {
             // a section that is not in this file keeps the current value
             let Some(section) = toml_value.get(toml_key) else {
                 return;
             };
+            let mut winner = winning_file.lock().unwrap();
+            if winner.is_some_and(|index| index > priority) {
+                return;
+            }
             match section.clone().try_into::<T>() {
                 Ok(mut new_value) => {
                     for post_configure in post_configures {
                         post_configure(&mut new_value);
                     }
+                    *winner = Some(priority);
                     target.store(Some(Arc::new(new_value)));
                 }
                 Err(e) => LOGGER::warn(format!("Failed to parse [{}] as {}: {}", toml_key, std::any::type_name::<T>(), e)),
             }
-        }) as Box<dyn Fn(&toml::Value, &[PostConfigure]) + Send + Sync>;
+        }) as Box<dyn Fn(usize, &toml::Value, &[PostConfigure]) + Send + Sync>;
         Self {
             value: default_value as ArcAny,
             type_name: std::any::type_name::<T>(),
@@ -130,11 +137,11 @@ impl CfgEntry {
         }));
     }
 
-    pub(crate) fn update_from_toml(&self, toml_value: &toml::Value, full_path_file: &str, is_first_time: bool) {
+    pub(crate) fn update_from_toml(&self, priority: usize, toml_value: &toml::Value, full_path_file: &str, is_first_time: bool) {
         if let Some(updatetor) = &self.updator
             && (self.allow_file.is_allow(full_path_file) || (is_first_time && self.allow_file.is_not_allowed()))
         {
-            updatetor(toml_value, &self.post_configures);
+            updatetor(priority, toml_value, &self.post_configures);
         }
     }
 

@@ -58,6 +58,34 @@ fn status_forbids_body(status: StatusCode) -> bool {
 }
 
 impl HttpResponse {
+    pub(crate) fn reset_error(&mut self, status: StatusCode) {
+        use http::header;
+        self.status_code = status;
+        self.body = status.canonical_reason().unwrap_or_default().as_bytes().to_vec();
+        for name in [
+            header::CONTENT_ENCODING,
+            header::CONTENT_LENGTH,
+            header::CONTENT_RANGE,
+            header::CONTENT_DISPOSITION,
+            header::CONTENT_LANGUAGE,
+            header::CONTENT_LOCATION,
+            header::ETAG,
+            header::LAST_MODIFIED,
+            header::ACCEPT_RANGES,
+            header::TRANSFER_ENCODING,
+            header::TRAILER,
+            header::LOCATION,
+            header::EXPIRES,
+        ] {
+            self.headers.remove(name);
+        }
+        for name in ["content-digest", "repr-digest", "digest", "content-md5"] {
+            self.headers.remove(name);
+        }
+        self.headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+        self.headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+
     /// Creates the response and the receiver of its head, the receiver gets the head when the first byte is written or the response ends.
     pub(crate) fn new_streaming(method: &http::Method) -> (Self, oneshot::Receiver<ResponseHead>) {
         let mut headers = HeaderMap::new();

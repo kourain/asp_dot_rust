@@ -83,6 +83,10 @@ asp_dot_rust_macros = { version = "0.3.0", path = "asp_dot_rust_macros" }
 name = "test_web_sockets"
 required-features = ["controller", "websocket"]
 
+[[test]]
+name = "test_authorize"
+required-features = ["controller", "basic_auth", "jwt_auth"]
+
 [[example]]
 name = "web_socket_echo"
 required-features = ["websocket"]

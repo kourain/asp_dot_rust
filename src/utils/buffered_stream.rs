@@ -9,6 +9,21 @@ use tokio::io::{AsyncRead, ReadBuf};
 
 type BodyError = Box<dyn std::error::Error + Send + Sync>;
 
+#[derive(Debug)]
+struct BufferedFailure(std::sync::Arc<dyn std::error::Error + Send + Sync>);
+
+impl std::fmt::Display for BufferedFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for BufferedFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(self.0.as_ref())
+    }
+}
+
 /// bufferable stream
 pub struct BufferStream<S> {
     source: S,
@@ -18,7 +33,7 @@ pub struct BufferStream<S> {
     eof: bool,
     // A bounded byte read may consume only part of an HTTP data frame.
     pending: Bytes,
-    failure: Option<String>,
+    failure: Option<std::sync::Arc<dyn std::error::Error + Send + Sync>>,
 }
 
 impl<S> BufferStream<S> {
@@ -149,8 +164,8 @@ where
         if self.position < self.data.len() {
             return Some(Ok(Frame::data(Bytes::copy_from_slice(self.replay(max)))));
         }
-        if let Some(message) = &self.failure {
-            return Some(Err(io::Error::other(message.clone()).into()));
+        if let Some(error) = &self.failure {
+            return Some(Err(Box::new(BufferedFailure(error.clone()))));
         }
         if self.pending.is_empty() {
             if self.eof {
@@ -164,7 +179,9 @@ where
                 Some(Err(error)) => {
                     let error = error.into();
                     if self.buffering {
-                        self.failure = Some(error.to_string());
+                        let shared = std::sync::Arc::from(error);
+                        self.failure = Some(std::sync::Arc::clone(&shared));
+                        return Some(Err(Box::new(BufferedFailure(shared))));
                     }
                     return Some(Err(error));
                 }
@@ -194,10 +211,15 @@ where
         Ok(0)
     }
     pub async fn read_exact(&mut self, size: usize) -> Result<Vec<u8>, BodyError> {
-        let mut result = Vec::new();
-        result.resize(size, 0);
-        let true_size = self.read(&mut result).await?;
-        result.truncate(true_size);
+        let mut result = vec![0; size];
+        let mut offset = 0;
+        while offset < size {
+            let count = self.read(&mut result[offset..]).await?;
+            if count == 0 {
+                return Err(io::Error::from(io::ErrorKind::UnexpectedEof).into());
+            }
+            offset += count;
+        }
         Ok(result)
     }
 }

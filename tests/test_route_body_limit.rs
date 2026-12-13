@@ -6,7 +6,7 @@ use std::time::Duration;
 use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     configuration::HyperConfig,
-    controller::{ActionResult, attr, max_body_size, post, results, route},
+    controller::{ActionResult, FromForm, attr, max_body_size, post, results, route},
     http_context::HttpContext,
     logging::LOGGER,
     macros::{controller_inject, controller_route},
@@ -45,24 +45,21 @@ impl LimitController {
         request.enable_buffering();
         let body = &mut request.body;
         assert_eq!(body.len_buffered(), Some(0));
-        let mut prefix = [0; 300];
-        let mut count = 0;
-        while count < prefix.len() {
-            let n = body.read(&mut prefix[count..]).await.unwrap();
-            assert!(n > 0);
-            count += n;
-        }
+        let prefix = body.read_exact(300).await.unwrap();
         assert_eq!(body.len_buffered(), Some(300));
         body.seek(std::io::SeekFrom::Start(0)).unwrap();
         let mut replay = [0; 600];
         assert_eq!(body.read(&mut replay).await.unwrap(), 300);
-        assert_eq!(&replay[..300], &prefix);
+        assert_eq!(&replay[..300], prefix.as_slice());
         if request.headers.contains_key("x-prefix-only") {
             return results::ok("prefix".to_owned());
         }
         let tail = body.read_to_end().await.unwrap();
         assert_eq!(tail, vec![b'b'; 300]);
         assert_eq!(body.len_buffered(), Some(600));
+        assert!(body.read_exact(0).await.unwrap().is_empty());
+        let eof = body.read_exact(1).await.unwrap_err();
+        assert_eq!(eof.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::UnexpectedEof);
         results::ok("complete".to_owned())
     }
     #[post("/late-buffer")]
@@ -122,6 +119,12 @@ impl LimitController {
     #[max_body_size(10)]
     pub async fn multi(&self) -> impl ActionResult {
         results::ok("multi")
+    }
+
+    #[post("/bind_small")]
+    #[max_body_size(10)]
+    pub fn bind_small(&self, value: FromForm<String>) -> impl ActionResult {
+        results::ok(value.0)
     }
 
     #[post("/read_small")]
@@ -282,6 +285,7 @@ async fn unknown_route_uses_the_default_limit() {
 async fn chunked_body_is_cut_at_the_limit_of_the_route() {
     let port = start_server().await;
     assert_eq!(post_chunked(port, "/read_small", 10).await, (200, "ok".into()));
+    assert_eq!(post_chunked(port, "/bind_small", 11).await.0, 413);
     assert_eq!(post_chunked(port, "/read_small", 50).await, (200, "limit".into()));
     // the same body is under the default limit of a route without its own
     assert_eq!(post_chunked(port, "/read_default", 50).await, (200, "ok".into()));

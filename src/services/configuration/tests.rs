@@ -192,8 +192,10 @@ async fn the_last_added_file_wins_for_the_same_section() {
     let configuration = builder.configuration.build();
     assert_eq!(configuration.get::<SectionOne>().capture().unwrap().value, 2);
 
-    // Building took a snapshot of both files.
     dir.write("appsettings.toml", "[one]\nvalue = 3\n");
+    configuration.reload_toml_file_paths([base.clone()].into()).await;
+    assert_eq!(configuration.get::<SectionOne>().capture().unwrap().value, 2);
+    configuration.reload_toml_file_paths([base, overlay].into()).await;
     assert_eq!(configuration.get::<SectionOne>().capture().unwrap().value, 2);
 }
 

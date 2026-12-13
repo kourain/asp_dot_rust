@@ -9,7 +9,7 @@ use futures::future::{Either, select};
 #[cfg(panic = "unwind")]
 use futures_util::FutureExt;
 #[cfg(panic = "unwind")]
-use http::{HeaderValue, StatusCode, header::CONTENT_TYPE};
+use http::StatusCode;
 #[cfg(panic = "unwind")]
 use std::{
     any::Any,
@@ -58,9 +58,7 @@ impl HandleError {
                             if http_context.response.has_started() {
                                 http_context.abort();
                             } else {
-                                http_context.response.status_code = StatusCode::INTERNAL_SERVER_ERROR;
-                                http_context.response.headers.insert(CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
-                                http_context.response.body = b"Internal Server Error".to_vec();
+                                http_context.response.reset_error(StatusCode::INTERNAL_SERVER_ERROR);
                             }
                         }
                     })

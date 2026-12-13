@@ -16,6 +16,16 @@ async fn expired_cache_entries_miss_before_cleanup_and_can_be_refreshed() {
     assert_eq!(cache.get::<u32>("async"), Some(4));
 }
 
+#[test]
+fn sync_factory_can_update_the_same_key() {
+    let cache = MemoryCacheService::default();
+    let result = cache.get_or_update("value", || {
+        cache.set("value", 7_u32, None);
+        5_u32
+    }, None);
+    assert_eq!(result, 7);
+}
+
 #[tokio::test]
 async fn expired_write_during_async_factory_does_not_replace_its_result() {
     let cache = MemoryCacheService::default();

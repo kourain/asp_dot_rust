@@ -166,14 +166,9 @@ impl Driver {
     async fn read_loop(&self, mut reader: SplitStream<Transport>, messages: mpsc::Sender<Message>) -> io::Result<()> {
         let mut deadline = self.keep_alive.next_deadline();
         let mut awaiting_pong = None;
-        let mut pending_message = None;
         loop {
             tokio::select! {
-                // A slow handler bounds reads, but can still send a reply while the receive queue is full.
-                permit = messages.reserve(), if pending_message.is_some() => {
-                    permit.map_err(|_| closed())?.send(pending_message.take().unwrap());
-                }
-                received = reader.next(), if pending_message.is_none() => {
+                received = reader.next() => {
                     let Some(message) = received else { return Ok(()) };
                     match message.map_err(io::Error::other)? {
                         // Tungstenite queues a matching Pong and flushes it on the next read.
@@ -189,7 +184,12 @@ impl Driver {
                             let _ = messages.send(message).await;
                             return Ok(());
                         }
-                        message => pending_message = Some(message),
+                        message => {
+                            // The driver cannot observe Pong frames while waiting for queue space.
+                            let paused = Instant::now();
+                            messages.send(message).await.map_err(|_| closed())?;
+                            deadline = deadline.and_then(|at| at.checked_add(paused.elapsed()));
+                        }
                     }
                 }
                 () = wait_until(deadline) => deadline = self.on_heartbeat_deadline(&mut awaiting_pong).await?,

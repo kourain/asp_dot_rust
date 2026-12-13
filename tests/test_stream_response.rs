@@ -307,6 +307,7 @@ impl StreamController {
     pub async fn stream_panic_json(&mut self) -> impl ActionResult {
         self.http_context.response.headers.insert_str("Content-Type", "application/json");
         if std::hint::black_box(true) {
+            self.http_context.response.headers.insert_str("Content-Encoding", "gzip");
             panic!("test panic after a header");
         }
         results::ok("")
@@ -900,6 +901,7 @@ async fn panic_while_creating_a_middleware_future_returns_500() {
 async fn panic_response_does_not_keep_the_content_type_of_the_handler() {
     let port = start_server(|_| {}).await;
     let (head, body) = Conn::connect(port).await.get("/stream/panic_json", &[]).await;
+    assert!(head.header("content-encoding").is_none());
     assert_eq!(head.status, 500);
     assert_eq!(head.header("content-type"), Some("text/plain; charset=utf-8"));
     assert_eq!(body, b"Internal Server Error");

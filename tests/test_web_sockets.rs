@@ -54,6 +54,17 @@ impl SocketController {
         results::ok(())
     }
 
+    #[route(["GET"], "/slow-reader")]
+    async fn slow_reader(&mut self) -> impl ActionResult {
+        let mut socket = self.http_context.web_sockets().accept_web_socket_async().await.unwrap();
+        sleep(Duration::from_millis(600)).await;
+        for _ in 0..2 {
+            let message = socket.receive_async().await.unwrap().unwrap();
+            socket.send_async(message).await.unwrap();
+        }
+        results::ok(())
+    }
+
     #[route(["GET"], "/close-silent")]
     async fn close_silent(&mut self) -> impl ActionResult {
         let mut socket = self.http_context.web_sockets().accept_web_socket_async().await.unwrap();
@@ -268,6 +279,34 @@ async fn keep_alive_requires_the_matching_pong_only_when_a_timeout_is_configured
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn slow_handler_can_resume_after_the_pong_timeout() {
+    let port = server(|builder| {
+        builder.configuration.add_web_sockets(|options| {
+            options.keep_alive_interval = Duration::from_millis(50);
+            options.keep_alive_timeout = Some(Duration::from_millis(150));
+        });
+    }, Application::use_web_sockets).await;
+    let req = format!("ws://127.0.0.1:{port}/slow-reader").into_client_request().unwrap();
+    let (mut socket, _) = handshake(port, req).await.unwrap();
+    for text in ["first", "second"] {
+        socket.send(WebSocketMessage::text(text)).await.unwrap();
+    }
+    timeout(Duration::from_secs(5), async {
+        for expected in ["first", "second"] {
+            loop {
+                let message = socket.next().await.unwrap().unwrap();
+                if message.is_ping() {
+                    socket.flush().await.unwrap();
+                    continue;
+                }
+                assert_eq!(message, WebSocketMessage::text(expected));
+                break;
+            }
+        }
+    }).await.unwrap();
 }
 
 #[tokio::test]
