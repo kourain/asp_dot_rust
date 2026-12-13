@@ -4,6 +4,7 @@
 
 ### 0.3.2 New
 
+- Sync and async controller actions can omit the return type or declare `-> ()`. The router preserves the response, so [streaming actions](docs/stream_response.md#streamed-response) can finish without returning `results::ok("")`. An untouched response defaults to **204 No Content**.
 - `HyperConfig.max_socket_connections` and `HyperConfig.max_concurrent_requests` limit sockets and active requests across all HTTP and HTTPS listeners. The server closes excess sockets immediately and returns **503 Service Unavailable** for excess requests before middleware runs. [Server limits](docs/hyper_server.md)
 - `HyperConfig.max_http2_requests_per_socket` limits concurrent streams per HTTP/2 connection. `HyperConfig.max_http_requests_per_socket_idle_timeout` limits the TLS handshake and the time a connection can stay idle.
 - Inject `CfgRequire<WebHostConfig>` to read the application name, run ID, bind addresses and HTTP/HTTPS ports. [Configuration guide](docs/appsettings.md)
