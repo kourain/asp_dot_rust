@@ -35,7 +35,11 @@ pub struct HttpContextValue {
     pub(crate) context_data: HashMap<String, Box<dyn Any + Send + Sync>>,
 }
 
-/// The context for a single HTTP request.
+/// A handle to the context for a single HTTP request.
+///
+/// Clones share the same [`HttpContextValue`]. While a mutable reference
+/// to the context is live, do not access it through another handle.
+/// Prefer passing `&HttpContext` or `&mut HttpContext` to helpers.
 pub struct HttpContext(UnsafeArcMut<HttpContextValue>);
 
 impl Clone for HttpContext {
@@ -58,6 +62,7 @@ impl DerefMut for HttpContext {
 }
 
 impl HttpContext {
+    /// Returns the matched endpoint, or `None` when the path or method did not match.
     pub fn get_endpoint(&self) -> Option<&crate::services::routing::Endpoint> {
         self.request.get_endpoint()
     }

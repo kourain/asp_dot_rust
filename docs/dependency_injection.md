@@ -160,9 +160,7 @@ If the field needs real construction logic rather than just a default, use
 
 ## Injecting configuration
 
-All three wrappers require `T` to be registered in the application's
-`ConfigurationService`, for example with `insert::<T>()` or
-`configure::<T>()`. The wrapper determines how a registered entry is read.
+Register `T` on `builder.configuration` with `insert::<T>()` or `configure::<T>()` before `build()`. The three wrappers read the resulting `ConfigurationService` singleton. The builder already registers [`Environment` and `WebHostConfig`](./appsettings.md).
 
 | Wrapper | Resolves via | Registered entry without a value |
 | ------- | ------------- | -------------------- |
@@ -296,8 +294,15 @@ pub struct AlertService {
     #[di(key = "sms")]
     pub sms: Serv<dyn Notifier>,
 }
+```
 
-// with #[inject]
+Alternatively, use constructor injection with the same keyed registration. Choose one implementation of `DependencyInjectableService` per type.
+
+```rs
+pub struct AlertService {
+    pub sms: Serv<dyn Notifier>,
+}
+
 #[inject]
 impl AlertService {
     pub fn new(#[di(key = "sms")] sms: Serv<dyn Notifier>) -> Self { Self { sms } }
@@ -358,18 +363,45 @@ For a trait dependency, use `DependencyEdge::trait_service::<dyn Mailer>(Some("e
 
 ## Startup dependency validation
 
-`app.run().await` performs these steps in order:
+`ApplicationBuilder::build()` loads registered TOML files and registers the configuration service. After you map handlers and register middleware, `app.run().await` performs the following steps.
 
-1. **Load configuration and build routing.** The app loads configuration values, compiles the routes and stores the routing service in the provider.
+1. **Install routing.** The app installs the routes collected from controllers and mapped handlers in the routing service.
 2. **Validate registered services.** For each registered service, the validator reads constructor dependencies from `DependencyInjectableService::dependencies()`. A handwritten implementation or an injection macro supplies this metadata. It checks service and configuration registrations and reports the dependency path for missing registrations or cycles such as `A -> B -> A`. All configuration wrappers require a registration. `CfgRequire<T>` also requires a value. Once all registrations pass cycle detection, the validator rejects any singleton constructor path that reaches a scoped registration.
 3. **Validate controller and middleware dependencies.** The validator checks dependencies declared by the constructors of registered controllers and by `invoke_async` on middleware in this app's pipeline. This includes middleware added through a factory. A missing dependency stops startup before the first middleware factory runs. For middleware added with `use_middleware`, the validator also checks its declared constructor dependencies and reports the path to any scoped service it would capture. `use_factory` supplies its own instance, so only invocation dependencies apply to that registration. Controller metadata comes from `T::dependencies().constructor`; middleware request metadata comes from `T::dependencies().inject_call`.
-4. **Construct middleware and hosted services.** The app builds the middleware pipeline, creates and starts hosted services, then opens the HTTP listener. Middleware and hosted-service constructors resolve services according to the [root provider lifetime rules](#scoped-dependencies-in-long-lived-services). Hosted-service construction and lookups omitted from metadata can still fail at this stage.
+4. **Construct middleware and hosted services.** The app builds the middleware pipeline, constructs all hosted services and starts them as concurrent tasks. The web host opens the listeners. Middleware and hosted-service constructors follow the [root provider lifetime rules](#scoped-dependencies-in-long-lived-services). Hosted-service construction and lookups omitted from metadata can still fail at this stage.
 
 When the validator finds a missing service registered by struct type in step 2 or 3, the error includes the dependency path and the message returned by that service's `DependencyInjectableService::forgot_register_message()`. Override this method to tell callers how to register the service.
 
 Calling `ServiceProviderScope::check_dependency_cycles()` directly checks the registered service graph. The full startup path also validates loaded configuration and the controller and middleware dependencies in step 3.
 
-## Known limitations (What not work)
+## Hosted services
+
+Implement `BackGroundService` and register it with `builder.add_hosted_service::<T>()` before `build()`. The root provider supplies constructor dependencies. Create a child scope for each operation that needs scoped services.
+
+```rust
+use asp_dot_rust::{
+    ApplicationBuilder, hosted_service::BackGroundService,
+    macros::DependencyInjectableService, third_party::async_trait,
+};
+
+#[derive(DependencyInjectableService)]
+struct StartupMessage;
+
+#[async_trait::async_trait]
+impl BackGroundService for StartupMessage {
+    async fn invoke_async(&mut self) {
+        println!("Starting background work");
+    }
+}
+
+fn register(builder: &mut ApplicationBuilder) {
+    builder.add_hosted_service::<StartupMessage>();
+}
+```
+
+The web host and configuration watcher run alongside user services. Their tasks can start in any order. A service that returns normally leaves the others running. With `panic = "unwind"`, a panic in a hosted task cancels the other services, closes the listeners and aborts their tracked connections before the application resumes the panic. [Request panics](./logging.md#built-in-request-logging) are handled separately.
+
+## Known limitations
 
 - Services using `#[inject]` may define `async fn new`. Resolution awaits the constructor. The `#[controller_inject]` and `#[middleware]` constructor macros require a synchronous `fn new`.
 - `get_service::<T>()` panics rather than returning `Option`/`Result` when

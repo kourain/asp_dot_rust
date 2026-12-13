@@ -833,7 +833,7 @@ async fn panic_before_any_write_returns_500() {
         let mut panic_log = None;
         loop {
             if let LogCommand::Log(log) = logs.recv().await.unwrap() {
-                println!("[{}] {} {}", &log.level.as_str()[..3], log.timestamp.format("%Y-%m-%d %H:%M:%S"), log.message);
+                println!("[{}] {} {}", &log.level.as_str()[..3], log.timestamp, log.message);
                 if log.message.contains("test panic before any write") {
                     panic_log = Some(log);
                 } else if log.message.starts_with(&followup_access_log) && log.message.split_ascii_whitespace().any(|part| part == "/complete/text") {

@@ -6,17 +6,11 @@ use syn::{Attribute, LitStr};
 bitflags! {
     #[derive(Clone, Copy, PartialEq)]
     pub(super) struct DIOptions: u8 {
-        /// marker this field use Default::default() on constructor
-        /// #[di(default)]
+        /// Initialize a field with `Default::default()` for `#[di(default)]`.
         const Default                  = 0b0001;
-        /// marker this service resolved by dependency inject with this key
-        /// #[di(key = "example_key")]
+        /// Resolve a keyed service for `#[di(key = "example_key")]`.
         const Key                      = 0b0010;
-        /// ```no_run
-        /// #[derive(asp_dot_rust::macros::DependencyInjectableController)]
-        /// #[di(ignore_missing_http_context)]
-        /// struct HomeController {}
-        /// ```
+        /// Suppress the missing `HttpContext` warning for `#[di(ignore_missing_http_context)]`.
         const IgnoreMissingHttpContext = 0b0100;
     }
 }

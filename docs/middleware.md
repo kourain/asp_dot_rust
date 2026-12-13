@@ -81,14 +81,20 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | Method on `Application` | Behavior | Configuration at pipeline startup |
 | --- | --- | --- |
 | `use_compression()` | Compresses eligible buffered responses after the inner middleware returns. | Optional `CompressionConfiguration`. [Compression](./compression.md) |
-| `use_web_sockets()` | Lets mapped endpoints, middleware and controllers accept HTTP/1.1 and HTTP/2 WebSockets. | Pass options directly with `use_web_sockets_with_options(options)`, or configure defaults with `builder.configuration.add_web_sockets(\|options\| { ... })`. [Echo endpoint example](./web_sockets.md) |
+| `use_web_sockets()` | Lets mapped endpoints, middleware and controllers accept HTTP/1.1 and HTTP/2 WebSockets. | Enable `websocket`. Pass options directly with `use_web_sockets_with_options(options)`, or configure defaults with `builder.configuration.add_web_sockets(\|options\| { ... })`. [Echo endpoint example](./web_sockets.md) |
 | `use_cors()` | Applies the origin policy and answers allowed preflight requests. | Register `CorsConfiguration`. An empty entry uses its default. |
 | `use_rate_limit()` | Counts requests per client socket IP and returns 429 when the limit is exceeded. | Requires a populated `RateLimitConfiguration`. |
 | `use_request_timeout()` | Limits the time spent in the inner pipeline. On timeout it returns 408 or aborts a response that has already started. | Requires a populated `RequestTimeoutConfiguration`. |
-| `use_static_files()` | GET buffers the whole file and returns 200, including when the request contains a `Range` header. HEAD returns the file headers with an empty body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
-| `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. | No configuration required. |
-| `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Requires a populated `JwtAuthConfiguration`. |
-| `use_swagger()` | Serves the UI and generated API document. | Uses the routing service. [Swagger endpoints](./swagger.md#endpoints) |
+| `use_static_files()` | GET serves a full file or one byte range. HEAD returns the full file headers without a body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
+| `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. | Enable `basic_auth`. |
+| `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Enable `jwt_auth` and supply `JwtAuthConfiguration`. |
+| `use_swagger()` | Serves the UI and generated API document. | Call `builder.add_swagger_gen()` before `build()` to register `OpenApiService`. [Swagger endpoints](./swagger.md#endpoints) |
+
+### Static file ranges
+
+A full GET buffers the file and returns 200. A satisfiable single byte range such as `Range: bytes=0-99` streams a 206 response with `Content-Range`. A range starting beyond the file returns 416. Malformed ranges, multiple ranges and requests with `If-Range` fall back to a full GET.
+
+The middleware checks the [decoded path](./routing.md#request-paths) and serves only regular files whose canonical path is inside the configured directory. Unmatched requests continue down the pipeline.
 
 ## Limits
 

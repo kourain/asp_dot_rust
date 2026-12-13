@@ -4,18 +4,18 @@ use std::{env, str::FromStr};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Environment {
     #[default]
+    Development,
     Production,
     Staging,
-    Development,
 }
 
 impl FromStr for Environment {
     type Err = &'static str;
 
-    ///```
+    /// ```
     /// use asp_dot_rust::configuration::Environment;
     ///
-    /// assert_eq!(Environment::default(), Environment::Production);
+    /// assert_eq!(Environment::default(), Environment::Development);
     /// for (name, mode) in [
     ///     ("production", Environment::Production),
     ///     (" Staging ", Environment::Staging),
@@ -25,13 +25,13 @@ impl FromStr for Environment {
     ///     assert_eq!(name.parse(), Ok(mode));
     /// }
     /// assert!("unknown".parse::<Environment>().is_err());
-    ///```
+    /// ```
     fn from_str(value: &str) -> Result<Self, Self::Err> {
         match value.trim().to_ascii_lowercase().as_str() {
+            "development" => Ok(Self::Development),
             "production" => Ok(Self::Production),
             "staging" => Ok(Self::Staging),
-            "development" => Ok(Self::Development),
-            _ => Err("expected Production, Staging, or Development"),
+            _ => Err("expected Development, Staging, or Production"),
         }
     }
 }

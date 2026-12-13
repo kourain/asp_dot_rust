@@ -2,7 +2,12 @@
 
 ## 0.3.1
 
-- `#[controller_inject]` and `#[derive(DependencyInjectableController)]` inject `HttpContext` and continue to recognize the deprecated `HttpContextRef` alias.
+Companion macro release for `asp_dot_rust` 0.3.2.
+
+- `#[controller]` and `#[controller_inject]` now accept `HttpContext` by value in `fn new`. `#[derive(DependencyInjectableController)]` injects the same handle into a controller field.
+- The macros still recognize the deprecated `HttpContextRef` alias. To migrate, replace the import and parameter or field type with `HttpContext`. Using both names in the same constructor or struct produces a duplicate injection error.
+- Generated implementations now use `async fn inject(http_context: HttpContext) -> Self`. Compiler diagnostics for missing or duplicate context parameters and fields also refer to `HttpContext`.
+- The `#[attr]` documentation now shows how to read route attributes through `http_context.get_endpoint()?.metadata.get::<T>(key)`. The framework's `controller` and `dependency_injection` modules include complete examples of the macros in use.
 
 ## 0.3.0
 

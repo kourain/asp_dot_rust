@@ -16,13 +16,33 @@
 
 ## Default socket limit
 
-On Unix, the default is the soft open file limit minus a reserve of one eighth (at least 128, at most half), capped at 65,536. A limit of 1,024 gives 896. On other platforms the default is 65,536. An explicit value is used as is, and the server logs a warning when it exceeds the open file limit. The server does not raise the limit itself. After a failed `accept`, such as when file descriptors run out, the listener waits 100 ms before retrying.
+On Unix, the server reserves one eighth of the soft file descriptor limit, with a minimum reserve of 128 and a maximum of half the limit. The remaining socket capacity is capped at 65,536. A soft limit of 1,024 gives 896 sockets. The default is 65,536 on other platforms or if reading the limit fails.
+
+An explicit `max_socket_connections` replaces this calculation. The server warns if it exceeds the known Unix soft limit and leaves the OS limit unchanged. Both server-wide limits are still capped at `Semaphore::MAX_PERMITS`.
+
+## Connection and request handling
+
+After `accept()` fails with `ConnectionAborted`, `ConnectionReset` or `BrokenPipe`, the listener retries immediately. Other errors, including file descriptor exhaustion, trigger a 100 ms delay before retrying.
+
+When the idle timer expires, Hyper begins graceful shutdown. Active responses, including streams, keep the connection busy. HTTP/2 streams already in flight can finish during shutdown. A second idle interval bounds the wait once the connection is idle again.
 
 Before the middleware pipeline runs, ASP.RS checks the request headers, counting the name length, value length and four bytes of overhead per field. An excess returns **431**. A declared `Content-Length` above the effective body limit returns **413**. The incoming body stream also enforces the limit while it is read. [Per-route body limits](./routing.md#request-body-limit-per-route)
 
 ## Configure the listener
 
-The builder registers `HyperConfig::default()` under the TOML key `hyper_server`, updated only from the default `appsettings.toml` in the working directory. Use `configuration.update()` for an in-code change, it runs again after every value read from the file.
+The built-in `hyper_server` entry reads `appsettings.toml` in the working directory. Every field is optional.
+
+```toml
+[hyper_server]
+max_socket_connections = 512
+max_concurrent_requests = 256
+max_http2_requests_per_socket = 16
+max_http_requests_per_socket_idle_timeout = 45
+```
+
+Restart the server to change the first two limits. The stream limit and idle timeout apply to new connections after reload. Each valid section starts from `HyperConfig::default()` and replaces the previous section. An empty `[hyper_server]` resets all fields to defaults. A missing section leaves the current settings in place.
+
+Use `update::<HyperConfig>()` for overrides that should apply after each successful load or reload.
 
 ```rust
 use asp_dot_rust::{ApplicationBuilder, configuration::HyperConfig};
@@ -34,11 +54,27 @@ builder.configuration.update::<HyperConfig>(|cfg| {
 });
 ```
 
-To bind a file of your choice, call `builder.configuration.add_toml_file("server.toml", true).configure::<HyperConfig>("hyper_server")`. Every field in `[hyper_server]` is optional. Each successful load replaces the section and fills omitted fields from `HyperConfig::default()`. An empty section restores all defaults. Restart the application to apply a new socket or request limit. [TOML configuration](./appsettings.md)
+To read only `server.toml`, replace the binding **before** registering any overrides. Rebinding replaces earlier callbacks. A plain `configure::<HyperConfig>("hyper_server")` accepts the section from every registered file and starts without a value. See [TOML configuration](./appsettings.md).
+
+```rust
+use asp_dot_rust::{
+    ApplicationBuilder, configuration::HyperConfig,
+    services::configuration::CfgEntryAllowReloadFile,
+};
+
+let mut builder = ApplicationBuilder::new("MyApp");
+let path = std::path::absolute("server.toml").unwrap();
+builder.configuration
+    .add_toml_file(&path, true)
+    .configure_default_entry::<HyperConfig>(
+        "hyper_server",
+        CfgEntryAllowReloadFile::AllowedFullPaths(vec![path]),
+    );
+```
 
 ## HTTPS / TLS
 
-Register an HTTPS listener with `ApplicationBuilder::with_https_port`. Both the HTTP and the HTTPS listeners can be registered on the same `ApplicationBuilder` and will run side by side; `HyperConfig` (above) applies to both.
+Enable the `https` or `full` Cargo feature. Register both ports to serve HTTP and HTTPS side by side with shared `HyperConfig` limits.
 
 ```rust
 use asp_dot_rust::ApplicationBuilder;
@@ -54,8 +90,8 @@ builder
 - `key_path` must be a PEM-encoded private key: PKCS#8, PKCS#1 (RSA), or SEC1 (EC).
 - Only **one** certificate/key pair is supported per application. Calling `with_https_port` more than once with different paths overwrites the previously loaded TLS configuration — every registered HTTPS port shares the same certificate (SNI/multi-cert is not supported).
 - Client certificate authentication (mTLS) is not supported; the server never requests a client certificate.
-- Failing to read or parse the certificate/key **panics at build time** (fail-fast), so a misconfigured deployment is caught at startup instead of on the first incoming HTTPS request.
-- The HTTPS listener advertises both `h2` and `http/1.1` via ALPN, so clients that support HTTP/2 over TLS will use it automatically; plain HTTP (no TLS) is always served as HTTP/1.1 or HTTP/2 via [h2c](https://httpwg.org/specs/rfc7540.html#rfc.section.3.2), negotiated the same way as the existing HTTP listener.
+- `with_https_port()` reads both files immediately and panics if either file is unreadable or malformed.
+- HTTPS advertises `h2` and `http/1.1` via ALPN. For cleartext HTTP/2, use a client that sends the HTTP/2 connection preface directly.
 
 ### Command line
 

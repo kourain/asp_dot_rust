@@ -115,7 +115,7 @@ async fn jwt_auth_stores_user() {
         "sub": "bob",
         "iss": "test-issuer",
         "aud": "test-audience",
-        "exp": (chrono::Utc::now() + chrono::Duration::hours(1)).timestamp(),
+        "exp": (time::UtcDateTime::now() + time::SignedDuration::hours(1)).unix_timestamp(),
     });
     let token = encode(
         &Header::default(),

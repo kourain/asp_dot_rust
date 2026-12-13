@@ -41,7 +41,8 @@ pub struct HyperConfig {
     pub max_concurrent_requests: usize,
     /// Maximum concurrent streams on one HTTP/2 connection.
     pub max_http2_requests_per_socket: u32,
-    /// Seconds without requests before closing the socket. Zero disables this timer.
+    /// Seconds allowed for a TLS handshake or an idle connection before shutdown.
+    /// Zero disables both timers.
     pub max_http_requests_per_socket_idle_timeout: u64,
 }
 

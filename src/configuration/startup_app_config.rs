@@ -17,9 +17,7 @@ impl StartupArgsConfiguration {
         self.parse(args);
         LOGGER::info(format!("Parsed {} command-line argument(s)", self.len()));
     }
-    /// Parse an arbitrary argument list. Exposed mainly so callers and tests
-    /// can parse a custom source; production code should generally use
-    /// `ApplicationBuilder::with_args`.
+    /// Parse an arbitrary argument list. Use [`Self::with_args`] for process arguments.
     pub fn parse<I, S>(&mut self, args: I) -> &mut Self
     where
         I: IntoIterator<Item = S>,

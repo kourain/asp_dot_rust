@@ -1,6 +1,11 @@
 # WebSockets
 
-The `websocket` Cargo feature is enabled by default. To disable it in your application, set `asp_dot_rust = { version = "0.3", default-features = false }` in `Cargo.toml`. To enable WebSockets explicitly with default features disabled, add `features = ["websocket"]` to that dependency.
+Only `controller` is enabled by default. Enable `websocket` in `Cargo.toml` to accept WebSockets. The `full` feature also includes it.
+
+```toml
+[dependencies]
+asp_dot_rust = { version = "0.3.2", features = ["websocket"] }
+```
 
 With the feature enabled, Hyper advertises extended CONNECT when it opens an HTTP/2 connection. A request becomes available to `ctx.web_sockets()` only when it reaches the registered WebSocket middleware and passes its handshake and origin checks. Middleware registered earlier can change the headers or end the request before those checks run.
 
@@ -28,7 +33,9 @@ app.map("/ws", async |ctx| {
 });
 ```
 
-Run the [complete echo example](../examples/web_socket_echo.rs) with `cargo run --example web_socket_echo`. The handler awaits the echo loop, which receives complete messages and sends them back with their original text or binary type. The transport reassembles fragmented messages and acknowledges a peer's Close with its status and description. Calling `HttpContext::abort()` or ending the request terminates an active socket.
+From the repository root, run the [complete echo example](../examples/web_socket_echo.rs) with `cargo run --features websocket --example web_socket_echo`. The handler awaits the echo loop, which receives complete messages and sends them back with their original text or binary type. The transport reassembles fragmented messages and acknowledges a peer's Close with its status and description. Calling `HttpContext::abort()` or ending the request terminates an active socket.
+
+A successful upgrade releases the server-wide request slot. The TCP connection still counts toward `max_socket_connections`. An HTTP/2 WebSocket also occupies a stream on its connection. See [server limits](./hyper_server.md).
 
 ## Options
 

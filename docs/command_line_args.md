@@ -43,9 +43,9 @@ During `build()` the builder reads these keys from the registered configuration.
 | `--tls-cert <path>` | `with_https_port` | Path to the PEM certificate chain, with the leaf certificate first. |
 | `--tls-key <path>` | `with_https_port` | Path to the PEM private key. |
 
-If `--https-port` is given without either `--tls-cert` or `--tls-key`, HTTPS is **not** enabled — a warning is logged and only the HTTP listener starts. A malformed or unreadable certificate/key panics at build time instead of being silently ignored. See `docs/hyper_server.md#https--tls` for full details, including the single-certificate limitation and how to configure HTTPS directly on `ApplicationBuilder` without the command line.
+The three TLS flags require the `https` or `full` Cargo feature. For a valid `--https-port`, a missing certificate or key path logs a warning and skips that listener. A malformed or unreadable certificate or key causes a panic during `build()`. See [HTTPS and TLS](./hyper_server.md#https--tls).
 
-Any other flag (e.g. `--verbose`, `--env=dev`, `--worker-threads 4`) is parsed and stored, but **not** interpreted by the framework — reading it is entirely up to your own code.
+Other flags such as `--verbose` and `--worker-threads 4` are available to your code. The framework treats `--env` as a custom flag. Set [`ASP_DOT_RUST_ENVIRONMENT`](./appsettings.md#environment) to select the runtime environment.
 
 ## Reading flags in an injectable service
 
@@ -82,7 +82,7 @@ assert_eq!(cli.get("http-port"), Some("8080"));
 assert_eq!(cli.get("verbose"), Some("true"));
 ```
 
-## Known limitations (what not work)
+## Known limitations
 
 - **No short/combined flags.** Only the long `--flag` form is recognized;
   there is no `-v`, and boolean flags cannot be combined (`-abc`).

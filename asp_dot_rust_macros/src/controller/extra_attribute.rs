@@ -28,16 +28,12 @@ for_each_attr_alias!(define_attr_alias_table);
 macro_rules! for_each_attr_alias {
     ($callback:ident) => {
         $callback! {
-            /// sets the maximum size of the request body of a route, in bytes: it is the attribute `#[attr(max_body_size = <bytes>)]`.
-            /// A route without it uses `max_request_body_size` of `HyperConfig`. <br>
-            /// Like `#[attr]`, on an action it applies to all its routes, and on the controller impl (below `#[controller_route]`) it is the default
-            /// of all the routes of the controller, an action can override it. The size is a `usize` (a negative value or another type is a compile error).
-            /// Example usage:
+            /// Sets the request body limit in bytes as a `usize`.
             ///
-            /// ```no_run
-            /// #[post("/upload")]
-            /// #[max_body_size(10 * 1024 * 1024)]
-            /// ```
+            /// Place `#[max_body_size(10 * 1024 * 1024)]` on an upload action to allow
+            /// 10 MiB. A controller-wide limit goes below `#[controller_route]`.
+            /// Action limits take precedence over the controller limit, which
+            /// takes precedence over `HyperConfig::max_request_body_size`.
             max_body_size: usize,
         }
     };

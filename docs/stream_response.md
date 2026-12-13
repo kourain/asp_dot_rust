@@ -50,6 +50,7 @@ pub async fn stream(&mut self) -> impl ActionResult {
 - To append text after streamed bytes, return `results::ok("tail")`. The router clears the action’s buffer, writes the result, and flushes the remaining bytes at pipeline completion. `results::ok("")` appends nothing. If the action calls `complete_async()` first, the router skips the returned result.
 - `complete_async` writes the head and `response.body` and ends the stream now, instead of when the pipeline ends.
 - `CompressionMiddleware` skips a response that is already streamed.
+- A streaming response keeps its [request slot](./hyper_server.md) until both the middleware and response body finish. The connection stays active while the response is in progress.
 - When `use_request_timeout()` is enabled, a timeout returns HTTP 408 before the headers are sent and breaks the stream afterward.
 - With `panic = "unwind"`, a panic returns HTTP 500 before the headers are sent and breaks the stream afterward. With `panic = "abort"`, a panic terminates the process.
 - `http_context.abort()` breaks the stream by hand. It does nothing before the first write.

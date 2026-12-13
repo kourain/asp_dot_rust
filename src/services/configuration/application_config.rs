@@ -1,11 +1,8 @@
 use crate::{ApplicationBuilder, configuration::StartupArgsConfiguration, dependency_injection::CfgRequire};
 
 impl ApplicationBuilder {
-    /// Parse `std::env::args()` (skipping the binary name) and apply them to
-    /// this run. Recognized flags (eg: `--ip`, `--http-port`, `--https-port`) are
-    /// applied directly to the builder; the full parsed set is stored in
-    /// `ConfigurationService` as `StartupAppConfiguration` so any service can
-    /// read custom flags via `CfgOption<StartupAppConfiguration>`.
+    /// Apply listener flags already parsed into `StartupArgsConfiguration`.
+    /// Services can read custom flags through `CfgRequire<StartupArgsConfiguration>`.
     pub(crate) fn load_data_from_args(&mut self) -> &mut Self {
         let new_cli = self.configuration.get::<StartupArgsConfiguration>().capture().unwrap();
 

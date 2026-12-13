@@ -38,7 +38,17 @@ macro_rules! define_service_wrapper {
         }
 
         impl<T> $name<T> {
-            #[doc = concat!("use \n```ignore\n", stringify!($name), "::<T>::downcast(&arc_any).expect(\"Type mismatch when downcasting service\");\n```")]
+            /// Clones the shared handle and checks its concrete type.
+            /// On a mismatch, returns the cloned type-erased `Arc`.
+            ///
+            /// ```
+            /// use asp_dot_rust::dependency_injection::Serv;
+            /// use std::any::Any;
+            ///
+            /// fn as_string(value: &Serv<dyn Any + Send + Sync>) -> Option<Serv<String>> {
+            ///     Serv::<String>::downcast(value).ok()
+            /// }
+            /// ```
             pub fn downcast(
                 value: &$name<dyn ::std::any::Any + ::std::marker::Send + ::std::marker::Sync + 'static>,
             ) -> ::std::result::Result<

@@ -10,10 +10,12 @@ used by `axum` and `hyper`'s own examples. `add_controllers()` invokes the regis
 | ------- | ---- | ------- |
 | Route collector | `RoutingServiceBuilder` | Each `ApplicationBuilder` has its own router. The process-wide `inventory` contains controller registration callbacks. |
 | Compiled router | `RoutingService` | Registered as a singleton by `ApplicationBuilder::build()`. `Application::run()` stores the router prepared by `RoutingServiceBuilder` before initializing middleware. Read-only after startup. |
-| Resolution result | `ResolvedRoute` | Carries the matched `RoutingResult`, extracted `path_params`, and parsed `query_params` for one request. Reachable at `http_context.request.routing_info`. |
+| Resolution result | `ResolvedRoute` | `http_context.request.routing_info` contains the match outcome in `route_info`, path parameters in `route_values` and query parameters in `query_values`. |
 | Match outcome | `RoutingResult` | `Found(info)`, `NotFound`, or `MethodNotAllowed(allowed_methods)`. |
 
 ## Declaring routes on a controller
+
+When upgrading to `asp_dot_rust` 0.3.2, check that `Cargo.lock` selects [`asp_dot_rust_macros` 0.3.1](../asp_dot_rust_macros/changelog.md#031) or a compatible newer release. If it still selects 0.3.0, run `cargo update -p asp_dot_rust_macros` before switching constructors to `HttpContext`.
 
 Controller constructors receive an owned `HttpContext` handle. Existing
 constructors can still use the deprecated `HttpContextRef` alias. When passing
@@ -25,7 +27,7 @@ never overlap with other borrows of that state.
 ```rust
 use asp_dot_rust::{
     api_controller,
-    controller::{ActionResult, get, post, results, route},
+    controller::{ActionResult, FromRoute, get, post, results, route},
     http_context::HttpContext,
     macros::{controller_inject, controller_route},
     third_party::async_trait,
@@ -48,9 +50,8 @@ impl HomeController {
     }
 
     #[get("/{id}")] // -> GET /home/{id}, a dynamic path parameter
-    pub async fn show(&mut self) -> impl ActionResult {
-        let id = self.http_context.request.routing_info.route_values.get("id").and_then(|value| value.as_deref().ok()).unwrap_or_default();
-        results::ok(format!("home #{id}"))
+    pub async fn show(&mut self, id: FromRoute<String>) -> impl ActionResult {
+        results::ok(format!("home #{}", *id))
     }
 
     #[post("/update")] // -> POST /home/update
@@ -69,7 +70,6 @@ impl HomeController {
   joined with `/`, and surrounding slashes are trimmed, so
   `#[controller_route("/home/")]` + `#[get("/index/")]` and
   `#[controller_route("home")]` + `#[get("index")]` produce the same route.
-- `request.path()` returns the decoded path and preserves encoded slashes. `request.raw_path()` returns the URI path as received. Route matching and allowed-method lookups use the raw path.
 - Path parameters use `matchit`'s `{name}` syntax (e.g. `/{id}`,
   `/{category}/{id}`). They are resolved per-request and exposed as
   `http_context.request.routing_info.route_values: HashMap<String, DecodableValue<String>>`.
@@ -80,12 +80,27 @@ impl HomeController {
 - A WebSocket controller action can use `#[route(["GET", "CONNECT"], "/ws")]` to handle both HTTP/1.1 Upgrade and HTTP/2 extended CONNECT. [WebSockets](web_sockets.md)
 - A route attribute can be written by name (`#[get("/")]`) or with the full path of this crate (`#[asp_dot_rust::controller::get("/")]`). A name alone is always taken as the macro of this crate, so a `get` imported from another crate (`use other::get;`) is also taken as a route here. To use a macro of another crate with the same name, write its full path (`#[other::get("/")]`), a path that does not start at this crate is left to the other crate.
 
+## Request paths
+
+For `/v1/./old/../A%20B%2FC?x=1`, the request exposes three separate values.
+
+| Method | Result |
+| --- | --- |
+| `request.raw_path()` | `/v1/./old/../A%20B%2FC` |
+| `request.path()` | `/v1/A B%2FC` |
+| `request.query_string()` | `x=1` |
+
+Routing and CORS method lookups use the raw path with trailing slashes trimmed. `path()` returns a `Cow<'_, str>`. It decodes valid UTF-8 escapes, preserves `%2F` and `%2f` and resolves `.` and `..` segments on absolute paths, including encoded dots. For `OPTIONS *`, `raw_path()` returns `"*"` and `path()` returns `""`.
+
+After matching `/files/{name}` against `/files/A%2FB`, `request.route_values()["name"].value` is `"A/B"`. Check `is_decoded` before using a value manually, or use a [typed binder](./model_binding.md). `request.query_values()` exposes the parsed query parameters.
+
 ## Mapping a handler directly
 
 After `build()`, call `app.map` to register an async handler for every HTTP method on a path. The handler writes to the response directly. Its path and query parameters are available in `ctx.request.routing_info`.
 
 ```rust
 app.map("/health", async |ctx| {
+    ctx.response.status_code = asp_dot_rust::third_party::http::StatusCode::OK;
     ctx.response.body = b"ok".to_vec();
 });
 ```
@@ -186,7 +201,7 @@ failure cases instead of collapsing them into one:
   registered route, but not with this HTTP method. `auto_route` replies
   `405 Method Not Allowed` and lists the explicitly registered methods in
   the `Allow` header. HEAD appears only when the path has a registered HEAD action.
-- `RoutingResult::Found(Arc<Route>)` — the path and method both
+- `RoutingResult::Found(Arc<Endpoint>)` — the path and method both
   matched. The router invokes the controller action or mapped handler.
 
 `RoutingService::get_allowed_methods(path)` returns an `Option<HashSet<http::Method>>`.
@@ -207,6 +222,8 @@ The CORS middleware uses this result to build `Access-Control-Allow-Methods`.
 #[attr(rate_limit = 100, zone = "files")] // below #[controller_route]: the default of every route of the controller
 #[controller_inject]
 impl FilesController {
+    fn new(http_context: HttpContext) -> Self { Self { http_context } }
+
     #[get("/list")]               // rate_limit = 100 (i32), zone = "files"
     pub async fn list(&self) -> impl ActionResult { results::ok("list") }
 
@@ -233,6 +250,8 @@ impl FilesController {
 #[max_body_size(1024 * 1024)]                     // default of the controller
 #[controller_inject]
 impl FilesController {
+    fn new(http_context: HttpContext) -> Self { Self { http_context } }
+
     #[post("/note")]
     pub async fn note(&mut self) -> impl ActionResult { results::ok("note") } // 1 MiB
 
@@ -245,11 +264,11 @@ impl FilesController {
 - `#[max_body_size(5)]` reads `5` as a `usize`. For the long form, use `#[attr(max_body_size = 5usize)]`. Both the long form and `ActionRoute::with_attribute` preserve the value's type. If the value has another type, the listener uses `HyperConfig::max_request_body_size`.
 - The listener selects the effective limit before constructing `HttpRequest` and passes it to the body stream. On a matched route, `endpoint.metadata.get::<usize>("max_body_size")` exposes an explicit override. The effective limit is not stored as a public request field.
 - A declared `Content-Length` over the limit is refused with 413, the body is not read.
-- `http_context.request.body` is a `BufferedStream<Limited<Incoming>>`. Reading more than the limit from the stream fails with `LengthLimitError`. Call `enable_buffering` then `seek_body(0)` to read the body more than once (see `docs/model_binding.md`).
+- `http_context.request.body` is a `BufferStream<Limited<Incoming>>`. Reading more than the limit fails with `LengthLimitError`. Call `request.enable_buffering()` before reading and `request.seek_body(0)` to replay the cached bytes. See [body buffering](./model_binding.md#body-buffering-multiple-reads).
 - An unknown path or method uses the default limit.
 
 ## Known limitations
 
 - No route groups/areas beyond a single controller-level prefix.
 
-Model binding (`FromRoute` / `FromQuery` / `FromBody` / …) is documented in `docs/model_binding.md`.
+See [model binding](./model_binding.md) for `FromRoute`, `FromQuery` and `FromBody`.

@@ -34,7 +34,7 @@ impl LOGGER {
         let sender = Self::get_sender();
         if LOG_RUNNING.load(Ordering::Relaxed) {
             let log_info = LogInfo {
-                timestamp: chrono::Utc::now(),
+                timestamp: time::UtcDateTime::now(),
                 level,
                 message: message.into(),
             };
@@ -53,7 +53,8 @@ impl LOGGER {
         _ = Self::get_sender().send(LogCommand::SetLogFormat(format.into()));
     }
 
-    /// Sets the timestamp format.
+    /// Sets the UTC timestamp format using strftime directives, e.g. `%Y-%m-%d %H:%M:%S%.3f`.
+    /// An invalid format leaves the current format in effect.
     pub fn with_time_format(format: impl Into<String>) {
         _ = Self::get_sender().send(LogCommand::SetTimeFormat(format.into()));
     }
@@ -192,7 +193,7 @@ impl LOGGER {
                             },
                             Err(RecvError::Lagged(missed)) => {
                                 let log = LogInfo {
-                                    timestamp: chrono::Utc::now(),
+                                    timestamp: time::UtcDateTime::now(),
                                     level: LogLevel::Error,
                                     message: format!("LOGGER Missed {} log messages due to lag", missed),
                                 };

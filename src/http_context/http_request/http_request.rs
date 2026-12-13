@@ -15,7 +15,7 @@ pub struct HttpRequest {
     pub uri: Uri,
     pub extensions: http::Extensions,
     pub headers: HeaderMap<http::HeaderValue>,
-    /// Request body: live stream or in-memory buffer after `enable_buffering`.
+    /// Live request body. [`enable_buffering`](Self::enable_buffering) caches subsequent reads for replay.
     /// Reading more than `max_body_size` bytes from the stream fails with `LengthLimitError`.
     pub body: BufferStream<Limited<Incoming>>,
     pub client_socket_addr: std::net::SocketAddr,
@@ -51,7 +51,7 @@ impl HttpRequest {
 
     /// Cache the body in memory as it is read so it can be re-read (ASP.NET `Request.EnableBuffering`).
     ///
-    /// After this call, [`seek_body`](Self::seek_body)`(0)` resets the read position.
+    /// Call [`seek_body`](Self::seek_body) with `0` to replay from the point where caching began.
     pub fn enable_buffering(&mut self) {
         self.body.enable_buffering();
     }
@@ -69,15 +69,14 @@ impl HttpRequest {
         }
     }
 
+    /// Returns the URI path used for route matching, excluding the query string.
     pub fn raw_path(&self) -> &str {
         self.uri.path()
     }
 
-    /// the url decoded path
-    /// ```no_run
-    /// assert_eq!("/path/with%20space", "/path/with space");
-    /// assert_eq!("/path/with%2Fsplit", "/path/with%2Fsplit");
-    /// ```
+    /// Decodes valid UTF-8 escapes and resolves dot segments in absolute paths.
+    /// Encoded slashes remain escaped, so `/a/../b%20c%2Fd` becomes `/b c%2Fd`.
+    /// The asterisk request target maps to an empty string.
     pub fn path(&self) -> std::borrow::Cow<'_, str> {
         super::path::decoded_path(self.raw_path())
     }

@@ -2,34 +2,50 @@
 
 ## 0.3.2
 
-- Controller injection now takes `HttpContext` directly. `HttpContextRef` is a deprecated type alias, so existing controller constructors can migrate by renaming the type. [Routing guide](docs/routing.md)
-- `HttpContext` is a reference-counted handle. Cloning it shares the current request state. Request and response fields remain accessible through dereferencing.
-
 ### 0.3.2 New
 
-- `HyperConfig.max_socket_connections` limits open sockets across all HTTP and HTTPS listeners.
-- `HyperConfig.max_concurrent_requests` limits requests processed at the same time and answers **503** to the excess.
-- `HyperConfig.max_http2_requests_per_socket` limits concurrent streams on one HTTP/2 connection.
-- `HyperConfig.max_http_requests_per_socket_idle_timeout` closes connections without active requests. [Server limits](docs/hyper_server.md)
+- `HyperConfig.max_socket_connections` and `HyperConfig.max_concurrent_requests` limit sockets and active requests across all HTTP and HTTPS listeners. The server closes excess sockets immediately and returns **503 Service Unavailable** for excess requests before middleware runs. [Server limits](docs/hyper_server.md)
+- `HyperConfig.max_http2_requests_per_socket` limits concurrent streams per HTTP/2 connection. `HyperConfig.max_http_requests_per_socket_idle_timeout` limits the TLS handshake and the time a connection can stay idle.
+- Inject `CfgRequire<WebHostConfig>` to read the application name, run ID, bind addresses and HTTP/HTTPS ports. [Configuration guide](docs/appsettings.md)
+- `ASP_DOT_RUST_ENVIRONMENT` selects `Development`, `Staging` or `Production` case-insensitively. An unset variable defaults to `Development`. An invalid value stops startup. Inject `CfgRequire<Environment>` to read the [environment](docs/appsettings.md#environment).
+- `HttpContext::get_endpoint()` and `HttpRequest::get_endpoint()` expose the matched endpoint and its metadata. `HttpRequest::route_values()` and `query_values()` expose route and query parameters. [Routing guide](docs/routing.md)
+- `BufferStream` supports partial reads and replay. Call `request.enable_buffering()` before the first read you want to replay, then `request.seek_body(0)` to read the cached bytes again. Body binders still rewind the stream for the action.
 
 ### 0.3.2 Fix
 
-- A failing `accept`, such as when file descriptors run out, no longer spins the listener loop.
+- The `websocket` feature now includes its Base64 dependency. The [echo example](docs/web_sockets.md) builds with `websocket` alone.
+- Listeners wait 100 ms before retrying `accept()` after resource exhaustion, preventing a tight retry loop.
+- The default `appsettings.toml` now resolves relative to the working directory on every platform. The built-in `hyper_server` binding follows the same file.
+- Static file middleware checks decoded paths for filesystem roots, drive prefixes and remaining traversal segments before joining them to the document root.
+- Request panic reports filter additional Rust runtime and framework frames from backtraces.
 
 ### 0.3.2 Change
 
 | Old | New | Note |
-| ---- | ----- | ----- |
-| 200 HTTP/2 streams per connection (hyper default) | 20 | `max_http2_requests_per_socket` |
-| No idle connection timeout | 30 seconds | `max_http_requests_per_socket_idle_timeout` |
-| No socket or request limit | Sockets from `ulimit -n` (up to 65,536) and 10,000 requests | Set larger values if needed |
-| Every `HyperConfig` TOML field required | Omitted fields use defaults | |
+| --- | --- | --- |
+| No server-wide socket limit | Up to 65,536 sockets on Unix, based on the soft file descriptor limit. 65,536 elsewhere. | TLS handshakes, idle sockets and upgraded WebSockets count toward the limit. Restart to change it. A value of `0` rejects every connection. |
+| No server-wide request limit | 1,000,000 concurrent requests by default | A request holds its slot until middleware and the response body finish. A WebSocket upgrade releases the request slot. Restart to change the limit. A value of `0` rejects every request. |
+| Hyper supplied the HTTP/2 stream limit | 20 concurrent streams per connection by default | Changes apply to new connections after reload. |
+| No idle connection timeout | 30 seconds by default | Streaming responses keep the connection active. HTTP/2 PINGs do not reset the timer. Set `0` to disable both the idle and TLS handshake timers. |
+| All fields in `[hyper_server]` were required | Omitted fields use `HyperConfig::default()` | An empty section restores all defaults. |
+| `Application::run()` loaded TOML files | `ApplicationBuilder::build()` loads them in registration order | For file-backed entries, `update::<T>()` callbacks run again after each successful load or reload, in registration order. |
+| Background services ran independently of the web server | The web server runs as a [hosted service](docs/dependency_injection.md#hosted-services) | A hosted-service panic stops the other services, closes the listeners and aborts their connection tasks. |
+| Controllers received `HttpContextRef` | Controller constructors and derived controllers accept `HttpContext` directly with [asp_dot_rust_macros 0.3.1](asp_dot_rust_macros/changelog.md#031) | `HttpContextRef` remains a deprecated alias. Clones share request state. While one handle holds a mutable borrow, avoid accessing the context through another handle. [Controller injection](docs/dependency_injection.md) |
 
 ### 0.3.2 Breaking Change
 
 | Old | New | Note |
-| ---- | ----- | ----- |
-| `HyperConfig` struct literal with five fields | Four new fields | Add `..Default::default()` |
+| --- | --- | --- |
+| `third_party::chrono` and `LogInfo.timestamp: chrono::DateTime<chrono::Utc>` | `third_party::time` and `LogInfo.timestamp: time::UtcDateTime` | Use `unix_timestamp()` for Unix seconds. The console keeps its default UTC output and accepts `time`'s strftime directives plus `%.3f`. [Logging guide](docs/logging.md#configuring-output) |
+| Five-field `HyperConfig` literals | Four additional fields | Supply the new fields or append `..Default::default()`. |
+| Registration on `ConfigurationService` and `load_all_async().await` | Register entries on `builder.configuration` or a standalone `ConfigurationServiceBuilder` and call `build()`. | Read values through `ConfigurationService`. `update` callbacks must be `Send + Sync + 'static`. |
+| `Application.name`, `Application.runner_id` and the builder's public name, IP and port fields | `WebHostConfig.app_name`, `run_id`, `ip`, `http_port` and `https_port` | Configure listeners with the builder's `with_*` methods. |
+| `request.path() -> &str` | `request.path() -> Cow<'_, str>` | The decoded path resolves `.` and `..` segments and preserves encoded slashes such as `%2F`. Use `request.raw_path()` for the original path used by routing. |
+| `Route`, `RouteAttribute` and `route_attr` | `Endpoint`, `EndpointMetadata` and `metadata` | Replace `request.route_attributes()` and `request.route_attribute::<T>(key)` with `request.get_endpoint()` followed by `endpoint.metadata` or `endpoint.metadata.get::<T>(key)`. |
+| `ResolvedRoute.router_info`, `path_params` and `query_params` | `route_info`, `route_values` and `query_values` | Each `DecodableValue<String>` exposes `value` and `is_decoded`. Failed decoding preserves the raw text. |
+| `RequestBody` and `request.buffered_body()` | `BufferStream<Limited<Incoming>>` and `request.body.buffered()` | The buffer contains the bytes cached so far. `body.seek()` now takes `std::io::SeekFrom`. |
+| `request.enable_buffering().await` read the entire body | `request.enable_buffering()` enables caching from the current position | Remove `.await` and handle errors when reading the body. |
+| `HttpRequest.keep_alive` | Field removed | Hyper manages connection reuse. |
 
 ## 0.3.1
 

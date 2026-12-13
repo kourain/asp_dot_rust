@@ -88,9 +88,10 @@ impl ApplicationBuilder {
     /// paths will overwrite the previously loaded TLS configuration — all
     /// registered HTTPS ports share the same certificate.
     ///
-    /// Panics at build time (fail-fast) if the certificate or key file
-    /// cannot be read or is malformed, so misconfiguration is caught at
-    /// startup instead of on the first incoming HTTPS request.
+    /// # Panics
+    ///
+    /// Panics immediately if HTTP already uses the port or if either TLS file
+    /// cannot be read or parsed.
     #[cfg(feature = "https")]
     #[track_caller]
     pub fn with_https_port(&mut self, port: u16, cert_path: impl AsRef<std::path::Path>, key_path: impl AsRef<std::path::Path>) -> &mut Self {

@@ -6,6 +6,28 @@
 
 `ApplicationBuilder::new()` registers `WebHostConfig` in `builder.configuration`. It holds the application name, run UUID, bind addresses and HTTP/HTTPS ports. The IP and port methods update this entry through `builder.configuration.update::<WebHostConfig>(...)`. After `build()`, inject `CfgRequire<WebHostConfig>` to read the effective settings, including the default bind address and port.
 
+With no explicit addresses or ports, the server listens on `127.0.0.1:8080`. Call `builder.with_ip(...)` or `builder.with_http_port(...)` before `build()` to change the listener. An HTTPS-only configuration does not add a default HTTP port. See [server limits and TLS](./hyper_server.md) and [command-line arguments](./command_line_args.md).
+
+## Environment
+
+`ApplicationBuilder::new()` reads `ASP_DOT_RUST_ENVIRONMENT` once. The default is `Development` when the variable is unset. Valid values are `Development`, `Staging` and `Production`. Parsing ignores case and surrounding whitespace. An empty, unknown or non-Unicode value causes a panic during builder creation.
+
+Set the variable before starting the process. For example, in a POSIX shell, run `ASP_DOT_RUST_ENVIRONMENT=Production cargo run`. In PowerShell, set `$env:ASP_DOT_RUST_ENVIRONMENT = "Production"` before running `cargo run`.
+
+Inject `CfgRequire<Environment>` into a service or read the value directly from the builder. To load a separate file for a specific environment, register it explicitly.
+
+```rust
+use asp_dot_rust::{ApplicationBuilder, configuration::Environment};
+
+let mut builder = ApplicationBuilder::new("MyApp");
+let mode = builder.configuration.get::<Environment>().capture().unwrap();
+if **mode == Environment::Production {
+    builder.configuration.add_toml_file("appsettings.Production.toml", true);
+}
+```
+
+`Environment` is a static configuration entry. TOML reloads leave it unchanged. The built-in `hyper_server` binding reads only the default `appsettings.toml` unless you [change its file policy](./hyper_server.md#configure-the-listener).
+
 ## Core concepts
 
 | Concept | API | Purpose |
@@ -14,8 +36,8 @@
 | Entry | `configure::<T>(key)` | Binds the top-level value at `key` to `T`. The entry has no value until a file loads it. |
 | Entry with a policy | `configure_entry::<T>(key, allow_file)` | Same as `configure`, `allow_file` tells which files may update the entry. |
 | Static entry | `insert::<T>(\|cfg\| ...)` | Builds `T` from `T::default()` and the closure, no file changes it. |
-| Load | `build()` | Reads registered files and applies eligible entries. `ApplicationBuilder::build` calls it before it builds the middleware pipeline and opens a port. |
-| Get | `get::<T>() -> CfgReload<T>` | The only way to get a configuration, see below. |
+| Load | `build()` | `ApplicationBuilder::build()` loads files synchronously in registration order. `Application::run()` later builds the middleware pipeline and starts the listeners. |
+| Get | `get::<T>() -> CfgReload<T>` | Returns a handle to the registered entry. |
 
 ## Loading a TOML file and binding a section
 
@@ -110,13 +132,13 @@ Every `add_toml_file(path, true)` file is watched by `ConfigurationWatcherBackgr
 
 ## Missing files and sections
 
-- A file that does not exist is skipped (it is read when it is created later), nothing panics. A file that is not valid TOML is logged and skipped.
+- A missing or invalid file is logged and skipped. If the parent directory is watched, creating or fixing the file can trigger a reload.
 - A missing or invalid section preserves the current value. An entry created with `configure()` starts empty. One created with `configure_default_entry()` starts with `T::default()`.
 - A deserialization failure logs `Failed to parse [<key>] as <type name>`. Use `capture().has_value()` to check an entry that may be empty.
 
 ## Known limitations
 
-- Lookup uses one literal top-level key. Its value can be a scalar, array or table that deserializes into `T`. A key such as `"Section:SubSection"` is looked up literally. Environment variables do not participate in loading.
+- Lookup uses one literal top-level key. Its value can be a scalar, array or table that deserializes into `T`. A key such as `"Section:SubSection"` is looked up literally. Environment variables do not override TOML keys.
 
 ## API summary
 
@@ -127,9 +149,9 @@ Every `add_toml_file(path, true)` file is watched by `ConfigurationWatcherBackgr
 | `configure_entry::<T>(key, allow_file)` | `ConfigurationServiceBuilder` | Same as `configure`, with a `CfgEntryAllowReloadFile` policy. |
 | `configure_default_entry::<T>(key, policy)` | `ConfigurationServiceBuilder` | Bind a key with an initial `T::default()` and a file policy. |
 | `insert::<T>(custom)` | `ConfigurationServiceBuilder` | Replace the entry with a static value made from `T::default()` and `custom`. |
-| `update::<T>(custom)` | `ConfigurationServiceBuilder` | Modify a clone of the current value (or its default) and publish it to existing handles. For an entry bound to a file, `custom` runs again after every value read from a file, in registration order. If the type is absent, insert a static entry. |
-| `contains::<T>()` | `ConfigurationService` | Check whether `T` is registered, it may still have no value. |
-| `get::<T>()` | `ConfigurationService` | Returns the `CfgReload<T>` handle. Panics if `T` is unregistered. |
+| `update::<T>(custom)` | `ConfigurationServiceBuilder` | Modify a clone of the current value or its default. If the type is absent, insert a static entry. Callbacks must be `Send + Sync + 'static`. File-backed entries reapply them in registration order after each successful load or reload. |
+| `contains::<T>()` | Builder and service | Check whether `T` is registered. It may still have no value. |
+| `get::<T>()` | Builder and service | Returns the `CfgReload<T>` handle. Panics if `T` is unregistered. |
 | `build()` | `ConfigurationServiceBuilder` | Load eligible values from registered files in order. |
 | `capture()` | `CfgReload<T>` | The `CfgOption<T>` value now. |
 | `has_value()` / `unwrap()` / `unwrap_or_default()` | `CfgOption<T>` | Check / get the `CfgRequire<T>`, panics without a value / get it or `T::default()`. |

@@ -1,3 +1,29 @@
+//! Use `#[inject]` for a custom constructor or derive `DependencyInjectableService`
+//! to resolve dependencies directly into fields.
+//!
+//! ```
+//! use asp_dot_rust::{
+//!     configuration::Environment, macros::{DependencyInjectableService, inject},
+//!     prelude::{CfgRequire, Serv},
+//! };
+//!
+//! struct Settings { production: bool }
+//!
+//! #[inject]
+//! impl Settings {
+//!     fn new(mode: CfgRequire<Environment>) -> Self {
+//!         Self { production: **mode == Environment::Production }
+//!     }
+//! }
+//!
+//! #[derive(DependencyInjectableService)]
+//! struct Worker {
+//!     settings: Serv<Settings>,
+//!     #[di(default)]
+//!     calls: usize,
+//! }
+//! ```
+
 mod cycle_check;
 mod edge;
 mod inject_types;

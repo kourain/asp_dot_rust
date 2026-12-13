@@ -6,9 +6,9 @@ Action methods may take binder parameters. The `#[controller_route]` macro resol
 
 | Binder | Source | Missing / parse fail |
 | --- | --- | --- |
-| `FromRoute<T>` | `path_params` | HTTP 404 |
-| `FromQuery<T>` | `query_params` | HTTP 422 |
-| `FromOptionQuery<T>` | `query_params` | Alias of `FromQuery<Option<T>>`. Missing gives `None`. A supplied value that does not parse is HTTP 422, with or without `#[validate(...)]`. |
+| `FromRoute<T>` | `request.route_values()` | HTTP 404 |
+| `FromQuery<T>` | `request.query_values()` | HTTP 422 |
+| `FromOptionQuery<T>` | `request.query_values()` | Alias of `FromQuery<Option<T>>`. Missing gives `None`. A supplied value that does not parse is HTTP 422, with or without `#[validate(...)]`. |
 | `FromBody<T>` | one field of the JSON / XML body | HTTP 422 for a missing or invalid field, 400 for read failures. See the `QUERY` exceptions below. |
 | `FromOptionBody<T>` | one field of the JSON / XML body | Alias of `FromBody<Option<T>>`. Missing or `null` gives `None`. |
 | `FromForm<T>` | one field of the form body | Same as `FromBody<T>`. |
@@ -204,6 +204,6 @@ assert_eq!(first, second);
 - `body.read(&mut dst).await` returns the number of bytes copied. After a rewind it returns cached bytes first. Loop to fill a larger destination. A zero count for a nonempty destination indicates EOF.
 - `seek_body(0)` resets the read position. Before EOF, seeking beyond the cached prefix or relative to the end returns an error. After EOF, seeking beyond the end is allowed and reads return zero bytes.
 - The body binders (`FromBody`, `FromForm`, `Body`, `Form`) buffer the body on first use, read it from the start and rewind it to `0` afterwards. Several binders can read the same body and the action can still read it itself, no manual `seek_body(0)` is needed.
-- `request.body` is `BufferedStream<Limited<Incoming>>`.
+- `request.body` is a `BufferStream<Limited<Incoming>>`. `request.body.buffered()` exposes the bytes cached so far.
 
-For standalone streams, wrap the source with `asp_dot_rust::utils::BufferedStream::new(source)`. A Tokio `TcpStream` uses `AsyncReadExt` for reads. A Hyper `Incoming` supports byte reads and HTTP frame reads. Call `enable_buffering()` before the first read you want to replay. Both then support `seek(std::io::SeekFrom::Start(0))` and expose the cached prefix through `buffered()`.
+For standalone streams, wrap the source with `asp_dot_rust::utils::BufferStream::new(source)`. A Tokio `TcpStream` uses `AsyncReadExt` for reads. A Hyper `Incoming` supports byte reads and HTTP frame reads. Call `enable_buffering()` before the first read you want to replay. Both then support `seek(std::io::SeekFrom::Start(0))` and expose the cached prefix through `buffered()`.
