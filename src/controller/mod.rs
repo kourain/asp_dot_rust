@@ -38,11 +38,14 @@ pub use crate::macros::{attr, bind, controller_inject, controller_route, delete,
 pub use action_params::{
     BindError, Body, FieldError, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromParamField, FromParamValue, FromQuery, FromRoute, OptionalField, RequiredField,
 };
-pub use action_result::{ActionResult, results};
+pub use action_result::{ActionResult, results, write_borrowed_result};
+pub(crate) use action_result::write_result;
 pub use routing::*;
 pub use validation::{ControllerActionFieldValidate, Validate, ValidationError};
 
 #[async_trait::async_trait]
 pub trait Controller: DependencyInjectableController + Send + 'static {
-    async fn routing(&mut self, method_name: &'static str) -> Result<Box<dyn ActionResult + '_>, RoutingError>;
+    /// Return an owned result for the router to write after dropping the
+    /// controller, or None if the action result was already written.
+    async fn routing(&mut self, method_name: &'static str) -> Result<Option<Box<dyn ActionResult>>, RoutingError>;
 }

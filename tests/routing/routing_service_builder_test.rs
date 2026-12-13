@@ -14,7 +14,7 @@ impl DependencyInjectableController for ControllerA {
 }
 #[async_trait::async_trait]
 impl Controller for ControllerA {
-    async fn routing(&mut self, _method_name: &'static str) -> Result<Box<dyn ActionResult + '_>, RoutingError> {
+    async fn routing(&mut self, _method_name: &'static str) -> Result<Option<Box<dyn ActionResult>>, RoutingError> {
         Err(RoutingError::ActionNotFound)
     }
 }
@@ -28,7 +28,7 @@ impl DependencyInjectableController for ControllerB {
 }
 #[async_trait::async_trait]
 impl Controller for ControllerB {
-    async fn routing(&mut self, _method_name: &'static str) -> Result<Box<dyn ActionResult + '_>, RoutingError> {
+    async fn routing(&mut self, _method_name: &'static str) -> Result<Option<Box<dyn ActionResult>>, RoutingError> {
         Err(RoutingError::ActionNotFound)
     }
 }

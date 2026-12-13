@@ -13,7 +13,7 @@ impl DependencyInjectableController for TestController {
 }
 #[async_trait::async_trait]
 impl Controller for TestController {
-    async fn routing(&mut self, _method_name: &'static str) -> Result<Box<dyn ActionResult + '_>, RoutingError> {
+    async fn routing(&mut self, _method_name: &'static str) -> Result<Option<Box<dyn ActionResult>>, RoutingError> {
         Err(RoutingError::ActionNotFound)
     }
 }

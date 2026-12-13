@@ -146,25 +146,59 @@ impl RouteRegistration {
         &mut self,
         method_name_lit: &LitStr,
         method_name: &syn::Ident,
-        is_async: bool,
+        sig: &syn::Signature,
         bind_lets: proc_macro2::TokenStream,
         bind_args: &[proc_macro2::TokenStream],
         cfg_attrs: &[&Attribute],
     ) {
         let main_crate_path = asp_dot_rust_crate_path();
-        let invoke = if is_async {
-            quote! { self.#method_name(#(#bind_args),*).await }
+        let await_call = sig.asyncness.map(|_| quote!(.await));
+        // A result explicitly borrowing a shared receiver must finish writing
+        // while the controller is still alive.
+        let borrowed = sig.receiver().is_some_and(|r| r.mutability.is_none()) && matches!(&sig.output, syn::ReturnType::Type(_, ty) if borrows_receiver(ty));
+        let invoke = if borrowed {
+            quote! {
+                #main_crate_path::controller::write_borrowed_result(
+                    self, |controller| &mut controller.http_context,
+                    move |controller| ::std::boxed::Box::pin(async move {
+                        ::std::boxed::Box::<dyn #main_crate_path::controller::ActionResult + '_>::from(
+                            controller.#method_name(#(#bind_args),*) #await_call
+                        )
+                    })
+                ).await;
+                ::core::result::Result::Ok(::core::option::Option::None)
+            }
         } else {
-            quote! { self.#method_name(#(#bind_args),*) }
+            quote! {
+                ::core::result::Result::Ok(::core::option::Option::Some(::std::boxed::Box::<dyn #main_crate_path::controller::ActionResult>::from(
+                    self.#method_name(#(#bind_args),*) #await_call
+                )))
+            }
         };
 
         self.match_route.push(quote! {
             #(#cfg_attrs)*
             #method_name_lit => {
                 #bind_lets
-                ::core::result::Result::Ok(::std::boxed::Box::<dyn #main_crate_path::controller::ActionResult + '_>::from(#invoke))
+                #invoke
             }
         });
+    }
+}
+
+fn borrows_receiver(ty: &syn::Type) -> bool {
+    match ty {
+        syn::Type::Reference(_) => true,
+        syn::Type::ImplTrait(t) => t.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Lifetime(l) if l.ident != "static")),
+        syn::Type::TraitObject(t) => t.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Lifetime(l) if l.ident != "static")),
+        syn::Type::Path(t) => t.path.segments.iter().any(|segment| {
+            matches!(&segment.arguments, syn::PathArguments::AngleBracketed(args) if args.args.iter().any(|arg| match arg {
+                syn::GenericArgument::Lifetime(l) => l.ident != "static",
+                syn::GenericArgument::Type(ty) => borrows_receiver(ty),
+                _ => false,
+            }))
+        }),
+        _ => false,
     }
 }
 
@@ -204,7 +238,6 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
             .filter(|attr| is_route_path(attr.path()) || is_attr_attr(attr))
             .filter_map(|attr| attr_name(attr).cloned()));
         let method_name_lit = LitStr::new(&method_name.to_string(), method_name.span());
-        let is_async = impl_method.sig.asyncness.is_some();
         let cfg_attrs: Vec<_> = impl_method.attrs.iter().filter(|attr| attr.path().is_ident("cfg")).collect();
         // TODO: change to all attrs
         let method_entries = match parse_attr_entries(&impl_method.attrs, &format!("`{}`", method_name)) {
@@ -262,7 +295,14 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
                 Err(e) => return e,
             };
             let (bind_lets, bind_args) = generate_bind_code(&params);
-            route_registration.push_match_route(&method_name_lit, method_name, is_async, bind_lets, &bind_args, &cfg_attrs);
+            route_registration.push_match_route(&method_name_lit, method_name, &impl_method.sig, bind_lets, &bind_args, &cfg_attrs);
+            // Rust 2024 opaque returns capture the receiver lifetime by default.
+            if let syn::ReturnType::Type(_, ty) = &mut impl_method.sig.output
+                && let syn::Type::ImplTrait(opaque) = ty.as_mut()
+                && !opaque.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Lifetime(_)))
+            {
+                opaque.bounds.push(syn::parse_quote!('static));
+            }
         }
     }
 
@@ -276,7 +316,7 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
         #[async_trait::async_trait]
         impl #main_crate_path::controller::Controller for #self_ty {
             async fn routing(&mut self, method_name: &'static str) -> ::core::result::Result<
-                ::std::boxed::Box<dyn #main_crate_path::controller::ActionResult + '_>,
+                ::core::option::Option<::std::boxed::Box<dyn #main_crate_path::controller::ActionResult>>,
                 #main_crate_path::controller::RoutingError,
             > {
                 match method_name {
