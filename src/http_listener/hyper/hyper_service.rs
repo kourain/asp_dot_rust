@@ -108,7 +108,8 @@ where
                 req.extensions_mut().insert(super::RequestSlot::new(&request));
                 req
             };
-            let custom_req = HttpRequest::from_http(req, routing_info, max_body_size, client_socket_addr, local_listen_socket_addr, connection_id);
+            let mut custom_req = HttpRequest::from_http(req, routing_info, max_body_size, client_socket_addr, local_listen_socket_addr, connection_id);
+            custom_req.body.set_read_timeout(Duration::from_secs(limits.request_body_read_timeout));
 
             // The response sends its head through `head_rx` as soon as the first byte is written or the response is complete
             let (custom_resp, head_rx) = HttpResponse::new_streaming(&custom_req.method);

@@ -68,11 +68,13 @@ fn hyper_settings_default_omitted_fields() {
     assert_eq!(empty.max_request_body_size, 100 * 1024 * 1024);
     assert_eq!(empty.max_request_headers_size, 32 * 1024);
     assert_eq!(empty.header_read_timeout, 10);
+    assert_eq!(empty.request_body_read_timeout, 30);
     assert_eq!(empty.http2_keep_alive_interval, 20);
     assert_eq!(empty.http2_keep_alive_timeout, 10);
     assert_eq!(empty.max_concurrent_requests, 1_000_000);
 
-    let partial: HyperConfig = toml::from_str("max_http_requests_per_socket_idle_timeout = 0").unwrap();
+    let partial: HyperConfig = toml::from_str("max_http_requests_per_socket_idle_timeout = 0\nrequest_body_read_timeout = 0").unwrap();
+    assert_eq!(partial.request_body_read_timeout, 0);
     assert_eq!(partial.max_http_requests_per_socket_idle_timeout, 0);
     assert_eq!(partial.header_read_timeout, 10);
     assert_eq!(partial.max_socket_connections, HyperConfig::default().max_socket_connections);

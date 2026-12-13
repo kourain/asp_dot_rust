@@ -5,6 +5,9 @@ use super::error::BindError;
 /// Buffer once and leave the request cursor at the start for the next binder or the action.
 pub(super) async fn read_body_for_binding(request: &mut HttpRequest) -> Result<&[u8], BindError> {
     request.body.buffer_to_end().await.map_err(|error| {
+        if request.body.read_timed_out() {
+            return BindError::RequestTimeout;
+        }
         let mut cause: &(dyn std::error::Error + 'static) = &error;
         while !cause.is::<http_body_util::LengthLimitError>() {
             let Some(source) = cause.source() else { return BindError::BodyRead(error.to_string()) };

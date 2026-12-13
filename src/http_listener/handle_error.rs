@@ -92,6 +92,17 @@ impl HandleError {
                 }
             }
 
+            if http_context.request.body.read_timed_out() {
+                if http_context.response.has_started() {
+                    http_context.abort();
+                } else {
+                    http_context.response.reset_error(http::StatusCode::REQUEST_TIMEOUT);
+                    if http_context.request.http_version <= http::Version::HTTP_11 {
+                        http_context.response.headers.insert(http::header::CONNECTION, http::HeaderValue::from_static("close"));
+                    }
+                }
+            }
+
             LOGGER::info(format!(
                 "{} {} {:?} {} {} in {:.3} ms",
                 http_context.request.client_socket_addr,

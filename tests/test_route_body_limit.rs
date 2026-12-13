@@ -140,6 +140,24 @@ impl LimitController {
         results::ok(self.read_all().await)
     }
 
+    #[post("/retry")]
+    pub async fn retry(&mut self) -> impl ActionResult {
+        self.http_context.response.write_async("started").await.unwrap();
+        let body = &mut self.http_context.request.body;
+        while tokio::time::timeout(Duration::from_millis(300), body.frame()).await.is_err() {}
+        results::ok("")
+    }
+
+    #[post("/pause")]
+    pub async fn pause(&mut self) -> impl ActionResult {
+        let body = &mut self.http_context.request.body;
+        body.enable_buffering();
+        assert_eq!(body.read_exact(1).await.unwrap(), b"a");
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        body.seek(std::io::SeekFrom::Start(0)).unwrap();
+        results::ok(String::from_utf8(body.read_to_end().await.unwrap()).unwrap())
+    }
+
     #[post("/value_small")]
     #[max_body_size(10)]
     pub async fn value_small(&self) -> impl ActionResult {
@@ -193,6 +211,18 @@ mod controller_level {
 }
 
 async fn start_server() -> u16 {
+    start_configured_server(|_| {}).await
+}
+
+async fn start_server_with_timeout(seconds: u64) -> u16 {
+    start_configured_server(|config| {
+        config.request_body_read_timeout = seconds;
+        config.max_concurrent_requests = 1;
+    })
+    .await
+}
+
+async fn start_configured_server(configure: impl Fn(&mut HyperConfig)) -> u16 {
     LOGGER::disable();
     let port = {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -202,6 +232,7 @@ async fn start_server() -> u16 {
     builder.with_loopback_ip().with_http_port(port);
     builder.configuration.insert(|config: &mut HyperConfig| {
         config.max_request_body_size = DEFAULT_LIMIT;
+        configure(config);
     });
     builder.add_controllers();
     tokio::spawn(builder.build().run());
@@ -212,6 +243,83 @@ async fn start_server() -> u16 {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("server did not start on port {port}");
+}
+
+#[tokio::test]
+async fn slow_chunked_form_times_out_even_with_progress_and_releases_the_slot() {
+    let port = start_server_with_timeout(1).await;
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    socket
+        .write_all(b"POST /bind_small HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nv\r\n")
+        .await
+        .unwrap();
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            tokio::select! {
+                result = socket.read_buf(&mut response) => {
+                    if result.unwrap() == 0 {
+                        break;
+                    }
+                }
+                _ = tokio::time::sleep(Duration::from_millis(300)) => {
+                    socket.write_all(b"1\r\na\r\n").await.unwrap();
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let response = String::from_utf8(response).unwrap().to_ascii_lowercase();
+    assert!(response.starts_with("http/1.1 408"), "{response}");
+    assert!(response.contains("connection: close"));
+    assert_eq!(post_sized(port, "/read_default", 4).await, (200, "ok".into()));
+}
+
+#[tokio::test]
+async fn cancelled_reads_share_the_budget_and_timeout_breaks_an_active_response() {
+    let port = start_server_with_timeout(1).await;
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    socket.write_all(b"POST /retry HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n").await.unwrap();
+    let mut response = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(4), socket.read_to_end(&mut response)).await.unwrap();
+    let response = String::from_utf8(response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.contains("started"));
+    assert!(!response.ends_with("0\r\n\r\n"));
+    assert_eq!(post_sized(port, "/read_default", 1).await.0, 200);
+}
+
+#[tokio::test]
+async fn application_processing_and_buffer_replay_do_not_consume_the_read_timeout() {
+    let port = start_server_with_timeout(1).await;
+    assert_eq!(send(port, "POST", "/pause", "Content-Length: 2", "ab").await, (200, "ab".into()));
+}
+
+#[tokio::test]
+async fn http2_stalled_upload_times_out_and_the_connection_accepts_another_request() {
+    use http_body_util::{BodyExt, channel::Channel};
+    use hyper_util::rt::{TokioExecutor, TokioIo};
+
+    let port = start_server_with_timeout(1).await;
+    let socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let (mut client, connection) = hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(socket)).await.unwrap();
+    let driver = tokio::spawn(connection);
+    let request = || http::Request::post(format!("http://127.0.0.1:{port}/read_default"));
+    let (upload, body) = Channel::<hyper::body::Bytes, std::io::Error>::new(1);
+    let stalled = request().header("content-length", "4").body(body).unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(4), client.send_request(stalled)).await.unwrap().unwrap();
+    assert_eq!(response.status(), 408);
+    assert!(!response.headers().contains_key("connection"));
+    response.into_body().collect().await.unwrap();
+    drop(upload);
+
+    let (finished, body) = Channel::new(1);
+    drop(finished);
+    let response = client.send_request(request().body(body).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "ok");
+    driver.abort();
 }
 
 /// Sends a request and returns (status, body of the response).
