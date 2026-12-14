@@ -27,7 +27,7 @@ async fn home_controller_under_load() {
     let mut app = builder.build();
     app.Use(async |ctx, next| {
         let id = *ctx.request.request_id;
-        next(ctx).await;
+        next(ctx).await.unwrap();
         assert_eq!(*ctx.request.request_id, id);
         assert_eq!(ctx.response.status_code, http::StatusCode::OK);
         assert_eq!(ctx.response.body, b"<html><body><h1>Hello, World!</h1></body></html>");

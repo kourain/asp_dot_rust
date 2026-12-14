@@ -5,6 +5,7 @@ use crate::{
     http_context::{HttpContext, HttpHeaderExt, HttpResponse, append_vary},
     logging::LOGGER,
     macros::middleware,
+    AspResult,
     middleware::MiddlewareNext,
     services::configuration::ConfigurationService,
 };
@@ -135,10 +136,11 @@ impl CompressionMiddleware {
             configuration: configuration.unwrap_or_default(),
         }
     }
-    pub async fn invoke_async(&self, http_context: &mut HttpContext) {
-        self.next.next_async(http_context).await;
+    pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
+        self.next.next_async(http_context).await?;
         let context: &mut crate::http_context::HttpContextValue = http_context;
         self.compress_response(&context.request.headers, &mut context.response).await;
+        Ok(())
     }
     fn should_compress(&self, response: &HttpResponse) -> bool {
         let status = response.status_code;

@@ -31,7 +31,9 @@ impl LimitController {
     async fn read_all(&mut self) -> &'static str {
         let body = &mut self.http_context.request.body;
         while let Some(frame) = body.frame().await {
-            if frame.is_err() {
+            if let Err(error) = frame {
+                let source = std::error::Error::source(&error).unwrap();
+                assert!(source.is::<http_body_util::LengthLimitError>(), "{source}");
                 return "limit";
             }
         }
@@ -59,7 +61,7 @@ impl LimitController {
         assert_eq!(body.len_buffered(), Some(600));
         assert!(body.read_exact(0).await.unwrap().is_empty());
         let eof = body.read_exact(1).await.unwrap_err();
-        assert_eq!(eof.downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::UnexpectedEof);
+        assert_eq!(std::error::Error::source(&eof).unwrap().downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::UnexpectedEof);
         results::ok("complete".to_owned())
     }
     #[post("/late-buffer")]

@@ -4,30 +4,33 @@ use futures::future::BoxFuture;
 use crate::{
     dependency_injection::DependencyInjectableMiddleware,
     http_context::HttpContext,
-    middleware::{Middleware, MiddlewareNext},
+    AspResult,
+    middleware::{Middleware, MiddlewareNext, MiddlewareOutcome},
     services::service_provider::ServiceProviderScope,
 };
 
-pub type MiddlewareFnNext = dyn for<'a> Fn(&'a mut HttpContext) -> BoxFuture<'a, ()> + Send + Sync;
+pub type MiddlewareFnNext = dyn for<'a> Fn(&'a mut HttpContext) -> BoxFuture<'a, AspResult> + Send + Sync;
 
 // Calling a clone by value lets the future own its captures and borrow the request.
 #[doc(hidden)]
 pub trait SendMiddlewareCall<'a> {
-    fn call(self, ctx: &'a mut HttpContext, next: &'a MiddlewareFnNext) -> impl Future<Output = ()> + Send + 'a;
+    fn call(self, ctx: &'a mut HttpContext, next: &'a MiddlewareFnNext) -> impl Future<Output = AspResult> + Send + 'a;
 }
 
-impl<'a, F, Fut> SendMiddlewareCall<'a> for F
+impl<'a, F, Fut, R> SendMiddlewareCall<'a> for F
 where
-    F: FnOnce(&'a mut HttpContext, &'a MiddlewareFnNext) -> Fut,
-    Fut: Future<Output = ()> + Send + 'a,
+    F: FnOnce(&'a mut HttpContext, &'a MiddlewareFnNext) -> Fut + 'a,
+    Fut: Future<Output = R> + Send + 'a,
+    R: MiddlewareOutcome,
 {
-    fn call(self, ctx: &'a mut HttpContext, next: &'a MiddlewareFnNext) -> impl Future<Output = ()> + Send + 'a {
-        self(ctx, next)
+    fn call(self, ctx: &'a mut HttpContext, next: &'a MiddlewareFnNext) -> impl Future<Output = AspResult> + Send + 'a {
+        let future = self(ctx, next);
+        async move { future.await.into_middleware_result() }
     }
 }
 
 pub(crate) struct MiddlewareFn {
-    invoker: Box<dyn for<'a> Fn(&'a mut HttpContext, &'a MiddlewareFnNext) -> BoxFuture<'a, ()> + Send + Sync>,
+    invoker: Box<dyn for<'a> Fn(&'a mut HttpContext, &'a MiddlewareFnNext) -> BoxFuture<'a, AspResult> + Send + Sync>,
     next: Box<MiddlewareFnNext>,
 }
 
@@ -49,8 +52,8 @@ impl MiddlewareFn {
 #[async_trait]
 impl DependencyInjectableMiddleware for MiddlewareFn {
     async fn inject(_: &ServiceProviderScope, next: MiddlewareNext) -> Self {
-        async fn forward(ctx: &mut HttpContext, next: &MiddlewareFnNext) {
-            next(ctx).await;
+        async fn forward(ctx: &mut HttpContext, next: &MiddlewareFnNext) -> AspResult {
+            next(ctx).await
         }
         Self::new(forward, next)
     }
@@ -58,7 +61,7 @@ impl DependencyInjectableMiddleware for MiddlewareFn {
 
 #[async_trait]
 impl Middleware for MiddlewareFn {
-    async fn inject_invoke_async(&self, ctx: &mut HttpContext) {
-        (self.invoker)(ctx, &*self.next).await;
+    async fn inject_invoke_async(&self, ctx: &mut HttpContext) -> AspResult {
+        (self.invoker)(ctx, &*self.next).await
     }
 }

@@ -39,6 +39,9 @@ async fn buffered_body_replays_the_length_limit_error() {
     body.enable_buffering();
     for _ in 0..2 {
         let error = body.read_to_end().await.unwrap_err();
-        assert!(error.source().unwrap().is::<LengthLimitError>());
+        let mut cause: &(dyn std::error::Error + 'static) = &error;
+        while !cause.is::<LengthLimitError>() {
+            cause = cause.source().expect("missing LengthLimitError in error chain");
+        }
     }
 }

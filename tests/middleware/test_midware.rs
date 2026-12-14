@@ -15,6 +15,6 @@ impl TestMidware {
     }
     pub async fn invoke_async(&self, http_context: &mut asp_dot_rust::http_context::HttpContext) {
         self.test_state.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.next.next_async(http_context).await;
+        self.next.next_async(http_context).await.unwrap();
     }
 }

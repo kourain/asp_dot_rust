@@ -81,20 +81,19 @@ impl Application {
         );
         self
     }
-    /// Registers inline middleware. Await next(ctx) to continue down the pipeline.
+    /// Registers inline middleware. Return the result of `next(ctx).await` to forward it.
     ///
     /// ```no_run
     /// # async fn serve(mut app: asp_dot_rust::Application) {
-    /// app.Use(async |ctx, next| {
-    ///     next(ctx).await;
-    /// });
+    /// app.Use(async |ctx, next| { next(ctx).await });
     /// app.run().await;
     /// # }
     /// ```
     #[allow(non_snake_case)]
-    pub fn Use<F>(&mut self, handler: F) -> &mut Self
+    pub fn Use<F, R>(&mut self, handler: F) -> &mut Self
     where
-        F: AsyncFnOnce(&mut HttpContext, &MiddlewareFnNext) + for<'a> SendMiddlewareCall<'a> + Clone + Send + Sync + 'static,
+        F: AsyncFnOnce(&mut HttpContext, &MiddlewareFnNext) -> R,
+        F: for<'a> SendMiddlewareCall<'a> + Clone + Send + Sync + 'static,
     {
         self.use_factory(move |next| MiddlewareFn::new(handler.clone(), next))
     }

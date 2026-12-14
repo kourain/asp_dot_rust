@@ -76,6 +76,11 @@ Requests that finish the middleware pipeline produce an Info access log with the
 [INF] 2026-10-04 12:00:00 127.0.0.1:51514 GET HTTP/1.1 200 OK /users/42 in 1.230 ms
 ```
 
+An unhandled `AspError` produces an error log with the request identifiers. Set
+`RUST_LIB_BACKTRACE=1` before starting the process to include the backtrace
+captured when the `AspError` was created. With `?` converting a different
+error type, this is the conversion point. Backtraces stay in the server log.
+
 With `panic = "unwind"`, the server catches a handler or middleware panic
 and logs an error with the request identifiers, source location, and backtrace.
 It sends HTTP 500 if the headers are still pending or aborts the stream if
@@ -89,18 +94,18 @@ Backtrace:
 
 The server captures the backtrace at the panic site without requiring
 `RUST_BACKTRACE`. A panic outside a request goes to the previous panic hook.
-The request log omits the panic hook and standard
-future polling frames. It keeps source locations for the remaining frames
-and cuts off the backtrace at `HandleError::run` when that frame is available.
+Both `AspError` and panic logs omit backtrace capture, error conversion,
+panic hook and standard future polling frames. They number the remaining
+frames from zero, preserve source locations and middleware calls, and stop
+at `HandleError::run` when that frame is available.
 
 With `panic = "abort"`, Rust runs the process's existing panic hook before
 terminating the process. The server leaves that hook in place.
 
 `HttpContext::request.request_id` (`Ulid`, one per request) and
 `.connection_id` (`Ulid`, shared by every request on the same keep-alive
-connection) are available if you want to log them yourself from a
-middleware or handler — currently the built-in access-log line above does
-**not** include them, only the panic line does.
+connection) are available to middleware and handlers. The built-in error and
+panic logs include both identifiers.
 
 ## Writing your own log sink
 

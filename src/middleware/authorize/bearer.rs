@@ -4,6 +4,7 @@ use crate::{
     dependency_injection::CfgRequire,
     http_context::{HttpContext, HttpHeaderExt, USER_CONTEXT_KEY},
     macros::middleware,
+    AspResult,
     middleware::{AuthUser, MiddlewareNext},
 };
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode};
@@ -22,19 +23,20 @@ impl JwtAuthorizeMiddleware {
         Self { next, jwt_config: jwt_config }
     }
 
-    pub async fn invoke_async(&self, http_context: &mut HttpContext) {
-        match try_parse_jwt(http_context, &self.jwt_config) {
+    pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
+        match parse_jwt(http_context, &self.jwt_config) {
             Ok(user) => {
                 http_context.set_item(USER_CONTEXT_KEY, user);
-                self.next.next_async(http_context).await;
+                return self.next.next_async(http_context).await;
             }
             Err(()) => write_unauthorized(http_context),
         }
+        Ok(())
     }
 }
 
 /// Validate `Authorization: Bearer <jwt>` with `JwtAuthConfiguration` and build `AuthUser`.
-fn try_parse_jwt(http_context: &HttpContext, config: &JwtAuthConfiguration) -> Result<AuthUser, ()> {
+fn parse_jwt(http_context: &HttpContext, config: &JwtAuthConfiguration) -> Result<AuthUser, ()> {
     let auth_header = http_context.request.headers.authorization().ok_or(())?;
     let mut parts = auth_header.splitn(2, char::is_whitespace);
     let scheme = parts.next().ok_or(())?;

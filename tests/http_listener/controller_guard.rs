@@ -63,7 +63,7 @@ async fn controller_returns_exclusive_access_even_on_cancellation_and_unwind() {
                 let phase = ctx.take_item::<&'static str>("phase").unwrap();
                 ctx.response.headers.insert("x-phase", phase.parse().unwrap());
                 match outcome {
-                    Ok(Ok(())) => {}
+                    Ok(Ok(result)) => result.unwrap(),
                     Ok(Err(_)) => ctx.response.status_code = http::StatusCode::INTERNAL_SERVER_ERROR,
                     Err(_) => ctx.response.status_code = http::StatusCode::REQUEST_TIMEOUT,
                 }
