@@ -11,11 +11,10 @@ use futures_util::FutureExt;
 use http::header;
 #[cfg(panic = "unwind")]
 use http::StatusCode;
-use std::backtrace::BacktraceStatus;
+use std::backtrace::{Backtrace, BacktraceStatus};
 #[cfg(panic = "unwind")]
 use std::{
     any::Any,
-    backtrace::Backtrace,
     cell::Cell,
     panic::{self, AssertUnwindSafe, Location},
     sync::{Arc, Once},
@@ -77,12 +76,7 @@ impl HandleError {
             };
             if let Err(error) = result {
                 let message = format!("Request {}:{}, Unhandled request error: {error}", http_context.request.connection_id, *http_context.request.request_id);
-                let backtrace = error.backtrace();
-                if backtrace.status() == BacktraceStatus::Captured {
-                    LOGGER::error(format!("{message}\nBacktrace:\n{backtrace}"));
-                } else {
-                    LOGGER::error(message);
-                }
+                LOGGER::error(Self::format_report(message, error.backtrace()));
                 if http_context.response.has_started() {
                     http_context.abort();
                 } else {
@@ -142,7 +136,13 @@ impl HandleError {
         format!("Request {}:{}, Unhandled panic{origin} (thread {thread}): {message}", connection_id, request_id)
     }
 
-    #[cfg(panic = "unwind")]
+    fn format_report(message: String, backtrace: &Backtrace) -> String {
+        if backtrace.status() != BacktraceStatus::Captured {
+            return message;
+        }
+        format!("{message}\nBacktrace:\n{}", Self::clean_request_backtrace(&backtrace.to_string()))
+    }
+
     fn clean_request_backtrace(backtrace: &str) -> String {
         use std::fmt::Write as _;
 
@@ -157,6 +157,7 @@ impl HandleError {
             .position(|line| frame_symbol(line).is_some_and(|symbol| symbol.starts_with("std::panicking::panic_with_hook")))
             .map_or(0, |index| index + 1);
         let handler_module = concat!(module_path!(), "::");
+        let error_module = concat!(env!("CARGO_CRATE_NAME"), "::error::");
         let mut output = String::new();
         let mut frame_count = 0;
         let mut keep_location = false;
@@ -167,12 +168,25 @@ impl HandleError {
                 if receiver.strip_prefix(handler_module).and_then(|symbol| symbol.split("::").nth(1)) == Some("run") {
                     break;
                 }
-                let panic_runtime = ["std::panicking::", "core::panicking::", "std::sys::backtrace::", "std::backtrace::", "rust_begin_unwind", "__rustc::rust_begin_unwind"]
-                    .iter()
-                    .any(|prefix| symbol.starts_with(prefix));
+                let runtime = [
+                    "std::panicking::",
+                    "core::panicking::",
+                    "std::sys::backtrace::",
+                    "std::backtrace::",
+                    "std::backtrace_rs::",
+                    "rust_begin_unwind",
+                    "__rustc::rust_begin_unwind",
+                ]
+                .iter()
+                .any(|prefix| symbol.starts_with(prefix));
+                let error_conversion = frame_count == 0
+                    && (receiver.starts_with(error_module)
+                        || receiver.starts_with("core::convert::")
+                        || symbol.contains(" as core::convert::Into<")
+                        || (receiver.starts_with("core::result::") && symbol.contains("::from_residual")));
                 let future_adapter = (symbol.starts_with("core::future::future::") && symbol.contains("::poll"))
                     || ((symbol.starts_with("<alloc::boxed::Box<") || symbol.starts_with("<core::pin::Pin<")) && symbol.contains(" as core::future::future::Future>::poll"));
-                keep_location = !panic_runtime && !future_adapter;
+                keep_location = !runtime && !error_conversion && !future_adapter;
                 if keep_location {
                     let _ = writeln!(output, "{frame_count:>4}: {symbol}");
                     frame_count += 1;
@@ -197,8 +211,7 @@ impl HandleError {
                 let in_request = REQUEST_PANIC
                     .try_with(|request| {
                         let message = Self::format_message(&request.connection_id, &request.request_id, info.payload(), info.location());
-                        let backtrace = Backtrace::force_capture().to_string();
-                        let report = format!("{message}\nBacktrace:\n{}", Self::clean_request_backtrace(&backtrace));
+                        let report = Self::format_report(message, &Backtrace::force_capture());
                         request.report.set(Some(report));
                     })
                     .is_ok();

@@ -94,9 +94,10 @@ Backtrace:
 
 The server captures the backtrace at the panic site without requiring
 `RUST_BACKTRACE`. A panic outside a request goes to the previous panic hook.
-The request log omits the panic hook and standard
-future polling frames. It keeps source locations for the remaining frames
-and cuts off the backtrace at `HandleError::run` when that frame is available.
+Both `AspError` and panic logs omit backtrace capture, error conversion,
+panic hook and standard future polling frames. They number the remaining
+frames from zero, preserve source locations and middleware calls, and stop
+at `HandleError::run` when that frame is available.
 
 With `panic = "abort"`, Rust runs the process's existing panic hook before
 terminating the process. The server leaves that hook in place.

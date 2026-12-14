@@ -863,6 +863,7 @@ async fn asp_error_backtrace_is_captured_and_logged_at_the_origin() {
     LOGGER::disable_default_logger();
     let mut logs = LOGGER::spawn_log_receiver();
     let port = start_server(|app| {
+        app.use_compression();
         app.Use(async move |ctx, next| -> AspResult {
             let error = next(ctx).await.expect_err("expected the controller to return an AspError");
             let expected_status = if capture_enabled { BacktraceStatus::Captured } else { BacktraceStatus::Disabled };
@@ -885,10 +886,7 @@ async fn asp_error_backtrace_is_captured_and_logged_at_the_origin() {
                 assert_eq!(log.level, LogLevel::Error);
                 if capture_enabled {
                     let (_, backtrace) = log.message.split_once(BACKTRACE_LABEL).expect("expected a backtrace in the log");
-                    assert!(!backtrace.trim().is_empty());
-                    if cfg!(debug_assertions) {
-                        assert!(backtrace.contains("request_error_backtrace_origin"), "{backtrace}");
-                    }
+                    assert_request_backtrace(backtrace, "request_error_backtrace_origin");
                 } else {
                     assert!(!log.message.contains(BACKTRACE_LABEL));
                 }
@@ -898,6 +896,22 @@ async fn asp_error_backtrace_is_captured_and_logged_at_the_origin() {
     })
     .await
     .expect("request error was not logged");
+}
+
+fn assert_request_backtrace(backtrace: &str, origin: &str) {
+    assert!(!backtrace.trim().is_empty());
+    if cfg!(debug_assertions) {
+        let first_frame = backtrace.lines().next().unwrap();
+        assert!(first_frame.trim_start().starts_with("0: ") && first_frame.contains(origin), "{backtrace}");
+        assert!(backtrace.contains("::middleware::compression::"), "{backtrace}");
+        assert!(backtrace.contains("::middleware::auto_route::"), "{backtrace}");
+        assert!(!backtrace.contains("install_request_panic_hook"), "{backtrace}");
+        assert!(!backtrace.contains("core::panicking::"), "{backtrace}");
+        assert!(!backtrace.contains("core::future::future::"), "{backtrace}");
+        assert!(!backtrace.lines().any(|line| line.contains("::handle_error::") && line.contains("::run::")), "{backtrace}");
+        assert!(!backtrace.contains("hyper::"), "{backtrace}");
+        assert!(!backtrace.contains("tokio::runtime"), "{backtrace}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -948,19 +962,7 @@ async fn panic_before_any_write_returns_500() {
     assert!(request_id.parse::<ulid::Ulid>().is_ok(), "{request_id}");
     assert!(origin.starts_with(file!()), "{origin}");
     assert!(origin.contains(" (thread "), "{origin}");
-    assert!(!backtrace.trim().is_empty(), "{panic_log:?}");
-    if cfg!(debug_assertions) {
-        let first_frame = backtrace.lines().next().unwrap();
-        assert!(first_frame.trim_start().starts_with("0: ") && first_frame.contains("stream_panic_before"), "{backtrace}");
-        assert!(backtrace.contains("::middleware::compression::"), "{backtrace}");
-        assert!(backtrace.contains("::middleware::auto_route::"), "{backtrace}");
-        assert!(!backtrace.contains("install_request_panic_hook"), "{backtrace}");
-        assert!(!backtrace.contains("core::panicking::"), "{backtrace}");
-        assert!(!backtrace.contains("core::future::future::"), "{backtrace}");
-        assert!(!backtrace.lines().any(|line| line.contains("::handle_error::") && line.contains("::run::")), "{backtrace}");
-        assert!(!backtrace.contains("hyper::"), "{backtrace}");
-        assert!(!backtrace.contains("tokio::runtime"), "{backtrace}");
-    }
+    assert_request_backtrace(backtrace, "stream_panic_before");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
