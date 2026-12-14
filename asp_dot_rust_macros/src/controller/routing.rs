@@ -153,10 +153,20 @@ impl RouteRegistration {
     ) {
         let main_crate_path = asp_dot_rust_crate_path();
         let await_call = sig.asyncness.map(|_| quote!(.await));
+        let returns_unit = match &sig.output {
+            syn::ReturnType::Default => true,
+            syn::ReturnType::Type(_, ty) => matches!(ty.as_ref(), syn::Type::Tuple(tuple) if tuple.elems.is_empty()),
+        };
         // A result explicitly borrowing a shared receiver must finish writing
         // while the controller is still alive.
-        let borrowed = sig.receiver().is_some_and(|r| r.mutability.is_none()) && matches!(&sig.output, syn::ReturnType::Type(_, ty) if borrows_receiver(ty));
-        let invoke = if borrowed {
+        let borrowed = sig.receiver().is_some_and(|r| r.mutability.is_none())
+            && matches!(&sig.output, syn::ReturnType::Type(_, ty) if borrows_receiver(ty));
+        let invoke = if returns_unit {
+            quote! {
+                self.#method_name(#(#bind_args),*) #await_call;
+                ::core::result::Result::Ok(::core::option::Option::None)
+            }
+        } else if borrowed {
             quote! {
                 #main_crate_path::controller::write_borrowed_result(
                     self, |controller| &mut controller.http_context,

@@ -172,6 +172,17 @@ impl StreamController {
         results::NoContent()
     }
 
+    #[get("/complete/unit")]
+    pub fn index(&self) {}
+
+    #[get("/complete/manual/{id}")]
+    pub fn manual_response(&mut self, id: FromRoute<u32>) -> () {
+        let response = &mut self.http_context.response;
+        response.status_code = http::StatusCode::CREATED;
+        response.headers.insert_str("X-Test", "manual");
+        response.body = format!("created {}", *id).into_bytes();
+    }
+
     #[get("/complete/status/{status}")]
     pub fn complete_status(&self, status: FromRoute<u16>) -> Box<dyn ActionResult> {
         let location = "/complete/text";
@@ -202,21 +213,19 @@ impl StreamController {
     // ----- streamed responses -----
 
     #[get("/stream/chunks")]
-    pub async fn stream_chunks(&mut self) -> impl ActionResult {
+    pub async fn stream_chunks(&mut self) {
         self.http_context.response.headers.insert_str("Content-Type", "text/plain");
         for part in ["one\n", "two\n", "three\n"] {
             self.http_context.response.write_async(part).await.unwrap();
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
-        results::ok("")
     }
 
     #[get("/stream/status")]
-    pub async fn stream_status(&mut self) -> impl ActionResult {
+    pub async fn stream_status(&mut self) -> () {
         self.http_context.response.status_code = http::StatusCode::CREATED;
         self.http_context.response.headers.insert_str("X-Test", "yes");
         self.http_context.response.write_bytes_async("created".to_string()).await.unwrap();
-        results::ok("")
     }
 
     #[get("/stream/mixed")]
@@ -622,6 +631,19 @@ async fn complete_responses_keep_the_connection_alive() {
     assert_eq!(head.status, 404);
     let (head, body) = conn.get("/complete/text", &[]).await;
     assert_eq!((head.status, body.as_slice()), (200, TEXT_BODY.as_bytes()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unit_actions_preserve_the_default_and_manually_written_responses() {
+    let mut conn = Conn::connect(start_server(|_| {}).await).await;
+    let (head, body) = conn.get("/complete/unit", &[]).await;
+    assert_eq!(head.status, 204);
+    assert!(body.is_empty());
+
+    let (head, body) = conn.get("/complete/manual/42", &[]).await;
+    assert_eq!(head.status, 201);
+    assert_eq!(head.header("x-test"), Some("manual"));
+    assert_eq!(body, b"created 42");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

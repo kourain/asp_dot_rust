@@ -4,8 +4,8 @@
 
 Companion macro release for `asp_dot_rust` 0.3.2.
 
+- `#[controller_route]` accepts sync and async actions with an omitted return type or explicit `-> ()`. The generated dispatcher calls the action, awaits it when needed and returns `Ok(None)` to preserve the response.
 - `#[controller_route]` returns owned action results to the router. Shared-receiver actions that declare a borrowed result such as `Box<dyn ActionResult + '_>` write it before the controller drops.
-
 - `#[controller]` and `#[controller_inject]` now accept `HttpContext` by value in `fn new`. `#[derive(DependencyInjectableController)]` injects the same handle into a controller field.
 - The macros still recognize the deprecated `HttpContextRef` alias. To migrate, replace the import and parameter or field type with `HttpContext`. Using both names in the same constructor or struct produces a duplicate injection error.
 - Generated implementations now use `async fn inject(http_context: HttpContext) -> Self`. Compiler diagnostics for missing or duplicate context parameters and fields also refer to `HttpContext`.

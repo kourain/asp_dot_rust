@@ -115,6 +115,8 @@ Generated OpenAPI 3.2 documents describe QUERY with the `query` field on the Pat
 
 ## Action results
 
+For actions that write their own [buffered or streamed response](stream_response.md), omit the return type or use `-> ()`. This works for both sync and async actions. The router leaves the status, headers and body intact. An empty action such as `pub fn index(&self) {}` sends **204 No Content** by default.
+
 The status helpers in `asp_dot_rust::controller::results` return a `RouteResult<T>`. For example, `ok(model)` returns 200 and `created(model)` returns 201. Adding a `Location` with `.with_location(path)` returns `Result<RouteResult<T>, InvalidHeaderValue>`. Handle the header validation result before returning the action result.
 
 Each status function also has a PascalCase alias. For example, `results::BadRequest("invalid id")` and `results::bad_request("invalid id")` call the same function.

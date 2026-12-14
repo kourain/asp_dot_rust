@@ -46,6 +46,6 @@ pub use validation::{ControllerActionFieldValidate, Validate, ValidationError};
 #[async_trait::async_trait]
 pub trait Controller: DependencyInjectableController + Send + 'static {
     /// Return an owned result for the router to write after dropping the
-    /// controller, or None if the action result was already written.
+    /// controller, or `None` to leave the response as the action wrote it.
     async fn routing(&mut self, method_name: &'static str) -> Result<Option<Box<dyn ActionResult>>, RoutingError>;
 }
