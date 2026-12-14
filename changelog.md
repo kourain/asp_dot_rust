@@ -14,6 +14,7 @@
 
 ### 0.3.2 Fix
 
+- Setting `HyperConfig.header_read_timeout` to zero disables the HTTP/1 header timeout. Setting either `http2_keep_alive_interval` or `http2_keep_alive_timeout` to zero disables HTTP/2 keep-alive PINGs. The [connection idle timer](docs/hyper_server.md#connection-and-request-handling) remains independent.
 - Slow uploads now share a [body read timeout](docs/hyper_server.md#upload-timeouts) across all reads of a request, even without timeout middleware. `HyperConfig.request_body_read_timeout` defaults to 30 seconds. Set it to zero to disable the limit. A timeout returns **408** or aborts an active response stream.
 - The `websocket` feature now includes its Base64 dependency. The [echo example](docs/web_sockets.md) builds with `websocket` alone.
 - Listeners wait 100 ms before retrying `accept()` after resource exhaustion, preventing a tight retry loop.

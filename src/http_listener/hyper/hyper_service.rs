@@ -120,19 +120,22 @@ where
         }
     });
     let mut builder = auto_conn::Builder::new(hyper_util::rt::TokioExecutor::new());
-    // HTTP/1.1 keep-alive is already on by default, but without a timer it
-    // never times out: a client that opens a connection and stops sending
-    // requests (or headers) would hold the socket/task open indefinitely.
-    builder.http1().timer(TokioTimer::new()).header_read_timeout(Duration::from_secs(hypercfg.header_read_timeout));
-    // HTTP/2 multiplexes over a single long-lived connection by design, so
-    // enable PING-based keep-alive to detect and drop dead peers.
-    builder
-        .http2()
+    let header_timeout = Duration::from_secs(hypercfg.header_read_timeout);
+    builder.http1().timer(TokioTimer::new()).header_read_timeout((!header_timeout.is_zero()).then_some(header_timeout));
+
+    let mut http2 = builder.http2();
+    http2
         .timer(TokioTimer::new())
-        .keep_alive_interval(Duration::from_secs(hypercfg.http2_keep_alive_interval))
-        .keep_alive_timeout(Duration::from_secs(hypercfg.http2_keep_alive_timeout))
         .max_concurrent_streams(hypercfg.max_http2_requests_per_socket)
         .max_header_list_size(u32::try_from(hypercfg.max_request_headers_size).unwrap_or(u32::MAX));
+    // Hyper cannot disable the PING acknowledgement timeout separately.
+    if hypercfg.http2_keep_alive_interval == 0 || hypercfg.http2_keep_alive_timeout == 0 {
+        http2.keep_alive_interval(None);
+    } else {
+        http2
+            .keep_alive_interval(Duration::from_secs(hypercfg.http2_keep_alive_interval))
+            .keep_alive_timeout(Duration::from_secs(hypercfg.http2_keep_alive_timeout));
+    }
     let io = TokioIo::new(io);
     #[cfg(feature = "websocket")]
     let connection = {
