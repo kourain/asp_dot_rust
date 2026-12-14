@@ -13,7 +13,15 @@ impl Default for CorsConfiguration {
     fn default() -> Self {
         Self {
             allowed_origins: ["*".into()].into(),
-            allowed_methods: [http::Method::GET, http::Method::POST, http::Method::PUT, http::Method::DELETE, http::Method::OPTIONS, http::Method::QUERY].into(),
+            allowed_methods: [
+                http::Method::GET,
+                http::Method::POST,
+                http::Method::PUT,
+                http::Method::DELETE,
+                http::Method::OPTIONS,
+                http::Method::QUERY,
+            ]
+            .into(),
             allowed_headers: ["*".into()].into(),
             exposed_headers: ["*".into()].into(),
             allow_credentials: false,
@@ -26,7 +34,7 @@ impl CorsConfiguration {
         let origin = origin.into();
         self.allowed_origins.contains(&origin) || self.allowed_origins.contains("*")
     }
-    pub fn allow_origin(&mut self, origin: impl Into<String>) -> &Self {
+    pub fn allow_origin(&mut self, origin: impl Into<String>) -> &mut Self {
         let o = origin.into();
         // if origin is *, clear all other origins
         if self.allowed_origins.contains("*") {
@@ -36,13 +44,13 @@ impl CorsConfiguration {
         self
     }
 
-    pub fn allow_any_origin(&mut self) -> &Self {
+    pub fn allow_any_origin(&mut self) -> &mut Self {
         self.allowed_origins = ["*".into()].into();
         self.allow_credentials = false;
         self
     }
 
-    pub fn allow_credentials(&mut self) -> &Self {
+    pub fn allow_credentials(&mut self) -> &mut Self {
         // credentials and origin * are mutually exclusive
         if self.allowed_origins.contains("*") {
             self.allowed_origins.clear();
@@ -51,12 +59,12 @@ impl CorsConfiguration {
         self
     }
 
-    pub fn max_age(&mut self, secs: u32) -> &Self {
+    pub fn max_age(&mut self, secs: u32) -> &mut Self {
         self.max_age = secs;
         self
     }
 
-    pub fn expose_header(&mut self, header: impl Into<String>) -> &Self {
+    pub fn expose_header(&mut self, header: impl Into<String>) -> &mut Self {
         self.exposed_headers.insert(header.into());
         self
     }
