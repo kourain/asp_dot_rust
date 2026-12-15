@@ -61,9 +61,10 @@ impl HandleError {
         }))
     }
 
-    async fn run_pipeline(middleware: MiddlewareNext, mut http_context: HttpContext, _request: std::sync::Arc<super::hyper::RequestGuard>) -> std::io::Result<()> {
+    async fn run_pipeline(middleware: MiddlewareNext, mut http_context: HttpContext, request: std::sync::Arc<super::hyper::RequestGuard>) -> std::io::Result<()> {
         let start = std::time::Instant::now();
         let token = http_context.response.abort_token.clone();
+        let is_head = http_context.request.method == http::Method::HEAD;
         let pipeline = async {
             #[cfg(panic = "unwind")]
             let result = {
@@ -150,6 +151,8 @@ impl HandleError {
         tokio::select! {
             biased;
             _ = token.cancelled() => {}
+            // Hyper can discard a HEAD body as soon as headers are sent, while the handler is still running.
+            _ = request.connection_closed(), if is_head => token.cancel(),
             () = pipeline => {}
         }
         // Drop the controller future first so the context has exclusive access again.

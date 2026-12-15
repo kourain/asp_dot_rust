@@ -58,6 +58,51 @@ async fn disconnect_before_headers_signals_the_request_token() {
 }
 
 #[tokio::test]
+async fn disconnect_after_head_headers_drops_the_handler_and_releases_the_slot() {
+    timeout(Duration::from_secs(5), async {
+        let mut builder = ApplicationBuilder::new("head-cancellation");
+        builder.configuration.insert::<asp_dot_rust::configuration::HyperConfig>(|cfg| {
+            cfg.max_concurrent_requests = 1;
+            cfg.max_http_requests_per_socket_idle_timeout = 0;
+        });
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (server, socket, port) = start_with_builder(builder, |app| {
+            app.map("/pending", async move |ctx| {
+                ctx.response.start_async().await.unwrap();
+                let (guard, dropped) = oneshot::channel::<()>();
+                tx.send((ctx.request_aborted.clone(), dropped)).unwrap();
+                std::future::pending::<()>().await;
+                drop(guard);
+            });
+            app.map("/ready", async |ctx| {
+                ctx.response.status_code = http::StatusCode::OK;
+            });
+        })
+        .await;
+        let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
+        let driver = tokio::spawn(conn);
+        let response = client.send_request(Request::head("/pending").body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        assert!(response.into_body().collect().await.unwrap().to_bytes().is_empty());
+        let (token, dropped) = rx.recv().await.unwrap();
+        assert!(!token.is_cancelled());
+        driver.abort();
+        token.cancelled().await;
+        assert!(dropped.await.is_err());
+
+        let socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
+        let driver = tokio::spawn(conn);
+        let response = client.send_request(Request::get("/ready").body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
+        assert_eq!(response.status(), 200);
+        driver.abort();
+        server.abort();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn replacing_request_aborted_does_not_abort_a_successful_response() {
     timeout(Duration::from_secs(5), async {
         let (tx, mut rx) = mpsc::unbounded_channel();

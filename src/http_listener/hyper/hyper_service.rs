@@ -78,6 +78,8 @@ where
 {
     let connection_id: Arc<Ulid> = Arc::new(Ulid::generate());
     let limits = hypercfg.clone();
+    // Keep the sole receiver alive for the connection lifetime, even with the idle timer disabled.
+    // Pending HEAD handlers observe its drop through RequestGuard::connection_closed.
     let (busy, mut activity) = tokio::sync::watch::channel(0);
     let hyper_service = service_fn(move |req: http::Request<hyper::body::Incoming>| {
         // Never queue: a request over the server limit is refused at once.

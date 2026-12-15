@@ -26,6 +26,10 @@ impl RequestGuard {
         Arc::new(Self { busy: busy.clone(), slot: Mutex::new(slot) })
     }
 
+    pub(crate) async fn connection_closed(&self) {
+        self.busy.closed().await;
+    }
+
     pub(super) fn wrap_response<B>(self: Arc<Self>, response: Response<B>, disconnect: Option<CancellationToken>) -> Response<ResponseBody<B>> {
         let remaining = response.headers().get(http::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse().ok());
         response.map(|inner| ResponseBody { inner, _request: self, disconnect, remaining })
