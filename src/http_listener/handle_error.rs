@@ -35,10 +35,36 @@ pub(super) struct HandleError {
 pub(super) struct HandleError;
 
 impl HandleError {
-    pub(super) async fn run(middleware: MiddlewareNext, mut http_context: HttpContext, head_rx: oneshot::Receiver<ResponseHead>, request: std::sync::Arc<super::hyper::RequestGuard>) -> ResponseHead {
+    pub(super) async fn run(
+        middleware: MiddlewareNext,
+        http_context: HttpContext,
+        head_rx: oneshot::Receiver<ResponseHead>,
+        request: std::sync::Arc<super::hyper::RequestGuard>,
+    ) -> std::io::Result<ResponseHead> {
+        // The same cancellation future stays armed when a stream moves to its own task.
+        let pipeline = Self::run_pipeline(middleware, http_context, request);
+        let response = match select(Box::pin(pipeline), head_rx).await {
+            Either::Left((result, head_rx)) => {
+                result?;
+                head_rx.await
+            }
+            Either::Right((head, pipeline)) => {
+                if head.is_ok() {
+                    tokio::spawn(pipeline);
+                }
+                head
+            }
+        };
+        Ok(response.unwrap_or_else(|_| {
+            LOGGER::error("Pipeline ended without a response");
+            HttpResponse::internal_server_error()
+        }))
+    }
+
+    async fn run_pipeline(middleware: MiddlewareNext, mut http_context: HttpContext, _request: std::sync::Arc<super::hyper::RequestGuard>) -> std::io::Result<()> {
         let start = std::time::Instant::now();
-        let pipeline = async move {
-            let _request = request;
+        let token = http_context.response.abort_token.clone();
+        let pipeline = async {
             #[cfg(panic = "unwind")]
             let result = {
                 let request = Self {
@@ -74,6 +100,10 @@ impl HandleError {
                 http_context.response.headers.insert_str("X-AspRs-Panic", "abort");
                 middleware.next_async(&mut http_context).await
             };
+            // The handler may have cancelled and returned within a single poll.
+            if token.is_cancelled() {
+                return;
+            }
             if let Err(error) = result {
                 let message = format!("Request {}:{}, Unhandled request error: {error}", http_context.request.connection_id, *http_context.request.request_id);
                 LOGGER::error(Self::format_report(message, error.backtrace()));
@@ -117,20 +147,17 @@ impl HandleError {
             }
         };
 
-        // Run inline until the pipeline finishes or Hyper can start consuming the body.
-        let response = match select(Box::pin(pipeline), head_rx).await {
-            Either::Left((_, head_rx)) => head_rx.await,
-            Either::Right((head, pipeline)) => {
-                if head.is_ok() {
-                    tokio::spawn(pipeline);
-                }
-                head
-            }
-        };
-        response.unwrap_or_else(|_| {
-            LOGGER::error("Pipeline ended without a response");
-            HttpResponse::internal_server_error()
-        })
+        tokio::select! {
+            biased;
+            _ = token.cancelled() => {}
+            () = pipeline => {}
+        }
+        // Drop the controller future first so the context has exclusive access again.
+        if token.is_cancelled() {
+            http_context.abort();
+            return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "request cancelled"));
+        }
+        Ok(())
     }
 
     #[cfg(panic = "unwind")]
@@ -176,7 +203,7 @@ impl HandleError {
             if let Some(symbol) = frame_symbol(line) {
                 // The receiver can be an MSVC impl number, HandleError or <HandleError>.
                 let receiver = symbol.strip_prefix('<').unwrap_or(symbol);
-                if receiver.strip_prefix(handler_module).and_then(|symbol| symbol.split("::").nth(1)) == Some("run") {
+                if matches!(receiver.strip_prefix(handler_module).and_then(|symbol| symbol.split("::").nth(1)), Some("run" | "run_pipeline")) {
                     break;
                 }
                 let runtime = [

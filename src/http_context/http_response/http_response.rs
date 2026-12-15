@@ -4,7 +4,7 @@ use hyper::body::Bytes;
 use std::io;
 use tokio::sync::oneshot;
 
-use crate::http_context::HttpHeaderExt;
+use crate::http_context::{CancellationToken, HttpHeaderExt};
 
 /// Chunk size (64KB) used to write a complete body into the stream.
 const BODY_CHUNK_SIZE: usize = 64 * 1024;
@@ -35,6 +35,7 @@ pub struct HttpResponse {
     pub headers: HeaderMap<HeaderValue>,
     pub body: Vec<u8>,
     pub written_phase: WritenPhase,
+    pub(crate) abort_token: CancellationToken,
     is_head_request: bool,
     /// Waits for the head, it is `None` once the head is sent.
     head_tx: Option<oneshot::Sender<ResponseHead>>,
@@ -67,6 +68,7 @@ impl HttpResponse {
             headers: self.headers.clone(),
             body: self.body.clone(),
             written_phase: self.written_phase,
+            abort_token: self.abort_token.clone(),
             is_head_request: self.is_head_request,
             head_tx: None,
             pending_body: None,
@@ -107,7 +109,7 @@ impl HttpResponse {
     }
 
     /// Creates the response and the receiver of its head, the receiver gets the head when the first byte is written or the response ends.
-    pub(crate) fn new_streaming(method: &http::Method) -> (Self, oneshot::Receiver<ResponseHead>) {
+    pub(crate) fn new_streaming(method: &http::Method, abort_token: CancellationToken) -> (Self, oneshot::Receiver<ResponseHead>) {
         let mut headers = HeaderMap::new();
         headers.insert("server", "ASP.RS".parse().unwrap());
         let (head_tx, head_rx) = oneshot::channel();
@@ -117,6 +119,7 @@ impl HttpResponse {
             headers,
             body: Vec::new(),
             written_phase: WritenPhase::None,
+            abort_token,
             is_head_request: *method == http::Method::HEAD,
             head_tx: Some(head_tx),
             pending_body: Some(body_rx),
@@ -163,6 +166,9 @@ impl HttpResponse {
 
     /// Sends the status and headers, `content_length` (when known) replaces the Content-Length header.
     fn commit(&mut self, content_length: Option<usize>) -> io::Result<()> {
+        if self.abort_token.is_cancelled() {
+            return Err(closed_error());
+        }
         if self.has_started() {
             return Ok(());
         }
@@ -293,8 +299,8 @@ impl HttpResponse {
     }
 
     /// Ends the stream with an error, the client sees a broken response instead of a complete one. Use `HttpContext::abort`.
-    /// Does nothing when the head is not sent yet, set the status and body instead.
     pub(crate) fn abort(&mut self) {
+        self.abort_token.cancel();
         if !self.has_started() {
             return;
         }

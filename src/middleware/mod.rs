@@ -28,6 +28,9 @@ impl MiddlewareNext {
     }
     /// Runs the next middleware and returns its error to the caller.
     pub fn next_async<'a>(&'a self, http_context: &'a mut HttpContext) -> Pin<Box<dyn Future<Output = AspResult> + Send + 'a>> {
+        if http_context.response.abort_token.is_cancelled() {
+            return Box::pin(std::future::ready(Ok(())));
+        }
         self.0.inject_invoke_async(http_context)
     }
 }

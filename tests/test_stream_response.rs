@@ -8,7 +8,7 @@ use std::{
     backtrace::BacktraceStatus,
     io,
     process::Command,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
@@ -34,7 +34,7 @@ use tokio::{
 // Controller under test
 // ---------------------------------------------------------------------------
 
-static DISCONNECT_SEEN: AtomicBool = AtomicBool::new(false);
+static DISCONNECT_TOKEN: std::sync::OnceLock<asp_dot_rust::http_context::CancellationToken> = std::sync::OnceLock::new();
 static PRODUCED_CHUNKS: AtomicUsize = AtomicUsize::new(0);
 static NEXT_RESULT_CHUNK: Semaphore = Semaphore::const_new(0);
 
@@ -285,14 +285,14 @@ impl StreamController {
     #[get("/stream/abort_before")]
     pub async fn stream_abort_before(&mut self) -> impl ActionResult {
         self.http_context.abort();
-        results::ok("still complete")
+        results::ok("discarded")
     }
 
     #[get("/stream/disconnect")]
     pub async fn stream_disconnect(&mut self) -> impl ActionResult {
+        DISCONNECT_TOKEN.set(self.http_context.request_aborted.clone()).unwrap();
         loop {
             if self.http_context.response.write_async([b'x'; 1024]).await.is_err() {
-                DISCONNECT_SEEN.store(true, Ordering::SeqCst);
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -760,7 +760,7 @@ async fn headers_can_be_sent_before_the_body() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn writer_gets_an_error_when_the_client_disconnects() {
+async fn request_aborted_is_signalled_when_the_client_disconnects() {
     let port = start_server(|_| {}).await;
     let mut conn = Conn::connect(port).await;
     conn.send("GET", "/stream/disconnect", &[]).await;
@@ -768,13 +768,7 @@ async fn writer_gets_an_error_when_the_client_disconnects() {
     assert_eq!(head.status, 200);
     assert!(conn.read_chunk().await.unwrap().is_some());
     drop(conn);
-    for _ in 0..100 {
-        if DISCONNECT_SEEN.load(Ordering::SeqCst) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("write_async never returned an error after the client disconnected");
+    tokio::time::timeout(Duration::from_secs(5), DISCONNECT_TOKEN.get().unwrap().cancelled()).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -854,11 +848,11 @@ async fn middleware_error_after_the_first_write_breaks_the_stream() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn abort_before_the_first_write_does_nothing() {
+async fn abort_before_the_first_write_closes_the_request_without_headers() {
     let port = start_server(|_| {}).await;
-    let (head, body) = Conn::connect(port).await.get("/stream/abort_before", &[]).await;
-    assert_eq!(head.status, 200);
-    assert_eq!(body, b"still complete");
+    let mut conn = Conn::connect(port).await;
+    conn.send("GET", "/stream/abort_before", &[]).await;
+    assert!(tokio::time::timeout(Duration::from_secs(2), conn.read_line()).await.unwrap().is_err());
 }
 
 #[tokio::test]

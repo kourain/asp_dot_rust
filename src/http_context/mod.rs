@@ -5,6 +5,7 @@ mod http_response;
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, OnceLock};
 use tokio::sync::{Mutex, OwnedMutexGuard};
+pub use tokio_util::sync::CancellationToken;
 
 #[cfg(feature = "websocket")]
 pub use crate::middleware::web_sockets::{WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSocket, WebSocketAcceptContext, WebSocketCloseFrame, WebSocketManager, WebSocketManagerRef, WebSocketMessage};
@@ -32,6 +33,9 @@ pub const USER_CONTEXT_KEY: &str = "user";
 pub struct HttpContextValue {
     pub request: HttpRequest,
     pub response: HttpResponse,
+    /// ASP.NET Core's RequestAborted. Clone this token to observe a disconnect or abort.
+    /// Middleware can replace it for downstream code without changing the transport's lifetime.
+    pub request_aborted: CancellationToken,
     pub service_provider: ReadOnlyInternal<ServiceProviderScope>,
     /// Per-request bag for middleware and handlers (e.g. authenticated user under `"user"`).
     pub(crate) context_data: HashMap<String, Box<dyn Any + Send + Sync>>,
@@ -123,6 +127,7 @@ impl HttpContext {
 
     pub(crate) fn new(request: HttpRequest, response: HttpResponse, service_provider: ServiceProviderScope) -> Self {
         let inner = Arc::new(Mutex::new(HttpContextValue {
+            request_aborted: response.abort_token.clone(),
             request,
             response,
             service_provider: ReadOnlyInternal::new(service_provider),
@@ -137,8 +142,7 @@ impl HttpContext {
         }
     }
 
-    /// Breaks the response stream when the response has started,
-    /// Does nothing when the response has not started, set the status and body instead.
+    /// Signals the original request token and aborts the request, even before the first write.
     pub fn abort(&mut self) {
         #[cfg(feature = "websocket")]
         if let Some(manager) = self.get_item_mut::<WebSocketManager>(WEB_SOCKET_MANAGER_CONTEXT_KEY) {

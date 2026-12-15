@@ -8,6 +8,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
 
 /// Pause after a failed accept, so an exhausted resource does not spin the loop.
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
@@ -31,8 +32,12 @@ where
     };
     #[cfg(panic = "unwind")]
     super::super::handle_error::HandleError::install_request_panic_hook();
+    // Streaming pipelines and upgraded sockets can outlive Hyper's connection future.
+    let shutdown = CancellationToken::new();
+    let _cancel_on_drop = shutdown.clone().drop_guard();
     futures::future::try_join_all(listeners.into_iter().map(|listener| {
         let prepare_stream = &prepare_stream;
+        let shutdown = &shutdown;
         let app_service_provider = app_service_provider.clone();
         let middleware_pipeline = middleware_pipeline.clone();
         let routing_service = routing_service.clone();
@@ -64,6 +69,7 @@ where
                         let middleware_pipeline = middleware_pipeline.clone();
                         let routing_service = routing_service.clone();
                         let request_slots = limits.request_slots.clone();
+                        let shutdown = shutdown.clone();
                         let stream = prepare_stream(stream);
                         connections.spawn(async move {
                             let timeout = Duration::from_secs(hypercfg.max_http_requests_per_socket_idle_timeout);
@@ -80,7 +86,7 @@ where
                                 }
                             };
                             if let Err(e) =
-                                super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots).await
+                                super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots, shutdown).await
                             {
                                 LOGGER::error(format!("Error occurred: {}", e));
                             }

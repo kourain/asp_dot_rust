@@ -55,6 +55,7 @@ The framework completes the stream when the middleware pipeline ends. You can om
 | `response.write_async(bytes)` | `Response.WriteAsync(text)` / `Response.Body.WriteAsync(bytes)` |
 | `response.complete_async()` | `Response.CompleteAsync()` |
 | `http_context.abort()` | `HttpContext.Abort()` |
+| `http_context.request_aborted` | `HttpContext.RequestAborted` |
 
 ## Rules
 
@@ -69,4 +70,4 @@ The framework completes the stream when the middleware pipeline ends. You can om
 - When `use_request_timeout()` is enabled, a timeout returns HTTP 408 before the headers are sent and breaks the stream afterward.
 - With `panic = "unwind"`, a panic returns HTTP 500 before the headers are sent and breaks the stream afterward. With `panic = "abort"`, a panic terminates the process.
 - Before the response starts, both the timeout and panic handlers replace the buffered body with a plain-text error and set `Cache-Control: no-store`. They remove stale headers such as `Content-Encoding`, `Content-Range`, `ETag` and `Location`.
-- `http_context.abort()` breaks the stream by hand. It does nothing before the first write.
+- `http_context.abort()` signals [request cancellation](./middleware.md#request-cancellation) and breaks the stream. Before the first write it ends the request without sending headers.

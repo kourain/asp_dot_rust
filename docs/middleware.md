@@ -59,6 +59,16 @@ impl LogMiddleware {
 }
 ```
 
+## Request cancellation
+
+Like [ASP.NET Core's HttpContext.RequestAborted](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/use-http-context#requestaborted), `ctx.request_aborted` signals a client disconnect or a server abort. Clone the token before passing it to a long-running operation. Its type is `asp_dot_rust::http_context::CancellationToken`, re-exported from Tokio.
+
+Call `ctx.abort()` to cancel the original token and terminate the request. Return immediately afterward. ASP.RS drops the pending pipeline when Tokio next polls it. Synchronous code runs until it yields or returns. Separately spawned tasks can listen with `token.cancelled().await`.
+
+Before headers are sent, cancellation closes the HTTP/1 connection or resets the affected HTTP/2 stream. After headers are sent, it aborts the active response or WebSocket. Stopping the listener cancels its outstanding pipelines, including streaming handlers waiting for work. To send an ordinary HTTP error response, set the status and body and return without calling `next`.
+
+Middleware can assign `ctx.request_aborted = ctx.request_aborted.child_token();` to give downstream operations a separate cancellation scope. The child inherits disconnects and aborts. Cancelling only the child leaves the HTTP pipeline running. Calling `cancel()` on a clone of the original Tokio token stops the pipeline.
+
 ## Dependency injection
 
 - `#[derive(DependencyInjectableMiddleware)]` fills one `MiddlewareNext` field and resolves fields typed `Serv<T>`, `CfgOption<T>`, `CfgRequire<T>`, and `CfgReload<T>` when the pipeline is built. Mark fields that use `Default::default()` with `#[di(default)]`.

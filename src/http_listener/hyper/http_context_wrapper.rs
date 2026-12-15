@@ -1,5 +1,6 @@
 use http::Response;
 use http_body::{Body, Frame, SizeHint};
+use hyper::body::Buf;
 use std::{
     pin::Pin,
     sync::{Arc, Mutex},
@@ -7,6 +8,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{OwnedSemaphorePermit, watch};
+use tokio_util::sync::CancellationToken;
 
 /// Keep the idle timer paused and the request slot taken until both middleware and response body finish.
 pub(crate) struct RequestGuard {
@@ -24,8 +26,9 @@ impl RequestGuard {
         Arc::new(Self { busy: busy.clone(), slot: Mutex::new(slot) })
     }
 
-    pub(super) fn wrap_response<B>(self: Arc<Self>, response: Response<B>) -> Response<ResponseBody<B>> {
-        response.map(|inner| ResponseBody { inner, _request: self })
+    pub(super) fn wrap_response<B>(self: Arc<Self>, response: Response<B>, disconnect: Option<CancellationToken>) -> Response<ResponseBody<B>> {
+        let remaining = response.headers().get(http::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse().ok());
+        response.map(|inner| ResponseBody { inner, _request: self, disconnect, remaining })
     }
 }
 
@@ -60,6 +63,17 @@ impl RequestSlot {
 pub(super) struct ResponseBody<B> {
     inner: B,
     _request: Arc<RequestGuard>,
+    disconnect: Option<CancellationToken>,
+    remaining: Option<u64>,
+}
+
+impl<B> Drop for ResponseBody<B> {
+    fn drop(&mut self) {
+        // Hyper may stop polling immediately after the last declared byte.
+        if self.remaining != Some(0) && let Some(token) = &self.disconnect {
+            token.cancel();
+        }
+    }
 }
 
 impl<B: Body + Unpin> Body for ResponseBody<B> {
@@ -67,7 +81,17 @@ impl<B: Body + Unpin> Body for ResponseBody<B> {
     type Error = B::Error;
 
     fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<B::Data>, B::Error>>> {
-        Pin::new(&mut self.inner).poll_frame(cx)
+        let frame = std::task::ready!(Pin::new(&mut self.inner).poll_frame(cx));
+        match &frame {
+            None => self.disconnect = None,
+            Some(Ok(frame)) => {
+                if let (Some(remaining), Some(data)) = (&mut self.remaining, frame.data_ref()) {
+                    *remaining = remaining.saturating_sub(data.remaining() as u64);
+                }
+            }
+            Some(Err(_)) => {}
+        }
+        Poll::Ready(frame)
     }
 
     fn is_end_stream(&self) -> bool {

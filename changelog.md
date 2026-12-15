@@ -45,6 +45,7 @@
 
 | Old | New | Note |
 | --- | --- | --- |
+| `HttpContext::abort()` did nothing before the first write | Aborts the request even before headers and signals `HttpContext.request_aborted` | [Request cancellation](docs/middleware.md#request-cancellation) also stops pending pipelines on disconnect or listener shutdown. |
 | `third_party::chrono` and `LogInfo.timestamp: chrono::DateTime<chrono::Utc>` | `third_party::time` and `LogInfo.timestamp: time::UtcDateTime` | Use `unix_timestamp()` for Unix seconds. The console keeps its default UTC output and accepts `time`'s strftime directives plus `%.3f`. [Logging guide](docs/logging.md#configuring-output) |
 | Five-field `HyperConfig` literals | Four additional fields | Supply the new fields or append `..Default::default()`. |
 | Registration on `ConfigurationService` and `load_all_async().await` | Register entries on `builder.configuration` or a standalone `ConfigurationServiceBuilder` and call `build()`. | Read values through `ConfigurationService`. `update` callbacks must be `Send + Sync + 'static`. |

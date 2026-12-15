@@ -208,12 +208,15 @@ impl WebSocketManager {
         let config = WebSocketConfig::default().max_message_size(options.max_message_size).max_frame_size(options.max_frame_size);
         let PendingUpgrade { on_upgrade, accept_key, request_slot } = pending.take().ok_or_else(|| io::Error::other("WebSocket upgrade already consumed"))?;
         Self::commit_handshake(response, protocol, accept_key)?;
-        let transport = on_upgrade.await.map_err(io::Error::other)?;
+        let transport = on_upgrade.await.map_err(|error| {
+            response.abort_token.cancel();
+            io::Error::other(error)
+        })?;
         // An upgraded socket is bounded by the socket and stream limits, not by the request limit.
         if let Some(slot) = request_slot {
             slot.release();
         }
-        let (socket, abort_handle) = WebSocket::new(transport, keep_alive, config, options.close_timeout).await;
+        let (socket, abort_handle) = WebSocket::new(transport, keep_alive, config, options.close_timeout, response.abort_token.clone()).await;
         *active_socket = Some(abort_handle);
         Ok(socket)
     }

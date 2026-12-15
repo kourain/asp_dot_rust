@@ -12,9 +12,10 @@ use crate::{
 use hyper::{body::Body as _, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto as auto_conn;
-use std::{convert::Infallible, net::SocketAddr, sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
 use ulid::Ulid;
 
 use super::super::handle_error::HandleError;
@@ -70,6 +71,7 @@ pub(crate) async fn hyper_service<S>(
     routing_service: Serv<RoutingService>,
     hypercfg: CfgRequire<HyperConfig>,
     request_slots: Arc<Semaphore>,
+    shutdown: CancellationToken,
 ) -> std::io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -88,19 +90,20 @@ where
         let routing_service = routing_service.clone();
         let connection_id = connection_id.clone();
         let routing_info = routing_service.resolve(req.uri(), req.method());
+        let shutdown = shutdown.clone();
         async move {
             if overloaded {
                 // Keep an HTTP/1.x connection reusable when there is no unread body.
                 let close = req.version() <= http::Version::HTTP_11 && !req.body().is_end_stream();
                 let response = HttpResponse::status_only(http::StatusCode::SERVICE_UNAVAILABLE, close);
-                return Ok::<_, Infallible>(request.wrap_response(response));
+                return Ok::<_, std::io::Error>(request.wrap_response(response, None));
             }
             let max_body_size = max_body_size_of(&routing_info, &limits);
             if let Some(status) = exceeds_limits(&req, &limits, max_body_size) {
                 LOGGER::warn(format!("{} {} {} refused with {}", client_socket_addr, req.method(), req.uri(), status));
                 // the request body is not read, an HTTP/1.x connection can not be reused
                 let response = HttpResponse::status_only(status, req.version() <= http::Version::HTTP_11);
-                return Ok::<_, Infallible>(request.wrap_response(response));
+                return Ok(request.wrap_response(response, None));
             }
             #[cfg(feature = "websocket")]
             let req = {
@@ -112,11 +115,19 @@ where
             custom_req.body.set_read_timeout(Duration::from_secs(limits.request_body_read_timeout));
 
             // The response sends its head through `head_rx` as soon as the first byte is written or the response is complete
-            let (custom_resp, head_rx) = HttpResponse::new_streaming(&custom_req.method);
-
+            let method = custom_req.method.clone();
+            let token = shutdown.child_token();
+            // Hyper drops the service future on disconnect before headers, then the body after headers.
+            let disconnect = token.clone().drop_guard();
+            let (custom_resp, head_rx) = HttpResponse::new_streaming(&method, token);
             let http_context = HttpContext::new(custom_req, custom_resp, service_provider.create_scope());
-            let response = HandleError::run(middleware_pipeline, http_context, head_rx, request.clone()).await;
-            Ok(request.wrap_response(response))
+            let response = HandleError::run(middleware_pipeline, http_context, head_rx, request.clone()).await?;
+            let status = response.status();
+            let has_body = method != http::Method::HEAD
+                && !(method == http::Method::CONNECT && status.is_success())
+                && !status.is_informational()
+                && !matches!(status, http::StatusCode::NO_CONTENT | http::StatusCode::NOT_MODIFIED);
+            Ok(request.wrap_response(response, has_body.then_some(disconnect.disarm())))
         }
     });
     let mut builder = auto_conn::Builder::new(hyper_util::rt::TokioExecutor::new());

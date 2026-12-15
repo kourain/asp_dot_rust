@@ -57,11 +57,14 @@ fn closed() -> io::Error {
 }
 
 impl WebSocket {
-    pub(super) async fn new(transport: Upgraded, keep_alive: KeepAlive, config: WebSocketConfig, close_timeout: Duration) -> (Self, AbortHandle) {
+    pub(super) async fn new(transport: Upgraded, keep_alive: KeepAlive, config: WebSocketConfig, close_timeout: Duration, abort_token: tokio_util::sync::CancellationToken) -> (Self, AbortHandle) {
         let stream = WebSocketStream::from_raw_socket(TokioIo::new(transport), Role::Server, Some(config)).await;
         let (outgoing, writes) = mpsc::channel(1);
         let (messages, incoming) = mpsc::channel(1);
-        let driver = tokio::spawn(run(stream, writes, messages, keep_alive));
+        let driver = tokio::spawn(async move {
+            // A normal Close frame still belongs to the handler.
+            run(stream, writes, messages, keep_alive).await.inspect_err(|_| abort_token.cancel())
+        });
         let abort_handle = driver.abort_handle();
         let socket = Self {
             close_timeout,
