@@ -51,8 +51,7 @@ pub(crate) async fn write_result(request_headers: &HeaderMap, response: &mut Htt
         if response.has_started() {
             response.abort();
         } else {
-            response.status_code = StatusCode::INTERNAL_SERVER_ERROR;
-            response.body = b"Internal Server Error".to_vec();
+            response.reset_error(StatusCode::INTERNAL_SERVER_ERROR);
         }
     }
     response.set_buffered_content_length();
