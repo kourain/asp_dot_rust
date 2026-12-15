@@ -28,6 +28,14 @@ impl Drop for Server {
 
 impl Server {
     async fn start(idle: u64) -> (Self, TcpStream) {
+        Self::start_with(|cfg| {
+            cfg.max_http_requests_per_socket_idle_timeout = idle;
+            cfg.http2_keep_alive_interval = 1;
+        })
+        .await
+    }
+
+    async fn start_with(configure: impl Fn(&mut HyperConfig)) -> (Self, TcpStream) {
         let listeners = [(); 2].map(|_| TcpListener::bind(("127.0.0.1", 0)).unwrap());
         let ports = listeners.each_ref().map(|listener| listener.local_addr().unwrap().port());
         let mut builder = ApplicationBuilder::new("hyper-limits");
@@ -35,8 +43,7 @@ impl Server {
         builder.configuration.insert::<HyperConfig>(|cfg| {
             cfg.max_socket_connections = 1;
             cfg.max_http2_requests_per_socket = 2;
-            cfg.max_http_requests_per_socket_idle_timeout = idle;
-            cfg.http2_keep_alive_interval = 1;
+            configure(cfg);
         });
         let mut app = builder.build();
         let release = Arc::new(Semaphore::new(0));
@@ -68,11 +75,13 @@ fn hyper_settings_default_omitted_fields() {
     assert_eq!(empty.max_request_body_size, 100 * 1024 * 1024);
     assert_eq!(empty.max_request_headers_size, 32 * 1024);
     assert_eq!(empty.header_read_timeout, 10);
+    assert_eq!(empty.request_body_read_timeout, 30);
     assert_eq!(empty.http2_keep_alive_interval, 20);
     assert_eq!(empty.http2_keep_alive_timeout, 10);
     assert_eq!(empty.max_concurrent_requests, 1_000_000);
 
-    let partial: HyperConfig = toml::from_str("max_http_requests_per_socket_idle_timeout = 0").unwrap();
+    let partial: HyperConfig = toml::from_str("max_http_requests_per_socket_idle_timeout = 0\nrequest_body_read_timeout = 0").unwrap();
+    assert_eq!(partial.request_body_read_timeout, 0);
     assert_eq!(partial.max_http_requests_per_socket_idle_timeout, 0);
     assert_eq!(partial.header_read_timeout, 10);
     assert_eq!(partial.max_socket_connections, HyperConfig::default().max_socket_connections);
@@ -86,6 +95,52 @@ fn previous_hyper_settings_still_load() {
     assert_eq!(config.max_socket_connections, HyperConfig::default().max_socket_connections);
     assert_eq!(config.max_http2_requests_per_socket, 20);
     assert_eq!(config.max_http_requests_per_socket_idle_timeout, 30);
+}
+
+#[tokio::test]
+async fn zero_header_timeout_allows_a_delayed_http1_header() {
+    timeout(Duration::from_secs(5), async {
+        let (server, mut socket) = Server::start_with(|cfg| cfg.header_read_timeout = 0).await;
+        server.release.add_permits(1);
+        socket.write_all(b"GET / HTTP/1.1\r\nHost: ").await.unwrap();
+        sleep(Duration::from_millis(150)).await;
+        socket.write_all(b"localhost\r\nConnection: close\r\n\r\n").await.unwrap();
+        let mut response = Vec::new();
+        socket.read_to_end(&mut response).await.unwrap();
+        assert!(response.starts_with(b"HTTP/1.1 200"));
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn http2_keep_alive_requires_both_timers() {
+    for (interval, ack_timeout) in [(0, 1), (1, 0), (1, 1)] {
+        let (_server, mut socket) = Server::start_with(|cfg| {
+            cfg.http2_keep_alive_interval = interval;
+            cfg.http2_keep_alive_timeout = ack_timeout;
+        })
+        .await;
+        // Send the client preface and empty SETTINGS. A regular HTTP/2 client
+        // would acknowledge PINGs automatically and hide them from this test.
+        socket.write_all(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n\0\0\0\x04\0\0\0\0\0").await.unwrap();
+        let wait_for_ping = async {
+            loop {
+                let mut header = [0; 9];
+                socket.read_exact(&mut header).await.unwrap();
+                let length = u32::from_be_bytes([0, header[0], header[1], header[2]]) as usize;
+                socket.read_exact(&mut vec![0; length]).await.unwrap();
+                match header[3] {
+                    0x04 if header[4] == 0 => socket.write_all(b"\0\0\0\x04\x01\0\0\0\0").await.unwrap(),
+                    0x06 => return,
+                    0x07 => panic!("unexpected GOAWAY"),
+                    _ => {}
+                }
+            }
+        };
+        let ping = timeout(Duration::from_secs(2), wait_for_ping).await.is_ok();
+        assert_eq!(ping, interval != 0 && ack_timeout != 0, "interval={interval}, timeout={ack_timeout}");
+    }
 }
 
 #[tokio::test]

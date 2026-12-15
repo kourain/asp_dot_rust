@@ -6,10 +6,26 @@ use std::{
     pin::Pin,
     sync::Arc,
     task::{Context, Poll},
+    time::Duration,
 };
 use tokio::io::{AsyncRead, ReadBuf};
 
 use crate::{AspError, AspResult};
+
+type BodyError = Box<dyn Error + Send + Sync>;
+
+// Charge cancelled reads too, for example when an application retries a read
+// after a shorter timeout in tokio::select!.
+struct ReadTimer<'a> {
+    remaining: &'a mut Duration,
+    start: tokio::time::Instant,
+}
+
+impl Drop for ReadTimer<'_> {
+    fn drop(&mut self) {
+        *self.remaining = self.remaining.saturating_sub(self.start.elapsed());
+    }
+}
 
 // Keep the original error discoverable through source() on every replay.
 #[derive(Clone, Debug)]
@@ -36,6 +52,7 @@ pub struct BufferStream<S> {
     // A bounded byte read may consume only part of an HTTP data frame.
     pending: Bytes,
     failure: Option<BufferedFailure>,
+    read_budget: Option<Duration>,
 }
 
 impl<S> BufferStream<S> {
@@ -47,7 +64,16 @@ impl<S> BufferStream<S> {
             eof: false,
             pending: Bytes::new(),
             failure: None,
+            read_budget: None,
         }
+    }
+
+    pub(crate) fn set_read_timeout(&mut self, duration: Duration) {
+        self.read_budget = (!duration.is_zero()).then_some(duration);
+    }
+
+    pub(crate) fn read_timed_out(&self) -> bool {
+        self.read_budget == Some(Duration::ZERO)
     }
 
     pub fn buffered(&self) -> &[u8] {
@@ -137,7 +163,7 @@ impl<S: AsyncRead + Unpin> AsyncRead for BufferStream<S> {
 impl<S> BufferStream<S>
 where
     S: Body<Data = Bytes> + Unpin,
-    S::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    S::Error: Into<BodyError>,
 {
     #[cfg(feature = "controller")]
     pub(crate) async fn buffer_to_end(&mut self) -> AspResult {
@@ -165,6 +191,30 @@ where
         self.read_source_frame(usize::MAX).await
     }
 
+    // Only time spent waiting on the source counts. Replaying buffered bytes and
+    // processing a chunk in the application do not consume the upload budget.
+    async fn next_frame(&mut self) -> Option<Result<Frame<Bytes>, BodyError>> {
+        let frame = self.source.frame();
+        let result = if let Some(remaining) = &mut self.read_budget {
+            let timer = ReadTimer {
+                remaining,
+                start: tokio::time::Instant::now(),
+            };
+            let result = tokio::time::timeout(*timer.remaining, frame).await;
+            drop(timer);
+            match result {
+                Ok(frame) if !remaining.is_zero() => frame,
+                _ => {
+                    *remaining = Duration::ZERO;
+                    return Some(Err(io::Error::from(io::ErrorKind::TimedOut).into()));
+                }
+            }
+        } else {
+            frame.await
+        };
+        result.map(|frame| frame.map_err(Into::into))
+    }
+
     async fn read_source_frame(&mut self, max: usize) -> Option<AspResult<Frame<Bytes>>> {
         if let Some(error) = &self.failure {
             return Some(Err(AspError::new(error.clone())));
@@ -173,14 +223,17 @@ where
             if self.eof {
                 return None;
             }
-            match self.source.frame().await {
+            if self.read_timed_out() {
+                return Some(Err(io::Error::from(io::ErrorKind::TimedOut).into()));
+            }
+            match self.next_frame().await {
                 Some(Ok(frame)) => match frame.into_data() {
                     Ok(bytes) => self.pending = bytes,
                     Err(frame) => return Some(Ok(frame)),
                 },
                 Some(Err(error)) if self.buffer.is_none() => return Some(Err(AspError::new(error))),
                 Some(Err(error)) => {
-                    let failure = BufferedFailure(Arc::from(error.into()));
+                    let failure = BufferedFailure(Arc::from(error));
                     self.failure = Some(failure.clone());
                     return Some(Err(AspError::new(failure)));
                 }

@@ -14,12 +14,14 @@
 
 ### 0.3.2 Fix
 
+- Setting `HyperConfig.header_read_timeout` to zero disables the HTTP/1 header timeout. Setting either `http2_keep_alive_interval` or `http2_keep_alive_timeout` to zero disables HTTP/2 keep-alive PINGs. The [connection idle timer](docs/hyper_server.md#connection-and-request-handling) remains independent.
+- Slow uploads now share a [body read timeout](docs/hyper_server.md#upload-timeouts) across all reads of a request, even without timeout middleware. `HyperConfig.request_body_read_timeout` defaults to 30 seconds. Set it to zero to disable the limit. A timeout returns **408** or aborts an active response stream.
 - The `websocket` feature now includes its Base64 dependency. The [echo example](docs/web_sockets.md) builds with `websocket` alone.
 - Listeners wait 100 ms before retrying `accept()` after resource exhaustion, preventing a tight retry loop.
 - The default `appsettings.toml` now resolves relative to the working directory on every platform. The built-in `hyper_server` binding follows the same file.
 - Static file middleware checks decoded paths for filesystem roots, drive prefixes and remaining traversal segments before joining them to the document root.
 - Request panic reports filter additional Rust runtime and framework frames from backtraces.
-- [Body and form binders](docs/model_binding.md#errors) return HTTP 413 when an upload exceeds the body limit during reading, including chunked uploads. Other read failures still return 400.
+- [Body and form binders](docs/model_binding.md#errors) return HTTP 413 when an upload exceeds the body limit during reading, including chunked uploads. Read timeouts return 408 and other read failures return 400.
 - [TOML reloads](docs/appsettings.md#hot-reload) preserve registration order. Editing a lower-priority file no longer overrides a section supplied by a later file.
 - `MemoryCacheService::get_or_update` runs the factory outside the cache lock, so the factory can access the cache. Concurrent misses can run several factories. An unexpired value inserted in the meantime takes precedence.
 - Before headers are sent, [request panic handling](docs/stream_response.md#rules) clears stale response headers and sets `Cache-Control: no-store` on the 500 response.

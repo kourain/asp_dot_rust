@@ -4,9 +4,10 @@
 
 | Field | Type and default | Effect |
 | ----- | ---------------- | ------ |
-| `header_read_timeout` | `u64`, 10 seconds | Time allowed to read HTTP/1 request headers. |
-| `http2_keep_alive_interval` | `u64`, 20 seconds | Interval between HTTP/2 keep-alive pings. |
-| `http2_keep_alive_timeout` | `u64`, 10 seconds | Time to wait for acknowledgement of a keep-alive ping. |
+| `header_read_timeout` | `u64`, 10 seconds | Time allowed to read HTTP/1 request headers. Zero disables the header timeout. |
+| `request_body_read_timeout` | `u64`, 30 seconds | Total time allowed to wait for HTTP/1 and HTTP/2 request body data. Zero disables this limit. [Upload timeouts](#upload-timeouts) |
+| `http2_keep_alive_interval` | `u64`, 20 seconds | Interval between HTTP/2 keep-alive PINGs. Zero disables keep-alive PINGs. |
+| `http2_keep_alive_timeout` | `u64`, 10 seconds | Time to wait for a PING acknowledgement. Zero also disables keep-alive PINGs. |
 | `max_request_body_size` | `usize`, 100 MiB | Default request body limit. A matched route can override it with `#[max_body_size(...)]`. |
 | `max_request_headers_size` | `usize`, 32 KiB | Caps parsed request headers. HTTP/2 also receives this value as its maximum header list size, capped at `u32::MAX`. |
 | `max_socket_connections` | `usize`, derived from `ulimit -n` | Total open sockets across HTTP and HTTPS listeners, including TLS handshakes, idle sockets and upgraded WebSockets. The server closes excess sockets immediately. Zero refuses every socket. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. [Default value](#default-socket-limit) |
@@ -24,9 +25,17 @@ An explicit `max_socket_connections` replaces this calculation. The server warns
 
 After `accept()` fails with `ConnectionAborted`, `ConnectionReset` or `BrokenPipe`, the listener retries immediately. Other errors, including file descriptor exhaustion, trigger a 100 ms delay before retrying.
 
-When the idle timer expires, Hyper begins graceful shutdown. Active responses, including streams, keep the connection busy. HTTP/2 streams already in flight can finish during shutdown. A second idle interval bounds the wait once the connection is idle again.
+The connection idle timer runs independently of the HTTP/1 header timeout and HTTP/2 keep-alive PINGs. When the idle timer expires, Hyper begins graceful shutdown. Active responses, including streams, keep the connection busy. HTTP/2 streams already in flight can finish during shutdown. A second idle interval bounds the wait once the connection is idle again.
 
 Before the middleware pipeline runs, ASP.RS checks the request headers, counting the name length, value length and four bytes of overhead per field. An excess returns **431**. A declared `Content-Length` above the effective body limit returns **413**. The incoming body stream also enforces the limit while it is read. [Per-route body limits](./routing.md#request-body-limit-per-route)
+
+## Upload timeouts
+
+The listener enforces `request_body_read_timeout` even without `use_request_timeout()`. All reads of the same request share the limit, including body and form binders. Each wait for a new frame counts, even if the handler cancels the read and retries. Receiving a chunk does not restart the timer. Time spent processing chunks or replaying buffered bytes is excluded.
+
+A timed-out read fails with `io::ErrorKind::TimedOut`. When the pipeline returns, the server sends **408 Request Timeout** and closes HTTP/1.x connections with an incomplete body. HTTP/2 keeps the connection available for other streams. If the response has already started, the server aborts the response stream. Handlers reading the body directly should return on read errors.
+
+Increase this limit for large uploads over slow connections. Use [request timeout middleware](./middleware.md) to also limit application processing time.
 
 ## Configure the listener
 
@@ -38,9 +47,10 @@ max_socket_connections = 512
 max_concurrent_requests = 256
 max_http2_requests_per_socket = 16
 max_http_requests_per_socket_idle_timeout = 45
+request_body_read_timeout = 60
 ```
 
-Restart the server to change the first two limits. The stream limit and idle timeout apply to new connections after reload. Each valid section starts from `HyperConfig::default()` and replaces the previous section. An empty `[hyper_server]` resets all fields to defaults. A missing section leaves the current settings in place.
+Restart the server to change the first two limits. The stream limit, idle timeout and body read timeout apply to new connections after reload. Each valid section starts from `HyperConfig::default()` and replaces the previous section. An empty `[hyper_server]` resets all fields to defaults. A missing section leaves the current settings in place.
 
 Use `update::<HyperConfig>()` for overrides that should apply after each successful load or reload.
 

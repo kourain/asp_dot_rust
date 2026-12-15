@@ -9,11 +9,11 @@ Action methods may take binder parameters. The `#[controller_route]` macro resol
 | `FromRoute<T>` | `request.route_values()` | HTTP 404 |
 | `FromQuery<T>` | `request.query_values()` | HTTP 422 |
 | `FromOptionQuery<T>` | `request.query_values()` | Alias of `FromQuery<Option<T>>`. Missing gives `None`. A supplied value that does not parse is HTTP 422, with or without `#[validate(...)]`. |
-| `FromBody<T>` | one field of the JSON / XML body | HTTP 422 for a missing or invalid field, 413 for a body over the limit, 400 for other read failures. See the `QUERY` exceptions below. |
+| `FromBody<T>` | one field of the JSON / XML body | HTTP 422 for a missing or invalid field, 408 for a read timeout, 413 for a body over the limit, 400 for other read failures. See the `QUERY` exceptions below. |
 | `FromOptionBody<T>` | one field of the JSON / XML body | Alias of `FromBody<Option<T>>`. Missing or `null` gives `None`. |
 | `FromForm<T>` | one field of the form body | Same as `FromBody<T>`. |
 | `FromOptionForm<T>` | one field of the form body | Alias of `FromForm<Option<T>>`. Missing gives `None`. A supplied value that does not parse is HTTP 422. |
-| `Body<T>` | the whole body | HTTP 422 for invalid data, 413 for a body over the limit, 400 for other read failures. |
+| `Body<T>` | the whole body | HTTP 422 for invalid data, 408 for a read timeout, 413 for a body over the limit, 400 for other read failures. |
 | `Form<T>` | the whole form body | Same as `Body<T>`. |
 
 `FromRoute`, `FromQuery`, `FromForm`, `FromBody` and their `FromOption...` aliases bind **one value** and the argument name is its key. `Body` and `Form` bind the **whole** body into a DTO (or raw text).
@@ -188,7 +188,7 @@ impl UsersController {
 
 The router writes the `BindError` message as `text/plain`. Route parameter errors return 404. Invalid query, body or form values normally return 422.
 
-When a body or form binder reads past the [request body limit](./routing.md#request-body-limit-per-route), it returns `BindError::PayloadTooLarge` (413). This includes chunked uploads without a declared length. Other read failures, such as a dropped connection, map to `BindError::BodyRead` (400).
+When a body or form binder reads past the [request body limit](./routing.md#request-body-limit-per-route), it returns `BindError::PayloadTooLarge` (413). This includes chunked uploads without a declared length. Exceeding the [body read timeout](./hyper_server.md#upload-timeouts) returns `BindError::RequestTimeout` (408). Other read failures, such as a dropped connection, map to `BindError::BodyRead` (400).
 
 For a matched HTTP `QUERY` action, the router returns 400 before binding if the media type is missing or empty. An unsupported media type reported by a binder on `QUERY` returns 415.
 

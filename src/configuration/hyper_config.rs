@@ -28,11 +28,13 @@ pub struct HyperConfig {
     pub max_request_body_size: usize,
     pub max_request_headers_size: usize,
 
-    /// How long to wait for a client to finish sending request headers on a kept-alive HTTP/1.1 connection before closing it.
+    /// Seconds to wait for HTTP/1 request headers. Zero disables the header timeout.
     pub header_read_timeout: u64,
-    /// How often to send HTTP/2 PING frames on an otherwise idle connection to detect dead peers.
+    /// Total seconds spent waiting for incoming request body frames. Zero disables the limit.
+    pub request_body_read_timeout: u64,
+    /// Seconds between HTTP/2 keep-alive PINGs. Zero disables keep-alive PINGs.
     pub http2_keep_alive_interval: u64,
-    /// How long to wait for an HTTP/2 keep-alive PING to be acknowledged before the connection is considered dead and closed.
+    /// Seconds to wait for a PING acknowledgement. Zero also disables HTTP/2 keep-alive PINGs.
     pub http2_keep_alive_timeout: u64,
 
     /// Maximum open TCP sockets across all HTTP and HTTPS listeners. Read once at startup.
@@ -52,6 +54,7 @@ impl Default for HyperConfig {
             max_request_body_size: 100 * 1024 * 1024, // 100 MB
             max_request_headers_size: 32 * 1024,      // 32 KB
             header_read_timeout: 10,
+            request_body_read_timeout: 30,
             http2_keep_alive_interval: 20,
             http2_keep_alive_timeout: 10,
             max_socket_connections: default_socket_limit(),
