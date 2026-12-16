@@ -66,13 +66,21 @@ builder.service.add_scoped::<RequestIdService>();      // one per request
 builder.service.add_transient::<RandomIdGenerator>(); // new value every call
 ```
 
-`add_instance(value, ServiceType::Scoped)` makes the supplied `Arc` available only
-in the scope receiving the call, including the root. `add_instance(value, ServiceType::Singleton)`
-shares the supplied `Arc` with descendants created from that scope after registration.
-Each child takes a snapshot of the registrations in its parent. A child can supply
-its own instance for an inherited concrete registration. Its parent and siblings
-keep their original registration. A second concrete instance of the same type in
-the same scope is rejected.
+`create_scope()` takes a snapshot of the parent's registrations. For a singleton,
+the parent and child share the same instance even if the child resolves it first.
+For a scoped service, the child inherits the registration and creates its own
+instance on first use. A scoped `Arc` supplied with `add_instance` stays local
+to the scope that received it.
+
+If a child calls `add_singleton::<T>()`, `add_scoped::<T>()` or `add_transient::<T>()`
+for an inherited concrete singleton, ASP.RS logs a warning and accepts the new
+registration. Future lookups in that scope and its newly created descendants use
+the new registration. The parent, existing children and previously resolved
+references keep the original instance. Only override a singleton when your
+application can handle separate instances.
+
+`add_instance::<T>()` still panics if the concrete type is already registered
+in the receiving scope or inherited from a parent.
 
 ## Injecting dependencies into another service
 
@@ -422,7 +430,7 @@ The web host and configuration watcher run alongside user services. Their tasks 
 | `add_singleton::<T>()` | `ServiceProviderScope` | Register `T` with `Singleton` lifetime. |
 | `add_scoped::<T>()` | `ServiceProviderScope` | Register `T` with `Scoped` lifetime. |
 | `add_transient::<T>()` | `ServiceProviderScope` | Register `T` with `Transient` lifetime. |
-| `add_instance::<T>(Arc<T>, ServiceType)` | `ServiceProviderScope` | Supply a local scoped instance or a singleton inherited by new descendants. A transient lifetime panics. |
+| `add_instance::<T>(Arc<T>, ServiceType)` | `ServiceProviderScope` | Supply a local scoped instance or a singleton shared with future descendants. Panics for transient lifetimes and duplicate concrete types, including inherited registrations. |
 | `get_service::<T>()` | `ServiceProviderScope` | Resolve the last unkeyed trait registration, then fall back to the concrete registration. Panics if both are absent. |
 | `contains_service::<T>()` | `ServiceProviderScope` | Check whether `T` is registered. |
 | `create_scope()` | `ServiceProviderScope` | Create a new scope that shares Singletons but gets fresh Scoped/Transient instances. |

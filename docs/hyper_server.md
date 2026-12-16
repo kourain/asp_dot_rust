@@ -39,6 +39,16 @@ A timed-out read fails with `io::ErrorKind::TimedOut`. When the pipeline returns
 
 Increase this limit for large uploads over slow connections. Body binding also counts toward the action timeout.
 
+## Request cancellation
+
+Cancellation is cooperative across the entire HTTP request pipeline, including middleware, controller actions and `app.map` handlers. Calling `cancel()` on the original `ctx.request_aborted` token or a clone signals cancellation immediately. Code already running can continue until the pipeline returns or yields control to the listener. An `.await` on a ready future continues in the same poll.
+
+For example, if middleware calls `ctx.request_aborted.cancel()` and then `next(ctx).await`, the endpoint can still run in that poll. **This is expected behavior.** The listener can discard the buffered response even if the endpoint has already performed side effects. Cancellation cannot undo that work.
+
+To stop the request before dispatch, call `ctx.abort()` and return without calling `next`. To test cancellation of pending work, first let the handler yield on a pending future, then cancel the original token from another task and verify that the listener drops the handler. [Request cancellation tests](../tests/request_cancellation.rs)
+
+The listener applies separate rules for [client disconnects](#client-disconnects) and [action timeouts](#action-timeouts). Cancelling a [replacement child token](./middleware.md#request-cancellation) only signals operations using that child or its descendants.
+
 ## Client disconnects
 
 When the listener detects a disconnect, it signals [`ctx.request_aborted`](./middleware.md#request-cancellation) immediately. The handler and middleware can finish outstanding work for up to `disconnect_timeout` seconds. For example, a handler that has already run for 20 seconds still has 15 seconds by default. The listener drops unfinished work at the deadline and skips sending the response. Setting the limit to zero stops the pipeline on disconnect.

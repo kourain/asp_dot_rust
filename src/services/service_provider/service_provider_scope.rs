@@ -2,6 +2,7 @@ use super::{ServiceInstance, ServiceType};
 use crate::{
     ArcAny,
     dependency_injection::{DependencyInjectableService, Serv, Servs},
+    logging::LOGGER,
 };
 use std::{
     any::{TypeId, type_name},
@@ -18,7 +19,6 @@ struct TraitBindings {
 
 #[derive(Default)]
 pub struct ServiceProviderScope {
-    pub(super) is_child_scope: bool,
     pub(crate) registrations: Vec<ServiceInstance>,
     instance_map: Arc<HashMap<TypeId, usize>>,
     trait_map: Arc<HashMap<TypeId, TraitBindings>>,
@@ -31,7 +31,15 @@ impl ServiceProviderScope {
 
     fn add_struct<T: DependencyInjectableService>(&mut self, lifetime: ServiceType) -> &mut ServiceInstance {
         let registration = ServiceInstance::new::<T, T>(lifetime, |value| value);
-        Arc::make_mut(&mut self.instance_map).insert(TypeId::of::<T>(), self.registrations.len());
+        let previous = Arc::make_mut(&mut self.instance_map).insert(TypeId::of::<T>(), self.registrations.len());
+        if let Some(id) = previous
+            && self.registrations[id].service_type == ServiceType::Singleton
+        {
+            LOGGER::warn(format!(
+                "Registering {} in this scope overrides the inherited singleton. Parent and sibling scopes keep the original registration.",
+                type_name::<T>()
+            ));
+        }
         self.registrations.push(registration);
         self.registrations.last_mut().unwrap()
     }
@@ -98,7 +106,6 @@ impl ServiceProviderScope {
 
     pub fn create_scope(&self) -> Self {
         Self {
-            is_child_scope: true,
             registrations: self.registrations.clone(),
             instance_map: self.instance_map.clone(),
             trait_map: self.trait_map.clone(),

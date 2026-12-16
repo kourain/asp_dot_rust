@@ -46,13 +46,7 @@ impl ServiceInstance {
     pub async fn resolve<I: ?Sized + Send + Sync + 'static>(&self, scope: &ServiceProviderScope) -> Arc<I> {
         let value = match self.service_type {
             ServiceType::Transient => self.factory.create(scope).await,
-            ServiceType::Singleton => self.instance.get_or_init(|| self.factory.create(scope)).await.clone(),
-            ServiceType::Scoped => {
-                if !scope.is_child_scope {
-                    panic!("Cannot resolve scoped service {} from the root provider", self.concrete_name);
-                }
-                self.instance.get_or_init(|| self.factory.create(scope)).await.clone()
-            }
+            ServiceType::Singleton | ServiceType::Scoped => self.instance.get_or_init(|| self.factory.create(scope)).await.clone(),
         };
         value.downcast_ref::<Arc<I>>().expect("Registration type mismatch").clone()
     }

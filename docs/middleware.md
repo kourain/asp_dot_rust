@@ -71,7 +71,7 @@ Call `ctx.abort()` to cancel the original token and terminate the request. Retur
 
 Before headers are sent, `ctx.abort()` closes the HTTP/1 connection or resets the affected HTTP/2 stream. After headers are sent, it aborts the active response or WebSocket. Stopping the listener cancels its outstanding pipelines. To send an ordinary HTTP error response, set the status and body and return without calling `next`.
 
-Middleware can assign `ctx.request_aborted = ctx.request_aborted.child_token();` to give downstream operations a separate cancellation scope. The child inherits disconnects and aborts. Cancelling only the child leaves the HTTP pipeline running. Calling `cancel()` on a clone of the original Tokio token stops the pipeline.
+Middleware can assign `ctx.request_aborted = ctx.request_aborted.child_token();` to give downstream operations a separate cancellation scope. The child inherits disconnects and aborts. Cancelling only the child leaves the HTTP pipeline running. See [request cancellation](./hyper_server.md#request-cancellation) for when the listener stops the pipeline after cancellation of the original token.
 
 ## Dependency injection
 
