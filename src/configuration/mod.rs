@@ -18,6 +18,8 @@ pub use cors_config::CorsConfiguration;
 pub use environment::Environment;
 pub use get_client_ip_config::GetClientIpConfiguration;
 pub use hyper_config::HyperConfig;
+/// The Hyper listener limits share the same configuration entry as `HyperConfig`.
+pub use hyper_config::HyperConfig as HyperLimit;
 pub use jwt_auth_config::JwtAuthConfiguration;
 pub use rate_limit_config::RateLimitConfiguration;
 pub use request_timeout_config::RequestTimeoutConfiguration;

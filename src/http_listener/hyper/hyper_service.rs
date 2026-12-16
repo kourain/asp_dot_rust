@@ -79,20 +79,20 @@ where
     let connection_id: Arc<Ulid> = Arc::new(Ulid::generate());
     let limits = hypercfg.clone();
     // Keep the sole receiver alive for the connection lifetime, even with the idle timer disabled.
-    // Pending HEAD handlers observe its drop through RequestGuard::connection_closed.
+    // A pipeline can still be running after Hyper has discarded its response body.
     let (busy, mut activity) = tokio::sync::watch::channel(0);
     let hyper_service = service_fn(move |req: http::Request<hyper::body::Incoming>| {
         // Never queue: a request over the server limit is refused at once.
         let slot = request_slots.clone().try_acquire_owned().ok();
         let overloaded = slot.is_none();
-        let request = RequestGuard::start(&busy, slot);
+        let abort = shutdown.child_token();
+        let request = RequestGuard::start(&busy, slot, &abort, Duration::from_secs(limits.disconnect_timeout));
         let service_provider = service_provider.clone();
         let middleware_pipeline = middleware_pipeline.clone();
         let limits = limits.clone();
         let routing_service = routing_service.clone();
         let connection_id = connection_id.clone();
         let routing_info = routing_service.resolve(req.uri(), req.method());
-        let shutdown = shutdown.clone();
         async move {
             if overloaded {
                 // Keep an HTTP/1.x connection reusable when there is no unread body.
@@ -107,22 +107,20 @@ where
                 let response = HttpResponse::status_only(status, req.version() <= http::Version::HTTP_11);
                 return Ok(request.wrap_response(response, None));
             }
-            #[cfg(feature = "websocket")]
-            let req = {
-                let mut req = req;
-                req.extensions_mut().insert(super::RequestSlot::new(&request));
-                req
-            };
             let mut custom_req = HttpRequest::from_http(req, routing_info, max_body_size, client_socket_addr, local_listen_socket_addr, connection_id);
             custom_req.body.set_read_timeout(Duration::from_secs(limits.request_body_read_timeout));
 
             // The response sends its head through `head_rx` as soon as the first byte is written or the response is complete
             let method = custom_req.method.clone();
-            let token = shutdown.child_token();
-            // Hyper drops the service future on disconnect before headers, then the body after headers.
-            let disconnect = token.clone().drop_guard();
-            let (custom_resp, head_rx) = HttpResponse::new_streaming(&method, token);
-            let http_context = HttpContext::new(custom_req, custom_resp, service_provider.create_scope());
+            let disconnect = request.disconnected.clone().drop_guard();
+            let (custom_resp, head_rx) = HttpResponse::new_streaming(&method, abort, super::RequestLifetime::new(&request));
+            let http_context = HttpContext::new(
+                custom_req,
+                custom_resp,
+                service_provider.create_scope(),
+                request.request_aborted.clone(),
+                Duration::from_secs(limits.action_timeout),
+            );
             let response = HandleError::run(middleware_pipeline, http_context, head_rx, request.clone()).await?;
             let status = response.status();
             let has_body = method != http::Method::HEAD

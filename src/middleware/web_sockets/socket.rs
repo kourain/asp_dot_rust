@@ -21,6 +21,7 @@ use tokio_tungstenite::{
         protocol::{CloseFrame, Role, WebSocketConfig},
     },
 };
+use tokio_util::sync::CancellationToken;
 
 type Transport = WebSocketStream<TokioIo<Upgraded>>;
 
@@ -57,14 +58,11 @@ fn closed() -> io::Error {
 }
 
 impl WebSocket {
-    pub(super) async fn new(transport: Upgraded, keep_alive: KeepAlive, config: WebSocketConfig, close_timeout: Duration, abort_token: tokio_util::sync::CancellationToken) -> (Self, AbortHandle) {
+    pub(super) async fn new(transport: Upgraded, keep_alive: KeepAlive, config: WebSocketConfig, close_timeout: Duration, disconnected: CancellationToken) -> (Self, AbortHandle) {
         let stream = WebSocketStream::from_raw_socket(TokioIo::new(transport), Role::Server, Some(config)).await;
         let (outgoing, writes) = mpsc::channel(1);
         let (messages, incoming) = mpsc::channel(1);
-        let driver = tokio::spawn(async move {
-            // A normal Close frame still belongs to the handler.
-            run(stream, writes, messages, keep_alive).await.inspect_err(|_| abort_token.cancel())
-        });
+        let driver = tokio::spawn(run(stream, writes, messages, keep_alive, close_timeout, disconnected));
         let abort_handle = driver.abort_handle();
         let socket = Self {
             close_timeout,
@@ -82,7 +80,7 @@ impl WebSocket {
         ack.await.map_err(|_| closed())
     }
 
-    /// Receives one complete text, binary or close message. Control frames are handled in the background.
+    /// Receives text, binary or a Close acknowledgement. A peer-initiated Close signals request_aborted.
     pub async fn receive_async(&mut self) -> io::Result<Option<Message>> {
         if let Some(message) = self.incoming.recv().await {
             return Ok(Some(message));
@@ -139,7 +137,7 @@ struct Driver {
     keep_alive: KeepAlive,
 }
 
-async fn run(stream: Transport, writes: mpsc::Receiver<Write>, messages: mpsc::Sender<Message>, keep_alive: KeepAlive) -> io::Result<()> {
+async fn run(stream: Transport, writes: mpsc::Receiver<Write>, messages: mpsc::Sender<Message>, keep_alive: KeepAlive, close_timeout: Duration, disconnected: CancellationToken) -> io::Result<()> {
     let (sink, reader) = stream.split();
     let driver = Driver {
         sink: Mutex::new(sink),
@@ -148,9 +146,16 @@ async fn run(stream: Transport, writes: mpsc::Receiver<Write>, messages: mpsc::S
     };
     // Reading continues while a large application write waits for the peer's receive window.
     tokio::select! {
-        result = driver.write_loop(writes) => result,
-        result = driver.read_loop(reader, messages) => result,
+        result = driver.write_loop(writes) => return result.inspect_err(|_| disconnected.cancel()),
+        result = driver.read_loop(reader, messages) => result.inspect_err(|_| disconnected.cancel())?,
     }
+    if !driver.closing.load(Ordering::Acquire) {
+        // Flush before signalling the handler, whose WebSocket may abort this task on drop.
+        let reply = tokio::time::timeout(close_timeout, driver.flush_close_reply()).await;
+        disconnected.cancel();
+        reply??;
+    }
+    Ok(())
 }
 
 impl Driver {
@@ -183,8 +188,10 @@ impl Driver {
                             }
                         }
                         message @ Message::Close(_) => {
-                            self.flush_close_reply().await?;
-                            let _ = messages.send(message).await;
+                            if self.closing.load(Ordering::Acquire) {
+                                // Let close_async finish normally on acknowledgement.
+                                let _ = messages.send(message).await;
+                            }
                             return Ok(());
                         }
                         message => {

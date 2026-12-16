@@ -17,7 +17,7 @@ impl RoutingService {
             return resolved;
         };
         let route = match matched.value {
-            RouteType::MappeđEnpoint(route) => route,
+            RouteType::MappedEnpoint(route) => route,
             #[cfg(feature = "controller")]
             RouteType::ControllerEndpoint(methods) => {
                 let route = match *_method {
@@ -51,7 +51,7 @@ impl RoutingService {
         match self._router.at(Self::normalize_path(path)).map(|matched| matched.value) {
             #[cfg(feature = "controller")]
             Ok(RouteType::ControllerEndpoint(methods)) => Some(methods.keys().cloned().collect()),
-            Ok(RouteType::MappeđEnpoint(_)) => Some(HashSet::new()),
+            Ok(RouteType::MappedEnpoint(_)) => Some(HashSet::new()),
             Err(_) => None,
         }
     }

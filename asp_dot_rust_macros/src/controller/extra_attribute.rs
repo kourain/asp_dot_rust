@@ -35,6 +35,12 @@ macro_rules! for_each_attr_alias {
             /// Action limits take precedence over the controller limit, which
             /// takes precedence over `HyperConfig::max_request_body_size`.
             max_body_size: usize,
+
+            /// Sets the action deadline in seconds as a `u64`, measured from dispatch.
+            /// Place below `#[controller]` or `#[controller_route]` to set a controller default.
+            /// An action can override that default or `HyperConfig::action_timeout`.
+            /// Use `#[action_timeout(0)]` to disable the action deadline.
+            action_timeout: u64,
         }
     };
 }

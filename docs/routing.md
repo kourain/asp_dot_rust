@@ -80,6 +80,21 @@ impl HomeController {
 - A WebSocket controller action can use `#[route(["GET", "CONNECT"], "/ws")]` to handle both HTTP/1.1 Upgrade and HTTP/2 extended CONNECT. [WebSockets](web_sockets.md)
 - A route attribute can be written by name (`#[get("/")]`) or with the full path of this crate (`#[asp_dot_rust::controller::get("/")]`). A name alone is always taken as the macro of this crate, so a `get` imported from another crate (`use other::get;`) is also taken as a route here. To use a macro of another crate with the same name, write its full path (`#[other::get("/")]`), a path that does not start at this crate is left to the other crate.
 
+## Action cancellation
+
+Declare an `asp_dot_rust::http_context::CancellationToken` parameter to receive a clone of the current `HttpContext.request_aborted` token. The controller macro supplies it directly, alongside any route or body parameters.
+
+```rust
+#[get("/report/{id}")]
+async fn report(&mut self, id: FromRoute<u32>, token: CancellationToken) {
+    let report = self.reports.generate(*id, token).await;
+    self.http_context.response.status_code = http::StatusCode::OK;
+    self.http_context.response.body = report;
+}
+```
+
+ASP.RS signals the token when the client disconnects. The action can continue for [up to 15 seconds by default](./hyper_server.md#client-disconnects), even without a token parameter. Pass the token to services or separately spawned tasks that need to observe [request cancellation](./middleware.md#request-cancellation).
+
 ## Request paths
 
 For `/v1/./old/../A%20B%2FC?x=1`, the request exposes three separate values.
@@ -258,6 +273,37 @@ impl FilesController {
 - `get::<T>` returns `None` when the key is missing or the value was stored as another type: a number is never converted (`5` is not found as a `u8`).
 - `#[max_body_size(..)]` is a built-in attribute macro: `#[name(value)]` is `#[attr(name = value)]` with the value typed as the macro declares, and it needs no import of `attr`. They are all declared in `for_each_attr_alias!` in `asp_dot_rust_macros/src/controller/extra_attribute.rs`: a new one is one more entry there (`name: type`, with its doc comment) and nothing else. If you want it in `asp_dot_rust::controller`, add its name to the `pub use` of `src/controller/mod.rs`.
 - The key `max_body_size` is the request body limit of the route, see below.
+
+## Action timeout per route
+
+Use `#[action_timeout(seconds)]` to set the [action deadline](./hyper_server.md#action-timeouts) for every route on an action. An action overrides its controller's setting. A controller with no setting inherits `HyperConfig::action_timeout`, which defaults to `0` (disabled).
+
+```rust
+use asp_dot_rust::{api_controller, controller::{action_timeout, get}, http_context::HttpContext, macros::controller};
+
+api_controller!(ReportsController {});
+
+#[controller("reports")]
+#[action_timeout(30)]
+impl ReportsController {
+    fn new(http_context: HttpContext) -> Self { Self { http_context } }
+
+    #[get("/summary")]
+    #[action_timeout(5)]
+    async fn summary(&self) { /* up to 5 seconds */ }
+
+    #[get("/list")]
+    async fn list(&self) { /* inherits 30 seconds */ }
+
+    #[get("/export")]
+    #[action_timeout(0)]
+    async fn export(&self) { /* no action deadline */ }
+}
+```
+
+`#[action_timeout(5)]` stores the same metadata as `#[attr(action_timeout = 5u64)]`. Read it with `endpoint.metadata.get::<u64>("action_timeout")`. A missing key or a value of another type falls back to the server setting.
+
+The [disconnect timeout](./hyper_server.md#client-disconnects) and optional request timeout middleware still apply when the action deadline is disabled.
 
 ## Request body limit per route
 

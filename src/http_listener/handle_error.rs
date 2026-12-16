@@ -5,7 +5,6 @@ use crate::{
     logging::LOGGER,
     middleware::MiddlewareNext,
 };
-use futures::future::{Either, select};
 #[cfg(panic = "unwind")]
 use futures_util::FutureExt;
 use http::header;
@@ -41,18 +40,29 @@ impl HandleError {
         head_rx: oneshot::Receiver<ResponseHead>,
         request: std::sync::Arc<super::hyper::RequestGuard>,
     ) -> std::io::Result<ResponseHead> {
-        // The same cancellation future stays armed when a stream moves to its own task.
-        let pipeline = Self::run_pipeline(middleware, http_context, request);
-        let response = match select(Box::pin(pipeline), head_rx).await {
-            Either::Left((result, head_rx)) => {
+        // Finish synchronous requests inline. Once the pipeline yields it must
+        // survive Hyper dropping the service future, even before the first write.
+        let mut pipeline = Box::pin(Self::run_pipeline(middleware, http_context, request));
+        let response = match futures::poll!(&mut pipeline) {
+            std::task::Poll::Ready(result) => {
                 result?;
                 head_rx.await
             }
-            Either::Right((head, pipeline)) => {
-                if head.is_ok() {
-                    tokio::spawn(pipeline);
+            std::task::Poll::Pending => {
+                let mut task = tokio::spawn(pipeline);
+                let mut head_rx = head_rx;
+                tokio::select! {
+                    head = &mut head_rx => {
+                        if head.is_err() {
+                            task.await.map_err(std::io::Error::other)??;
+                        }
+                        head
+                    }
+                    result = &mut task => {
+                        result.map_err(std::io::Error::other)??;
+                        head_rx.await
+                    }
                 }
-                head
             }
         };
         Ok(response.unwrap_or_else(|_| {
@@ -64,7 +74,6 @@ impl HandleError {
     async fn run_pipeline(middleware: MiddlewareNext, mut http_context: HttpContext, request: std::sync::Arc<super::hyper::RequestGuard>) -> std::io::Result<()> {
         let start = std::time::Instant::now();
         let token = http_context.response.abort_token.clone();
-        let is_head = http_context.request.method == http::Method::HEAD;
         let pipeline = async {
             #[cfg(panic = "unwind")]
             let result = {
@@ -102,7 +111,7 @@ impl HandleError {
                 middleware.next_async(&mut http_context).await
             };
             // The handler may have cancelled and returned within a single poll.
-            if token.is_cancelled() {
+            if token.is_cancelled() || request.is_aborted() {
                 return;
             }
             if let Err(error) = result {
@@ -150,13 +159,11 @@ impl HandleError {
 
         tokio::select! {
             biased;
-            _ = token.cancelled() => {}
-            // Hyper can discard a HEAD body as soon as headers are sent, while the handler is still running.
-            _ = request.connection_closed(), if is_head => token.cancel(),
+            () = request.wait_for_abort(&token) => {}
             () = pipeline => {}
         }
         // Drop the controller future first so the context has exclusive access again.
-        if token.is_cancelled() {
+        if token.is_cancelled() || request.is_aborted() {
             http_context.abort();
             return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "request cancelled"));
         }

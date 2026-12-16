@@ -34,12 +34,12 @@ pub(crate) mod routing;
 pub mod validation;
 
 use crate::dependency_injection::DependencyInjectableController;
-pub use crate::macros::{attr, bind, controller_inject, controller_route, delete, get, head, max_body_size, options, patch, post, put, query, route, validate};
+pub use crate::macros::{action_timeout, attr, bind, controller_inject, controller_route, delete, get, head, max_body_size, options, patch, post, put, query, route, validate};
 pub use action_params::{
     BindError, Body, FieldError, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromParamField, FromParamValue, FromQuery, FromRoute, OptionalField, RequiredField,
 };
-pub use action_result::{ActionResult, results, write_borrowed_result};
 pub(crate) use action_result::write_result;
+pub use action_result::{ActionResult, results, write_borrowed_result};
 pub use routing::*;
 pub use validation::{ControllerActionFieldValidate, Validate, ValidationError};
 

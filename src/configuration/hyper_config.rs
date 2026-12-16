@@ -32,6 +32,11 @@ pub struct HyperConfig {
     pub header_read_timeout: u64,
     /// Total seconds spent waiting for incoming request body frames. Zero disables the limit.
     pub request_body_read_timeout: u64,
+    /// Seconds to let pending work finish after a client disconnect. Zero drops it immediately.
+    pub disconnect_timeout: u64,
+    /// Default seconds for a routed action, measured from dispatch. Zero disables the deadline.
+    /// A controller or action can override this with `#[action_timeout(seconds)]`.
+    pub action_timeout: u64,
     /// Seconds between HTTP/2 keep-alive PINGs. Zero disables keep-alive PINGs.
     pub http2_keep_alive_interval: u64,
     /// Seconds to wait for a PING acknowledgement. Zero also disables HTTP/2 keep-alive PINGs.
@@ -55,6 +60,8 @@ impl Default for HyperConfig {
             max_request_headers_size: 32 * 1024,      // 32 KB
             header_read_timeout: 10,
             request_body_read_timeout: 30,
+            disconnect_timeout: 15,
+            action_timeout: 0,
             http2_keep_alive_interval: 20,
             http2_keep_alive_timeout: 10,
             max_socket_connections: default_socket_limit(),

@@ -6,12 +6,14 @@
 | ----- | ---------------- | ------ |
 | `header_read_timeout` | `u64`, 10 seconds | Time allowed to read HTTP/1 request headers. Zero disables the header timeout. |
 | `request_body_read_timeout` | `u64`, 30 seconds | Total time allowed to wait for HTTP/1 and HTTP/2 request body data. Zero disables this limit. [Upload timeouts](#upload-timeouts) |
+| `disconnect_timeout` | `u64`, 15 seconds | Time for pending work to finish after a [client disconnect](#client-disconnects). Zero stops it immediately. |
+| `action_timeout` | `u64`, 0 (disabled) | Default time allowed for controller actions and `app.map` handlers. A controller or action can override it with [`#[action_timeout(seconds)]`](./routing.md#action-timeout-per-route). |
 | `http2_keep_alive_interval` | `u64`, 20 seconds | Interval between HTTP/2 keep-alive PINGs. Zero disables keep-alive PINGs. |
 | `http2_keep_alive_timeout` | `u64`, 10 seconds | Time to wait for a PING acknowledgement. Zero also disables keep-alive PINGs. |
 | `max_request_body_size` | `usize`, 100 MiB | Default request body limit. A matched route can override it with `#[max_body_size(...)]`. |
 | `max_request_headers_size` | `usize`, 32 KiB | Caps parsed request headers. HTTP/2 also receives this value as its maximum header list size, capped at `u32::MAX`. |
 | `max_socket_connections` | `usize`, derived from `ulimit -n` | Total open sockets across HTTP and HTTPS listeners, including TLS handshakes, idle sockets and upgraded WebSockets. The server closes excess sockets immediately. Zero refuses every socket. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. [Default value](#default-socket-limit) |
-| `max_concurrent_requests` | `usize`, 1,000,000 | Requests processed at the same time across all HTTP and HTTPS listeners, counted until middleware and the response body finish. Excess requests get **503** immediately without queuing and without running middleware. An accepted WebSocket upgrade gives its slot back. Zero refuses every request. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. |
+| `max_concurrent_requests` | `usize`, 1,000,000 | Requests processed at the same time across all HTTP and HTTPS listeners, counted until middleware and the response body finish, including cleanup after disconnect. An accepted WebSocket upgrade gives its slot back. Excess requests get **503** immediately without queuing and without running middleware. Zero refuses every request. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. |
 | `max_http2_requests_per_socket` | `u32`, 20 | Maximum concurrent HTTP/2 streams per socket. Completing a stream frees capacity. |
 | `max_http_requests_per_socket_idle_timeout` | `u64`, 30 seconds | Maximum TLS handshake time and maximum time without active HTTP requests. Zero disables both timers. HTTP/2 PINGs do not restart the idle timer. |
 
@@ -35,7 +37,25 @@ The listener enforces `request_body_read_timeout` even without `use_request_time
 
 A timed-out read fails with `io::ErrorKind::TimedOut`. When the pipeline returns, the server sends **408 Request Timeout** and closes HTTP/1.x connections with an incomplete body. HTTP/2 keeps the connection available for other streams. If the response has already started, the server aborts the response stream. Handlers reading the body directly should return on read errors.
 
-Increase this limit for large uploads over slow connections. Use [request timeout middleware](./middleware.md) to also limit application processing time.
+Increase this limit for large uploads over slow connections. Body binding also counts toward the action timeout.
+
+## Client disconnects
+
+When the listener detects a disconnect, it signals [`ctx.request_aborted`](./middleware.md#request-cancellation) immediately. The handler and middleware can finish outstanding work for up to `disconnect_timeout` seconds. For example, a handler that has already run for 20 seconds still has 15 seconds by default. The listener drops unfinished work at the deadline and skips sending the response. Setting the limit to zero stops the pipeline on disconnect.
+
+An explicit `ctx.abort()` or listener shutdown stops the pipeline even during cleanup. An earlier action or middleware deadline still applies.
+
+## Action timeouts
+
+The router uses the [route timeout](./routing.md#action-timeout-per-route) when present and otherwise falls back to `HyperConfig::action_timeout`. Zero disables the action deadline, including when a route explicitly overrides a positive server default.
+
+A positive timeout starts when the router dispatches a controller or `app.map` endpoint. This covers controller activation, binding, the handler and writing its action result. Sending headers, calling `complete_async()` or disconnecting does not restart the timer. An accepted WebSocket upgrade ends the HTTP deadline.
+
+At the deadline the router drops the pending action and signals the original request token. It sends **408 Request Timeout** if headers are still pending, or aborts an active stream. A completed response keeps its original status. Tokio can only interrupt asynchronous work when it yields. Blocking code and separately spawned tasks need their own cancellation handling.
+
+The deadline applies without `use_request_timeout()`. That optional [middleware](./middleware.md) can set a separate limit around a larger part of the pipeline. The first limit reached takes effect.
+
+In Rust, `HyperLimit` is an alias for `HyperConfig`. Both names configure the same `[hyper_server]` entry.
 
 ## Configure the listener
 
@@ -48,9 +68,11 @@ max_concurrent_requests = 256
 max_http2_requests_per_socket = 16
 max_http_requests_per_socket_idle_timeout = 45
 request_body_read_timeout = 60
+action_timeout = 0
+disconnect_timeout = 15
 ```
 
-Restart the server to change the first two limits. The stream limit, idle timeout and body read timeout apply to new connections after reload. Each valid section starts from `HyperConfig::default()` and replaces the previous section. An empty `[hyper_server]` resets all fields to defaults. A missing section leaves the current settings in place.
+Restart the server to change the first two limits. The stream limit and the idle, body read, disconnect and action timeouts apply to new connections after reload. Each valid section starts from `HyperConfig::default()` and replaces the previous section. An empty `[hyper_server]` resets all fields to defaults. A missing section leaves the current settings in place.
 
 Use `update::<HyperConfig>()` for overrides that should apply after each successful load or reload.
 
@@ -60,6 +82,7 @@ use asp_dot_rust::{ApplicationBuilder, configuration::HyperConfig};
 let mut builder = ApplicationBuilder::new("MyApp");
 builder.configuration.update::<HyperConfig>(|cfg| {
     cfg.header_read_timeout = 5;
+    cfg.disconnect_timeout = 15;
     cfg.max_request_body_size = 8 * 1024 * 1024;
 });
 ```

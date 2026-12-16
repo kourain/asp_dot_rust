@@ -31,7 +31,7 @@ impl RoutingServiceBuilder {
         F: for<'a> SendEndpointCall<'a> + Clone + Send + Sync + 'static,
     {
         let path = Self::join_route("", &path);
-        let endpoint = RouteType::MappeđEnpoint(Arc::new(Endpoint {
+        let endpoint = RouteType::MappedEnpoint(Arc::new(Endpoint {
             controller_name: "",
             controller_type_name: "",
             action_name: std::any::type_name::<F>(),
@@ -103,7 +103,7 @@ impl RoutingServiceBuilder {
         let mut method_map = match self._router.remove(&route) {
             None => HashMap::new(),
             Some(RouteType::ControllerEndpoint(methods)) => methods,
-            Some(endpoint @ RouteType::MappeđEnpoint(_)) => {
+            Some(endpoint @ RouteType::MappedEnpoint(_)) => {
                 self._router.insert(route.clone(), endpoint).expect("restore existing mapped endpoint");
                 panic!("Cannot register controller route {route}: an Application::map endpoint already handles");
             }

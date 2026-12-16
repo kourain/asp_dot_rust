@@ -61,11 +61,15 @@ impl LogMiddleware {
 
 ## Request cancellation
 
-Like [ASP.NET Core's HttpContext.RequestAborted](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/use-http-context#requestaborted), `ctx.request_aborted` signals a client disconnect or a server abort. Clone the token before passing it to a long-running operation. Its type is `asp_dot_rust::http_context::CancellationToken`, re-exported from Tokio.
+Like [ASP.NET Core's HttpContext.RequestAborted](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/use-http-context#requestaborted), `ctx.request_aborted` signals a client disconnect during an active request or a server abort. Clone the token before passing it to a long-running operation. Its type is `asp_dot_rust::http_context::CancellationToken`, re-exported from Tokio.
+
+When the server detects a disconnect it signals the token immediately. The handler and middleware can continue asynchronous work for up to [`disconnect_timeout`](./hyper_server.md#client-disconnects) seconds (15 by default). They can await `ctx.request_aborted.cancelled()` to start cleanup. A handler that ignores the token can also finish within this period.
+
+Sending the full response leaves the handler running. If the connection closes, the same deadline applies after HEAD, 304, fixed-length responses and `complete_async()`. Resetting one HTTP/2 stream only signals the affected request. After a [WebSocket upgrade](./web_sockets.md), the transport signals the token on a connection error or after replying to a client-initiated Close frame.
 
 Call `ctx.abort()` to cancel the original token and terminate the request. Return immediately afterward. ASP.RS drops the pending pipeline when Tokio next polls it. Synchronous code runs until it yields or returns. Separately spawned tasks can listen with `token.cancelled().await`.
 
-Before headers are sent, cancellation closes the HTTP/1 connection or resets the affected HTTP/2 stream. After headers are sent, it aborts the active response or WebSocket. Stopping the listener cancels its outstanding pipelines, including streaming handlers waiting for work. To send an ordinary HTTP error response, set the status and body and return without calling `next`.
+Before headers are sent, `ctx.abort()` closes the HTTP/1 connection or resets the affected HTTP/2 stream. After headers are sent, it aborts the active response or WebSocket. Stopping the listener cancels its outstanding pipelines. To send an ordinary HTTP error response, set the status and body and return without calling `next`.
 
 Middleware can assign `ctx.request_aborted = ctx.request_aborted.child_token();` to give downstream operations a separate cancellation scope. The child inherits disconnects and aborts. Cancelling only the child leaves the HTTP pipeline running. Calling `cancel()` on a clone of the original Tokio token stops the pipeline.
 

@@ -23,8 +23,8 @@ pub mod macros {
 pub mod prelude {
     #[cfg(feature = "controller")]
     pub use crate::controller::{
-        ActionResult, BindError, Body, ControllerActionFieldValidate, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromQuery, FromRoute, Validate, ValidationError, bind,
-        controller_inject, controller_route, delete, get, head, options, patch, post, put, query, results, results::RouteResult, validate,
+        ActionResult, BindError, Body, ControllerActionFieldValidate, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromQuery, FromRoute, Validate, ValidationError,
+        action_timeout, bind, controller_inject, controller_route, delete, get, head, options, patch, post, put, query, results, results::RouteResult, validate,
     };
     #[allow(deprecated)]
     pub use crate::dependency_injection::Cfg;

@@ -1,8 +1,8 @@
 use std::{any::Any, collections::HashMap, sync::Arc};
 
-use crate::http_context::HttpContext;
 #[cfg(feature = "controller")]
 use crate::controller::Controller;
+use crate::http_context::HttpContext;
 
 #[cfg(feature = "controller")]
 pub(crate) type ControllerActivator = fn(HttpContext) -> std::pin::Pin<Box<dyn Future<Output = Box<dyn Controller>> + Send>>;
@@ -29,7 +29,7 @@ impl std::fmt::Debug for EndpointActivator {
 pub(crate) enum RouteType {
     #[cfg(feature = "controller")]
     ControllerEndpoint(HashMap<http::Method, Arc<Endpoint>>),
-    MappeđEnpoint(Arc<Endpoint>),
+    MappedEnpoint(Arc<Endpoint>),
 }
 #[derive(Debug)]
 pub struct Endpoint {
@@ -40,7 +40,7 @@ pub struct Endpoint {
     pub(crate) activator: EndpointActivator,
 }
 impl Endpoint {
-    /// The attributes of the route, set with `#[attr(key = value)]` and `#[max_body_size(bytes)]`.
+    /// Route metadata from `#[attr(key = value)]`
     pub fn attributes(&self) -> &EndpointMetadata {
         &self.metadata
     }

@@ -36,6 +36,7 @@ pub struct HttpContextValue {
     /// ASP.NET Core's RequestAborted. Clone this token to observe a disconnect or abort.
     /// Middleware can replace it for downstream code without changing the transport's lifetime.
     pub request_aborted: CancellationToken,
+    pub(crate) action_timeout: std::time::Duration,
     pub service_provider: ReadOnlyInternal<ServiceProviderScope>,
     /// Per-request bag for middleware and handlers (e.g. authenticated user under `"user"`).
     pub(crate) context_data: HashMap<String, Box<dyn Any + Send + Sync>>,
@@ -125,9 +126,10 @@ impl HttpContext {
         self.request.get_endpoint()
     }
 
-    pub(crate) fn new(request: HttpRequest, response: HttpResponse, service_provider: ServiceProviderScope) -> Self {
+    pub(crate) fn new(request: HttpRequest, response: HttpResponse, service_provider: ServiceProviderScope, request_aborted: CancellationToken, action_timeout: std::time::Duration) -> Self {
         let inner = Arc::new(Mutex::new(HttpContextValue {
-            request_aborted: response.abort_token.clone(),
+            request_aborted,
+            action_timeout,
             request,
             response,
             service_provider: ReadOnlyInternal::new(service_provider),
