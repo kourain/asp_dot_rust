@@ -6,6 +6,7 @@ use crate::{
 };
 use std::{
     any::{TypeId, type_name},
+    backtrace::Backtrace,
     collections::HashMap,
     sync::Arc,
 };
@@ -36,8 +37,9 @@ impl ServiceProviderScope {
             && self.registrations[id].service_type == ServiceType::Singleton
         {
             LOGGER::warn(format!(
-                "Registering {} in this scope overrides the inherited singleton. Parent and sibling scopes keep the original registration.",
-                type_name::<T>()
+                "Registering {} in this scope overrides the inherited singleton. Parent and sibling scopes keep the original registration.\n {}",
+                type_name::<T>(),
+                Backtrace::force_capture()
             ));
         }
         self.registrations.push(registration);
