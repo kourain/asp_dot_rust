@@ -8,22 +8,67 @@
 
 With no explicit addresses or ports, the server listens on `127.0.0.1:8080`. Call `builder.with_ip(...)` or `builder.with_http_port(...)` before `build()` to change the listener. An HTTPS-only configuration does not add a default HTTP port. See [server limits and TLS](./hyper_server.md) and [command-line arguments](./command_line_args.md).
 
+`build()` also reads the listener settings from the command line and from environment variables. Each setting has the same priority as the [environment](#environment), highest first: code, the command-line flag, `ASP_RS_*`, then `ASP_DOT_RUST_*`. An address or port set in code replaces the command-line flag and the variables rather than adding to them.
+
+| Setting | Code | Flag | Variables |
+| ------- | ---- | ---- | --------- |
+| Bind address | `with_ip`, `with_loopback_ip`, `with_any_ip` | `--ip` | `ASP_RS_IP`, `ASP_DOT_RUST_IP` |
+| HTTP port | `with_http_port` | `--http-port` | `ASP_RS_HTTP_PORT`, `ASP_DOT_RUST_HTTP_PORT` |
+| HTTPS port | `with_https_port` | `--https-port` | `ASP_RS_HTTPS_PORT`, `ASP_DOT_RUST_HTTPS_PORT` |
+| TLS certificate | `with_https_port` | `--tls-cert` | `ASP_RS_TLS_CERT`, `ASP_DOT_RUST_TLS_CERT` |
+| TLS private key | `with_https_port` | `--tls-key` | `ASP_RS_TLS_KEY`, `ASP_DOT_RUST_TLS_KEY` |
+
+Without a call to `with_https_port`, the HTTPS port, certificate and key are resolved one by one. For example, `ASP_RS_TLS_CERT` and `ASP_RS_TLS_KEY` can supply the files while `--https-port 8443` supplies the port. The HTTPS settings require the `https` or `full` feature. An invalid address or port in a variable panics during `build()`. An HTTPS port without a certificate or key logs a warning and skips that listener.
+
+The address and port flags and variables accept several values separated by `;` or `,`. Spaces and empty entries are ignored. The server listens on every combination of address and port, and all HTTPS ports share one certificate.
+
+```bash
+ASP_RS_IP="0.0.0.0;::" ASP_RS_HTTP_PORT="8080,8081" my_app
+my_app --ip "127.0.0.1;::1" --http-port 8080
+```
+
+In a variable, an invalid entry or a list with no entries panics during `build()`. An invalid `--http-port` or `--https-port` list is ignored as a whole, as a single invalid port was before, so the variables apply. An invalid `--ip` entry panics.
+
 ## Environment
 
-`ApplicationBuilder::new()` reads `ASP_DOT_RUST_ENVIRONMENT` once. The default is `Development` when the variable is unset. Valid values are `Development`, `Staging` and `Production`. Parsing ignores case and surrounding whitespace. An empty, unknown or non-Unicode value causes a panic during builder creation.
+`ApplicationBuilder::new()` reads the `ASP_RS_ENVIRONMENT` and `ASP_DOT_RUST_ENVIRONMENT` variables once. When both are set, `ASP_RS_ENVIRONMENT` wins. As in ASP.NET Core, the default is `Production` when neither is set, so a server that forgets the variable never runs in Development mode. Valid values are `Development`, `Staging` and `Production`. Parsing ignores case and surrounding whitespace. An empty, unknown or non-Unicode value causes a panic during builder creation.
 
-Set the variable before starting the process. For example, in a POSIX shell, run `ASP_DOT_RUST_ENVIRONMENT=Production cargo run`. In PowerShell, set `$env:ASP_DOT_RUST_ENVIRONMENT = "Production"` before running `cargo run`.
+For local development, set the variable before starting the process. For example, in a POSIX shell, run `ASP_RS_ENVIRONMENT=Development cargo run`. In PowerShell, set `$env:ASP_RS_ENVIRONMENT = "Development"` before running `cargo run`.
 
-Inject `CfgRequire<Environment>` into a service or read the value directly from the builder. To load a separate file for a specific environment, register it explicitly.
+Five sources select the environment, highest priority first:
+
+1. `builder.with_environment(name)` in code. It parses the name the same way and panics on an invalid one. When it is set, the command-line flags are not read.
+2. The `--environment <name>` command-line flag, once the process arguments are loaded with [`with_args()`](./command_line_args.md).
+3. The `--env <name>` command-line flag.
+4. `ASP_RS_ENVIRONMENT`.
+5. `ASP_DOT_RUST_ENVIRONMENT`.
+
+With none of them set, the environment is `Production`. For example, `cargo run -- --environment Development` overrides the variables, and `with_environment("Staging")` in code overrides both.
+
+Use `builder.environment().is_development()` before building and `app.environment().is_development()` afterward. Both support `is_staging()` and `is_production()` too. The host enables [DI scope and build validation](./dependency_injection.md#scoped-dependencies-in-long-lived-services) by default in every environment.
+
+`builder.environment()` already includes the command-line flag. Read it there rather than from `builder.configuration.get::<Environment>()`, which gets the flag only during `build()`. After `build()`, inject `CfgRequire<Environment>` into a service. To load a separate file for a specific environment, register it explicitly.
 
 ```rust
 use asp_dot_rust::{ApplicationBuilder, configuration::Environment};
 
 let mut builder = ApplicationBuilder::new("MyApp");
-let mode = builder.configuration.get::<Environment>().capture().unwrap();
-if **mode == Environment::Production {
+if builder.environment() == Environment::Production {
     builder.configuration.add_toml_file("appsettings.Production.toml", true);
 }
+```
+
+### Reading your own variables
+
+`Environment::get::<T>(suffix)` reads `ASP_RS_{suffix}`, falling back to `ASP_DOT_RUST_{suffix}`, trims it and parses it as `T`. It returns `None` when neither is set. `Environment::gets::<T>(suffix)` parses a list separated by `;` or `,` and returns an empty `Vec` when neither is set. Both panic on a value that does not parse, and `gets` also panics on a variable that is set but has no entries. The framework reads its own settings the same way.
+
+```rust
+use asp_dot_rust::configuration::Environment;
+
+// ASP_RS_WORKER_COUNT=8
+let workers: usize = Environment::get("WORKER_COUNT").unwrap_or(4);
+// ASP_RS_ALLOWED_HOSTS="example.com; api.example.com"
+let hosts: Vec<String> = Environment::gets("ALLOWED_HOSTS");
 ```
 
 `Environment` is a static configuration entry. TOML reloads leave it unchanged. The built-in `hyper_server` binding reads only the default `appsettings.toml` unless you [change its file policy](./hyper_server.md#configure-the-listener).

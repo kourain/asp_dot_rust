@@ -1,6 +1,6 @@
 use crate::{
     Application,
-    configuration::WebHostConfig,
+    configuration::{Environment, HostBuilder, WebHostConfig},
     hosted_service::{ApplicationHostedService, ConfigurationWatcherBackgroundService, WebApplicationHostService},
     logging::LOGGER,
     middleware::app_middlewares::ApplicationMiddlewaresBuilder,
@@ -20,6 +20,7 @@ pub struct ApplicationBuilder {
     pub service: ServiceProviderScope,
     pub(crate) hosted_services: ApplicationHostedService,
     pub(crate) routing_builder: RoutingServiceBuilder,
+    environment_override: Option<Environment>,
 }
 
 impl ApplicationBuilder {
@@ -29,14 +30,53 @@ impl ApplicationBuilder {
             web.app_name = name.to_owned();
             web.run_id = uuid::Uuid::now_v7();
         });
+        configuration.insert::<HostBuilder>(|_| {});
         let app = Self {
             configuration,
-            service: ServiceProviderScope::new(),
+            service: ServiceProviderScope::default(),
             hosted_services: Vec::new(),
             routing_builder: Default::default(),
+            environment_override: None,
         };
         LOGGER::info(format!("Initializing application builder: {}", name));
         app
+    }
+
+    /// The hosting environment `build()` will use. Highest priority first:
+    /// `with_environment()`, the `--environment` flag, the `--env` flag,
+    /// then the registered `Environment` (from `ASP_RS_ENVIRONMENT`, then
+    /// `ASP_DOT_RUST_ENVIRONMENT`, otherwise `Production`).
+    #[track_caller]
+    pub fn environment(&self) -> Environment {
+        self.environment_override
+            .or_else(|| self.environment_from_args())
+            .unwrap_or_else(|| **self.configuration.get::<Environment>().capture().unwrap())
+    }
+
+    /// Set the hosting environment. The value is parsed case-insensitively
+    /// (`Development`, `Staging` or `Production`).
+    /// Overrides `--environment`/`--env` and the environment variables.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the value is not a valid environment name.
+    #[track_caller]
+    pub fn with_environment(&mut self, environment: impl AsRef<str>) -> &mut Self {
+        let environment = environment.as_ref();
+        let mode = environment
+            .parse::<Environment>()
+            .unwrap_or_else(|e| panic!("Invalid environment {environment:?}: {e}"));
+        self.environment_override = Some(mode);
+        self
+    }
+
+    /// Override DI scope validation. Enabled by default in every environment.
+    /// Set this before resolving services or creating scopes.
+    /// Shorthand for updating `HostBuilder.service_provider.validate_scopes`.
+    pub fn validate_scopes(&mut self, enabled: bool) -> &mut Self {
+        self.configuration.update::<HostBuilder>(move |host| host.service_provider.validate_scopes = enabled);
+        self.service.validate_scopes(enabled);
+        self
     }
 
     #[track_caller]
@@ -125,11 +165,19 @@ impl ApplicationBuilder {
                 web.http_port.insert(8080);
             }
         });
+        // The application may have replaced the environment since builder creation.
+        let environment = self.environment();
         let mut service = self.service;
-        service.add_instance::<ConfigurationService>(Arc::new(self.configuration.build()), ServiceType::Singleton);
+        service.options = self.configuration.get::<HostBuilder>().capture().unwrap().service_provider;
+        let configuration = Arc::new(self.configuration.build());
+        service.add_instance::<ConfigurationService>(configuration.clone(), ServiceType::Singleton);
         service.add_singleton::<RoutingService>();
+        if service.options.validate_on_build {
+            service.validate_registered_services(&configuration);
+        }
 
         Application {
+            environment,
             service_provider: service,
             _middlewares: ApplicationMiddlewaresBuilder::new(),
             _hosted_services: self.hosted_services,

@@ -33,6 +33,21 @@ pub use edge::{Dependency, DependencyEdge};
 pub use inject_types::Cfg;
 pub use inject_types::{CfgOption, CfgReload, CfgRequire, Serv, Servs};
 
+/// Options for the built-in DI container. Both checks default to enabled in every environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServiceProviderOptions {
+    /// Check scoped lifetimes in constructors and when resolving from the root.
+    pub validate_scopes: bool,
+    /// Check registered service dependencies during ApplicationBuilder::build().
+    pub validate_on_build: bool,
+}
+
+impl Default for ServiceProviderOptions {
+    fn default() -> Self {
+        Self { validate_scopes: true, validate_on_build: true }
+    }
+}
+
 #[async_trait::async_trait]
 pub trait DependencyInjectableService: Send + Sync + 'static {
     fn dependencies() -> Dependency where Self: Sized;

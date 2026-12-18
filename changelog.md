@@ -8,9 +8,12 @@
 - `HyperConfig.max_socket_connections` and `HyperConfig.max_concurrent_requests` limit sockets and active requests across all HTTP and HTTPS listeners. The server closes excess sockets immediately and returns **503 Service Unavailable** for excess requests before middleware runs. [Server limits](docs/hyper_server.md)
 - `HyperConfig.max_http2_requests_per_socket` limits concurrent streams per HTTP/2 connection. `HyperConfig.max_http_requests_per_socket_idle_timeout` limits the TLS handshake and the time a connection can stay idle.
 - Inject `CfgRequire<WebHostConfig>` to read the application name, run ID, bind addresses and HTTP/HTTPS ports. [Configuration guide](docs/appsettings.md)
-- `ASP_DOT_RUST_ENVIRONMENT` selects `Development`, `Staging` or `Production` case-insensitively. An unset variable defaults to `Development`. An invalid value stops startup. Inject `CfgRequire<Environment>` to read the [environment](docs/appsettings.md#environment).
+- `ASP_RS_ENVIRONMENT`, `ASP_DOT_RUST_ENVIRONMENT`, `builder.with_environment(name)` or the `--environment` (alias `--env`) command-line flag selects `Development`, `Staging` or `Production` case-insensitively. Priority, lowest to highest: `ASP_DOT_RUST_ENVIRONMENT`, `ASP_RS_ENVIRONMENT`, `--env`, `--environment`, then `with_environment`. As in ASP.NET Core, the environment defaults to `Production` when nothing selects it. An invalid value stops startup. Inject `CfgRequire<Environment>` to read the [environment](docs/appsettings.md#environment).
 - `HttpContext::get_endpoint()` and `HttpRequest::get_endpoint()` expose the matched endpoint and its metadata. `HttpRequest::route_values()` and `query_values()` expose route and query parameters. [Routing guide](docs/routing.md)
 - `BufferStream` supports [partial reads and replay](docs/model_binding.md#body-buffering-multiple-reads). `request.body.read_exact(n).await` reads across HTTP frames even with buffering disabled. It returns `UnexpectedEof` if the body ends early. To replay bytes, call `request.enable_buffering()` before reading and `request.seek_body(0)` afterward. Body binders still rewind the stream for the action.
+- `builder.configuration.update::<HostBuilder>(|host| ...)` configures [DI validation](docs/dependency_injection.md#scoped-dependencies-in-long-lived-services) through `host.service_provider: ServiceProviderOptions { validate_scopes, validate_on_build }`. Both flags default to `true` in every environment. Inject `CfgRequire<HostBuilder>` to read the applied options. `builder.validate_scopes(bool)` and `ServiceProviderScope::validate_scopes(bool)` override scope validation alone. Child scopes inherit the setting. `scope_validation_enabled()` reports it.
+- `ASP_RS_IP`, `ASP_RS_HTTP_PORT`, `ASP_RS_HTTPS_PORT`, `ASP_RS_TLS_CERT` and `ASP_RS_TLS_KEY`, or the same names with the `ASP_DOT_RUST_` prefix, set the bind address, listener ports and TLS files. The address and port variables and flags accept `;`- or `,`-separated lists, such as `ASP_RS_IP="0.0.0.0;::"`. Each value uses the environment priority, lowest to highest: `ASP_DOT_RUST_*`, `ASP_RS_*`, the command-line flag, then code. [Web application configuration](docs/appsettings.md#web-application-configuration)
+- `builder.environment()` and `app.environment()` return the [environment](docs/appsettings.md#environment). `Environment` provides `is_development()`, `is_staging()` and `is_production()`. `Environment::get::<T>(suffix)` and `Environment::gets::<T>(suffix)` read and parse your own `ASP_RS_{suffix}` or `ASP_DOT_RUST_{suffix}` variable, the second as a `;`- or `,`-separated list.
 
 ### 0.3.2 Fix
 
@@ -26,6 +29,7 @@
 - `MemoryCacheService::get_or_update` runs the factory outside the cache lock, so the factory can access the cache. Concurrent misses can run several factories. An unexpired value inserted in the meantime takes precedence.
 - Before headers are sent, [request panic handling](docs/stream_response.md#rules) clears stale response headers and sets `Cache-Control: no-store` on the 500 response.
 - [WebSocket heartbeats](docs/web_sockets.md) pause while the receive queue is full, preventing false Pong timeouts when a handler reads slowly.
+- A singleton registered with `add_instance` is already constructed, so dependency validation no longer requires its constructor dependencies to be registered.
 
 ### 0.3.2 Change
 
@@ -45,6 +49,7 @@
 
 | Old | New | Note |
 | --- | --- | --- |
+| `--ip`, `--http-port` and `--https-port` added a listener next to addresses and ports set in code | An address or port set in code replaces the matching flag and environment variables | To listen on several addresses or ports, call `with_ip` or `with_http_port` once per value in code. |
 | `HttpContext::abort()` did nothing before the first write | Aborts the request even before headers and signals `HttpContext.request_aborted` | [Request cancellation](docs/middleware.md#request-cancellation) also stops pending pipelines on disconnect or listener shutdown. |
 | `third_party::chrono` and `LogInfo.timestamp: chrono::DateTime<chrono::Utc>` | `third_party::time` and `LogInfo.timestamp: time::UtcDateTime` | Use `unix_timestamp()` for Unix seconds. The console keeps its default UTC output and accepts `time`'s strftime directives plus `%.3f`. [Logging guide](docs/logging.md#configuring-output) |
 | Five-field `HyperConfig` literals | Four additional fields | Supply the new fields or append `..Default::default()`. |
@@ -60,6 +65,10 @@
 | Cloned `HttpContext` handles could directly access the same state | Clones start inactive | Use references in helpers. Call `try_acquire()` before accessing a clone. |
 | Manual `Controller::routing` returned a potentially borrowed result | Return `Result<Option<Box<dyn ActionResult>>, RoutingError>` | Return `Some(result)` for an owned result or `None` after writing it. [Borrowed action results](docs/stream_response.md#complete-response) require an explicit lifetime on a shared receiver's result. |
 | `HttpRequest.keep_alive` | Field removed | Hyper manages connection reuse. |
+| The root provider created and cached scoped services | With `validate_scopes` enabled, resolving a scoped service from the root panics. This includes `add_instance(value, ServiceType::Scoped)` and lookups from transient or hosted-service constructors. | Resolve scoped services from `create_scope()`. Register a prebuilt scoped instance on the child scope that uses it. Call `validate_scopes(false)` to restore the old behavior. [Scoped dependencies](docs/dependency_injection.md#scoped-dependencies-in-long-lived-services) |
+| `Application::run()` checked the service graph at startup | With `validate_on_build` enabled, `ApplicationBuilder::build()` panics on cycles, missing registrations, unbound traits, missing required configuration and singletons that depend on scoped services | Startup still checks late registrations, controllers and middleware. To defer the graph check to `run()`, set `validate_on_build = false`. `run()` then checks registrations, cycles and configuration but not singleton lifetimes; with `validate_scopes` enabled, a singleton is still checked when first created. |
+| Singletons with a scoped dependency were rejected only at startup | With `validate_scopes` enabled, a singleton is also checked when first created in any scope, even if `validate_on_build` is disabled or it was registered after `build()` | Panics with `Captive dependency: ...` and the full path, including indirect paths through transients, keyed bindings and collections. |
+| Lifetime checks always ran | `validate_scopes(false)` skips the singleton and middleware-constructor checks, including in `check_dependency_cycles()` | Checks for cycles, missing registrations and required configuration still run. |
 
 ## 0.3.1
 

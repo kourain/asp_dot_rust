@@ -1,6 +1,6 @@
 # Command-line arguments
 
-`ApplicationBuilder::new()` registers an empty `StartupArgsConfiguration`. To read the process arguments, call `with_args()` on that configuration before `build()`. It skips the executable name and parses the remaining arguments. You can read custom flags immediately. The builder applies the IP and port flags during `build()`.
+`ApplicationBuilder::new()` registers an empty `StartupArgsConfiguration`. To read the process arguments, call `with_args()` on that configuration before `build()`. It skips the executable name and parses the remaining arguments. You can read custom flags immediately. The builder applies the IP, port and environment flags during `build()`.
 
 ```rust
 use asp_dot_rust::{ApplicationBuilder, configuration::StartupArgsConfiguration};
@@ -37,15 +37,16 @@ During `build()` the builder reads these keys from the registered configuration.
 
 | Flag | Applied via | Behavior |
 | ---- | ----------- | -------- |
-| `--ip <addr>` | `with_ip` | Parses a `std::net::IpAddr`. An invalid address panics during `build()`. |
-| `--http-port <port>` | `with_http_port` | Adds the port if the value parses as `u16`. |
-| `--https-port <port>` | `with_https_port` | Enables HTTPS when both TLS file paths are provided. |
-| `--tls-cert <path>` | `with_https_port` | Path to the PEM certificate chain, with the leaf certificate first. |
-| `--tls-key <path>` | `with_https_port` | Path to the PEM private key. |
+| `--ip <addr>` | `with_ip` | Parses one or more `std::net::IpAddr` values separated by `;` or `,`, such as `--ip "0.0.0.0;::"`. An invalid address panics during `build()`. Ignored when code already set an address with `with_ip`, `with_loopback_ip` or `with_any_ip`. Overrides `ASP_RS_IP` and `ASP_DOT_RUST_IP`. |
+| `--http-port <port>` | `with_http_port` | Sets one or more ports separated by `;` or `,`, such as `--http-port 8080,8081`. The flag is ignored if any entry does not parse as `u16`. Ignored when code already called `with_http_port`. Overrides `ASP_RS_HTTP_PORT` and `ASP_DOT_RUST_HTTP_PORT`. |
+| `--https-port <port>` | `with_https_port` | Enables HTTPS when both TLS file paths are provided. Accepts a list like `--http-port`; all ports share the certificate. Ignored, like the two TLS flags, when code already called `with_https_port`. Overrides `ASP_RS_HTTPS_PORT` and `ASP_DOT_RUST_HTTPS_PORT`. |
+| `--tls-cert <path>` | `with_https_port` | Path to the PEM certificate chain, with the leaf certificate first. Overrides `ASP_RS_TLS_CERT` and `ASP_DOT_RUST_TLS_CERT`. |
+| `--tls-key <path>` | `with_https_port` | Path to the PEM private key. Overrides `ASP_RS_TLS_KEY` and `ASP_DOT_RUST_TLS_KEY`. |
+| `--environment <name>` | `with_environment` | Selects `Development`, `Staging` or `Production`, ignoring case. `--env` is an alias; `--environment` wins when both are given. Overrides `ASP_RS_ENVIRONMENT` and `ASP_DOT_RUST_ENVIRONMENT`; `with_environment` in code overrides the flag. `builder.environment()` reports it before `build()`. An invalid or missing value panics. |
 
-The three TLS flags require the `https` or `full` Cargo feature. For a valid `--https-port`, a missing certificate or key path logs a warning and skips that listener. A malformed or unreadable certificate or key causes a panic during `build()`. See [HTTPS and TLS](./hyper_server.md#https--tls).
+The three TLS flags require the `https` or `full` Cargo feature. For a valid `--https-port`, a missing certificate or key path logs a warning and skips that listener. A malformed or unreadable certificate or key causes a panic during `build()`. See [HTTPS and TLS](./hyper_server.md#https--tls). The port and TLS settings can also come from [environment variables](./appsettings.md#web-application-configuration).
 
-Other flags such as `--verbose` and `--worker-threads 4` are available to your code. The framework treats `--env` as a custom flag. Set [`ASP_DOT_RUST_ENVIRONMENT`](./appsettings.md#environment) to select the runtime environment.
+Other flags such as `--verbose` and `--worker-threads 4` are available to your code. See [Environment](./appsettings.md#environment) for how `--environment` combines with the environment variables.
 
 ## Reading flags in an injectable service
 

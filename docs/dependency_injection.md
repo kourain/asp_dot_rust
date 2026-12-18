@@ -332,11 +332,35 @@ without a binding is reported as `... -> trait <name> is not bound`.
 
 ## Scoped dependencies in long-lived services
 
-Cycle errors take precedence over lifetime errors during service graph validation. A transient may depend on a scoped service when resolved within a child scope. Resolving a constructor-registered scoped service directly or through a transient from the root provider panics. Use `create_scope()` for these resolutions. The root can resolve an instance explicitly supplied to it with `add_instance(value, ServiceType::Scoped)`.
+**Both `validate_scopes` and `validate_on_build` are always enabled by default in Development, Staging and Production.** The environment does not change the defaults. Only updating `HostBuilder.service_provider` or calling `validate_scopes(false)` turns a check off.
 
-A singleton cannot inject a scoped service, including through a transient, keyed binding or collection. Otherwise the singleton would keep the instance from whichever request initialized it first. Both startup validation and `check_dependency_cycles()` reject these paths for constructors with declared DI metadata. When using a provider directly, validate registrations before the first resolution.
+> This differs from ASP.NET Core. There, `new ServiceProviderOptions()` disables both checks and the default host enables them only in Development. In ASP.RS a fresh `ServiceProviderOptions` enables both. Setting one flag through `HostBuilder` never disables the other. Production also pays for the build-time graph check unless you turn it off.
 
-Inject request-scoped dependencies into middleware `invoke_async` or controller constructors. Background work should acquire its own scope per operation and release its scoped services when the operation finishes. Prebuilt objects and values captured by user-supplied factories are opaque to the container. Middleware and hosted-service constructors use the root provider, which rejects scoped resolutions.
+`ApplicationBuilder::new()` registers the `asp_dot_rust::configuration::HostBuilder` configuration. Update its `service_provider` field to change these defaults. For example, enforce scope checks in all environments and check service registrations at build time only in Development.
+
+```rust
+let mut builder = asp_dot_rust::ApplicationBuilder::new("MyApp");
+let development = builder.environment().is_development();
+builder.configuration.update::<asp_dot_rust::configuration::HostBuilder>(move |host| {
+    host.service_provider.validate_scopes = true;
+    host.service_provider.validate_on_build = development;
+});
+let app = builder.build();
+assert!(app.service_provider.scope_validation_enabled());
+```
+
+`HostBuilder.service_provider` is an `asp_dot_rust::dependency_injection::ServiceProviderOptions` with both flags set to `true`. Each `update` call changes only the fields it sets. `build()` applies the options to the application provider and replaces options set directly on `builder.service`. After `build()`, inject `CfgRequire<HostBuilder>` to read them. To override scope validation alone while keeping the existing build policy, call `builder.validate_scopes(true)` or `builder.validate_scopes(false)`.
+
+With `validate_scopes` enabled, resolving any scoped service from the root provider panics, including instances registered with `add_instance(value, ServiceType::Scoped)`. Register a prebuilt scoped instance on the child scope that will use it. The same rule applies to root lookups through transient and hosted-service constructors. Startup checks middleware constructors.
+
+With `validate_scopes` enabled, a singleton that depends on a scoped service panics with `Captive dependency: ...` and the full path. The check follows indirect paths through transients, keyed bindings and collections, and runs at two points:
+
+- At `build()`, when `validate_on_build` is also enabled, for every registered singleton.
+- When a singleton is first created, from any scope. This check does not depend on `validate_on_build`, so it also covers singletons registered after `build()` or on a child scope. It runs once per singleton, before its constructor. Singletons registered with `add_instance` are already created and are not checked.
+
+With `builder.validate_scopes(false)`, the root can create and cache a scoped instance for its entire lifetime. Each child still gets its own scoped instance. A singleton can retain a scoped dependency from the scope that first initialized it. Checks for cycles, missing registrations and required configuration still run.
+
+Inject request-scoped dependencies into middleware `invoke_async` or controller constructors. Background work should call `create_scope()` per operation. When using `ServiceProviderScope` directly, configure `validate_scopes(bool)` and call `check_dependency_cycles()` before resolving services. Child scopes inherit the setting when created. Prebuilt objects and values captured by user-supplied factories are opaque to the container.
 
 ## DependencyInjectable traits
 
@@ -375,16 +399,18 @@ For a trait dependency, use `DependencyEdge::trait_service::<dyn Mailer>(Some("e
 
 ## Startup dependency validation
 
-`ApplicationBuilder::build()` loads registered TOML files and registers the configuration service. After you map handlers and register middleware, `app.run().await` performs the following steps.
+`ApplicationBuilder::build()` loads registered TOML files and registers the configuration service. When `validate_on_build` is enabled, it checks the registered service graph at this point, before returning the application. This check uses declared dependency metadata without constructing the services.
+
+ASP.RS allows registrations and middleware to change after `build()`. `app.run().await` checks registrations, configuration and cycles before serving requests. It skips the singleton lifetime check.
 
 1. **Install routing.** The app installs the routes collected from controllers and mapped handlers in the routing service.
-2. **Validate registered services.** For each registered service, the validator reads constructor dependencies from `DependencyInjectableService::dependencies()`. A handwritten implementation or an injection macro supplies this metadata. It checks service and configuration registrations and reports the dependency path for missing registrations or cycles such as `A -> B -> A`. All configuration wrappers require a registration. `CfgRequire<T>` also requires a value. Once all registrations pass cycle detection, the validator rejects any singleton constructor path that reaches a scoped registration.
-3. **Validate controller and middleware dependencies.** The validator checks dependencies declared by the constructors of registered controllers and by `invoke_async` on middleware in this app's pipeline. This includes middleware added through a factory. A missing dependency stops startup before the first middleware factory runs. For middleware added with `use_middleware`, the validator also checks its declared constructor dependencies and reports the path to any scoped service it would capture. `use_factory` supplies its own instance, so only invocation dependencies apply to that registration. Controller metadata comes from `T::dependencies().constructor`; middleware request metadata comes from `T::dependencies().inject_call`.
+2. **Validate registered services.** For each registered service, the validator reads constructor dependencies from `DependencyInjectableService::dependencies()`. A handwritten implementation or an injection macro supplies this metadata. It checks service and configuration registrations and reports the dependency path for missing registrations or cycles such as `A -> B -> A`. All configuration wrappers require a registration. `CfgRequire<T>` also requires a value.
+3. **Validate controller and middleware dependencies.** The validator checks dependencies declared by the constructors of registered controllers and by `invoke_async` on middleware in this app's pipeline. This includes middleware added through a factory. A missing dependency stops startup before the first middleware factory runs. For middleware added with `use_middleware`, the validator also checks its declared constructor dependencies. When scope validation is enabled it reports the path to any scoped service the constructor would capture. `use_factory` supplies its own instance, so only invocation dependencies apply to that registration. Controller metadata comes from `T::dependencies().constructor` and middleware request metadata comes from `T::dependencies().inject_call`.
 4. **Construct middleware and hosted services.** The app builds the middleware pipeline, constructs all hosted services and starts them as concurrent tasks. The web host opens the listeners. Middleware and hosted-service constructors follow the [root provider lifetime rules](#scoped-dependencies-in-long-lived-services). Hosted-service construction and lookups omitted from metadata can still fail at this stage.
 
 When the validator finds a missing service registered by struct type in step 2 or 3, the error includes the dependency path and the message returned by that service's `DependencyInjectableService::forgot_register_message()`. Override this method to tell callers how to register the service.
 
-Calling `ServiceProviderScope::check_dependency_cycles()` directly checks the registered service graph. The full startup path also validates loaded configuration and the controller and middleware dependencies in step 3.
+Calling `ServiceProviderScope::check_dependency_cycles()` explicitly checks the registered graph, including singleton lifetimes if scope validation is enabled. The full startup path also validates loaded configuration and the controller and middleware dependencies in step 3.
 
 ## Hosted services
 
@@ -434,6 +460,9 @@ The web host and configuration watcher run alongside user services. Their tasks 
 | `get_service::<T>()` | `ServiceProviderScope` | Resolve the last unkeyed trait registration, then fall back to the concrete registration. Panics if both are absent. |
 | `contains_service::<T>()` | `ServiceProviderScope` | Check whether `T` is registered. |
 | `create_scope()` | `ServiceProviderScope` | Create a new scope that shares Singletons but gets fresh Scoped/Transient instances. |
+| `update::<HostBuilder>(configure)` | `builder.configuration` | Configure `service_provider.validate_scopes` and `service_provider.validate_on_build` for the application provider. Both default to `true` in every environment. |
+| `validate_scopes(bool)` | `ApplicationBuilder`, `ServiceProviderScope` | Enable or disable scope validation (default `true`). When enabled, it rejects root resolution of scoped services and singletons that capture a scoped service. |
+| `scope_validation_enabled()` | `ServiceProviderScope` | Read the effective scope validation setting. |
 | `add_singleton_as::<dyn Trait, T>(cast)` | `ServiceProviderScope` | Register an independent singleton for the trait. Use `add_scoped_as` or `add_transient_as` for other lifetimes. |
 | `add_keyed_singleton_as::<dyn Trait, T>(key, cast)` | `ServiceProviderScope` | Same as `add_singleton_as`, under a key. |
 | `add_keyed_scoped_as::<dyn Trait, T>(key, cast)` | `ServiceProviderScope` | Register a keyed trait binding with one instance per child scope. |

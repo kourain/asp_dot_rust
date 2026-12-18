@@ -27,3 +27,5 @@ pub use startup_app_config::StartupArgsConfiguration;
 pub use static_file_config::StaticFileConfiguration;
 mod app_host_config;
 pub use app_host_config::WebHostConfig;
+mod host_builder;
+pub use host_builder::HostBuilder;

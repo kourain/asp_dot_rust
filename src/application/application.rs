@@ -2,6 +2,7 @@ use std::sync::{Arc, Weak};
 
 use crate::{
     ApplicationBuilder,
+    configuration::Environment,
     dependency_injection::{Dependency, DependencyInjectableService},
     hosted_service::ApplicationHostedService,
     middleware::{MiddlewareNext, app_middlewares::ApplicationMiddlewaresBuilder},
@@ -30,6 +31,7 @@ impl DependencyInjectableService for ApplicationRuntime {
 }
 
 pub struct Application {
+    pub(crate) environment: Environment,
     pub service_provider: ServiceProviderScope,
     pub(crate) _middlewares: ApplicationMiddlewaresBuilder,
     pub(crate) _hosted_services: ApplicationHostedService,
@@ -39,6 +41,12 @@ impl Application {
     pub fn new(name: &str) -> ApplicationBuilder {
         ApplicationBuilder::new(name)
     }
+
+    /// The hosting environment selected when the application was built.
+    pub fn environment(&self) -> Environment {
+        self.environment
+    }
+
     async fn prepare_service_provider(
         mut service_provider: ServiceProviderScope,
         mut routing_builder: RoutingServiceBuilder,
@@ -59,6 +67,7 @@ impl Application {
             _middlewares: middleware_builder,
             _hosted_services: hosted_services,
             routing_builder,
+            ..
         } = self;
         let mut service_provider = Self::prepare_service_provider(service_provider, routing_builder, &middleware_builder).await;
         let middleware_pipeline = middleware_builder.build_pipeline(&service_provider).await;

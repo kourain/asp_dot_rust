@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use asp_dot_rust::{Application, ApplicationBuilder};
+use asp_dot_rust::{Application, ApplicationBuilder, configuration::HostBuilder};
 
 use crate::dependency_injection_tests::services::*;
 
@@ -55,6 +55,7 @@ async fn startup_error(app: Application) -> String {
 #[tokio::test]
 async fn startup_reports_the_path_to_an_unbound_trait() {
     let mut builder = ApplicationBuilder::new("StartupUnboundTrait");
+    builder.configuration.update::<HostBuilder>(|host| host.service_provider.validate_on_build = false);
     builder.service.add_singleton::<GreeterConsumer>();
 
     let error = startup_error(builder.build()).await;
@@ -65,6 +66,7 @@ async fn startup_reports_the_path_to_an_unbound_trait() {
 #[tokio::test]
 async fn startup_reports_the_key_of_an_unbound_keyed_trait() {
     let mut builder = ApplicationBuilder::new("StartupUnboundKeyedTrait");
+    builder.configuration.update::<HostBuilder>(|host| host.service_provider.validate_on_build = false);
     builder.service.add_singleton::<NotifierConsumer>();
     builder.service.add_singleton_as::<dyn Notifier, EmailNotifier>(|service| service);
 

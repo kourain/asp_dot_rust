@@ -157,6 +157,7 @@ async fn transient_can_resolve_a_scoped_dependency_in_a_child_scope() {
 #[should_panic(expected = "from the root provider")]
 async fn transient_cannot_resolve_a_scoped_dependency_from_root() {
     let mut builder = ApplicationBuilder::new("transient_from_root");
+    builder.validate_scopes(true);
     builder.service.add_transient::<WrapperService>();
     builder.service.add_scoped::<CounterService>();
     builder.service.check_dependency_cycles();
@@ -167,6 +168,7 @@ async fn transient_cannot_resolve_a_scoped_dependency_from_root() {
 #[should_panic(expected = "Captive dependency")]
 fn singleton_cannot_capture_a_scoped_trait() {
     let mut builder = ApplicationBuilder::new("ScopedGreeter");
+    builder.validate_scopes(true);
     builder.service.add_scoped_as::<dyn Greeter, EnglishGreeter>(|service| service);
     builder.service.add_singleton::<GreeterConsumer>();
     builder.service.check_dependency_cycles();
@@ -176,6 +178,7 @@ fn singleton_cannot_capture_a_scoped_trait() {
 #[should_panic(expected = "Captive dependency")]
 fn singleton_cannot_capture_a_keyed_scoped_trait() {
     let mut builder = ApplicationBuilder::new("ScopedEmail");
+    builder.validate_scopes(true);
     builder.service.add_keyed_scoped_as::<dyn Notifier, EmailNotifier>("email", |service| service);
     builder.service.add_singleton::<InjectNotifierConsumer>();
     builder.service.check_dependency_cycles();

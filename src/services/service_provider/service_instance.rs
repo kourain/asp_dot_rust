@@ -43,10 +43,24 @@ impl ServiceInstance {
         }
     }
 
-    pub async fn resolve<I: ?Sized + Send + Sync + 'static>(&self, scope: &ServiceProviderScope) -> Arc<I> {
+    /// `id` is this registration's index in `scope.registrations`.
+    pub async fn resolve<I: ?Sized + Send + Sync + 'static>(&self, scope: &ServiceProviderScope, id: usize) -> Arc<I> {
         let value = match self.service_type {
             ServiceType::Transient => self.factory.create(scope).await,
-            ServiceType::Singleton | ServiceType::Scoped => self.instance.get_or_init(|| self.factory.create(scope)).await.clone(),
+            ServiceType::Scoped if !scope.is_child_scope && scope.scope_validation_enabled() => {
+                panic!("Cannot resolve scoped service {} from the root provider. Create a scope with create_scope().", self.concrete_name);
+            }
+            ServiceType::Singleton => {
+                let create = || async {
+                    // Checked when the singleton is first created, independent of validate_on_build.
+                    if scope.scope_validation_enabled() {
+                        scope.check_singleton_lifetime(id);
+                    }
+                    self.factory.create(scope).await
+                };
+                self.instance.get_or_init(create).await.clone()
+            }
+            ServiceType::Scoped => self.instance.get_or_init(|| self.factory.create(scope)).await.clone(),
         };
         value.downcast_ref::<Arc<I>>().expect("Registration type mismatch").clone()
     }

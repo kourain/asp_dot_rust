@@ -145,3 +145,9 @@ my_app --https-port 8443 --tls-cert certs/fullchain.pem --tls-key certs/privkey.
 ```
 
 `--https-port` is ignored (with a warning logged) if either `--tls-cert` or `--tls-key` is missing — HTTPS is only enabled when all three are present.
+
+Each value can also come from an environment variable: `ASP_RS_HTTPS_PORT`, `ASP_RS_TLS_CERT` and `ASP_RS_TLS_KEY`, or the same names with the `ASP_DOT_RUST_` prefix. A flag overrides its variable, and `with_https_port()` in code overrides both. See [Web application configuration](./appsettings.md#web-application-configuration).
+
+```bash
+ASP_RS_TLS_CERT=certs/fullchain.pem ASP_RS_TLS_KEY=certs/privkey.pem my_app --https-port 8443
+```

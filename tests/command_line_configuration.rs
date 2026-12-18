@@ -1,4 +1,5 @@
-use asp_dot_rust::{ApplicationBuilder, configuration::StartupArgsConfiguration};
+use asp_dot_rust::{ApplicationBuilder, configuration::{Environment, StartupArgsConfiguration}};
+use asp_dot_rust::services::configuration::ConfigurationService;
 
 fn args(raw: &[&str]) -> StartupArgsConfiguration {
     let mut rs = StartupArgsConfiguration::default();
@@ -83,6 +84,7 @@ async fn https_port_flag_without_tls_files_is_skipped_and_http_port_still_applie
     server.abort();
 }
 
+#[cfg(feature = "https")]
 #[tokio::test]
 #[should_panic(expected = "already in use by HTTP")]
 async fn https_port_conflicting_with_http_port_is_still_rejected() {
@@ -91,4 +93,81 @@ async fn https_port_conflicting_with_http_port_is_still_rejected() {
         cfg.parse(create_args_str(&["--http-port", "18913", "--https-port", "18913", "--tls-cert", "missing_cert.pem", "--tls-key", "missing_key.pem"]));
     });
     builder.build();
+}
+
+fn builder_with_args(list: &[&str]) -> ApplicationBuilder {
+    let mut builder = ApplicationBuilder::new("Args");
+    let list = create_args_str(list);
+    builder.configuration.update::<StartupArgsConfiguration>(move |cfg| {
+        cfg.parse(list.clone());
+    });
+    builder
+}
+
+#[tokio::test]
+async fn environment_flag_selects_the_environment_before_and_after_build() {
+    for (flag, value, expected) in [
+        ("--environment", "production", Environment::Production),
+        ("--env", "Staging", Environment::Staging),
+        ("--environment", "DEVELOPMENT", Environment::Development),
+    ] {
+        let builder = builder_with_args(&[flag, value]);
+        assert_eq!(builder.environment(), expected, "{flag} {value}");
+        let app = builder.build();
+        assert_eq!(app.environment(), expected);
+        let configuration = app.service_provider.get_service::<ConfigurationService>().await;
+        assert_eq!(**configuration.get::<Environment>().capture().unwrap(), expected);
+    }
+}
+
+#[test]
+fn environment_flag_wins_over_env_alias() {
+    let builder = builder_with_args(&["--env", "Staging", "--environment", "Production"]);
+    assert_eq!(builder.environment(), Environment::Production);
+}
+
+#[test]
+fn env_alias_wins_over_process_variable() {
+    let mut builder = builder_with_args(&["--env", "Staging"]);
+    // Stands in for the value read from ASP_DOT_RUST_ENVIRONMENT.
+    builder.configuration.insert::<Environment>(|mode| *mode = Environment::Production);
+    assert_eq!(builder.environment(), Environment::Staging);
+    assert_eq!(builder.build().environment(), Environment::Staging);
+}
+
+#[tokio::test]
+async fn with_environment_wins_over_flags() {
+    let mut builder = builder_with_args(&["--env", "Staging", "--environment", "Development"]);
+    builder.with_environment("Production");
+    assert_eq!(builder.environment(), Environment::Production);
+    let app = builder.build();
+    assert_eq!(app.environment(), Environment::Production);
+    let configuration = app.service_provider.get_service::<ConfigurationService>().await;
+    assert_eq!(**configuration.get::<Environment>().capture().unwrap(), Environment::Production);
+}
+
+#[test]
+fn with_environment_applies_without_a_flag() {
+    let mut builder = ApplicationBuilder::new("Args");
+    builder.with_environment(" staging ");
+    assert_eq!(builder.environment(), Environment::Staging);
+    assert_eq!(builder.build().environment(), Environment::Staging);
+}
+
+#[test]
+#[should_panic(expected = "Invalid --environment \"Testing\"")]
+fn invalid_environment_flag_panics() {
+    builder_with_args(&["--environment", "Testing"]).build();
+}
+
+#[test]
+#[should_panic(expected = "Invalid --environment \"true\"")]
+fn environment_flag_without_value_panics() {
+    builder_with_args(&["--environment"]).build();
+}
+
+#[test]
+#[should_panic(expected = "Invalid environment \"Testing\"")]
+fn with_environment_rejects_an_invalid_name() {
+    ApplicationBuilder::new("Args").with_environment("Testing");
 }

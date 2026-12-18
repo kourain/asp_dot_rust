@@ -1,7 +1,7 @@
 use super::{ServiceInstance, ServiceType};
 use crate::{
     ArcAny,
-    dependency_injection::{DependencyInjectableService, Serv, Servs},
+    dependency_injection::{DependencyInjectableService, Serv, ServiceProviderOptions, Servs},
     logging::LOGGER,
 };
 use std::{
@@ -20,14 +20,23 @@ struct TraitBindings {
 
 #[derive(Default)]
 pub struct ServiceProviderScope {
+    pub(crate) options: ServiceProviderOptions,
+    pub(super) is_child_scope: bool,
     pub(crate) registrations: Vec<ServiceInstance>,
     instance_map: Arc<HashMap<TypeId, usize>>,
     trait_map: Arc<HashMap<TypeId, TraitBindings>>,
 }
 
 impl ServiceProviderScope {
-    pub(crate) fn new() -> Self {
-        Self::default()
+    /// Override lifetime checks for this provider and scopes subsequently created from it.
+    pub fn validate_scopes(&mut self, enabled: bool) -> &mut Self {
+        self.options.validate_scopes = enabled;
+        self
+    }
+
+    /// Whether root resolution and constructor lifetime checks are enabled.
+    pub fn scope_validation_enabled(&self) -> bool {
+        self.options.validate_scopes
     }
 
     fn add_struct<T: DependencyInjectableService>(&mut self, lifetime: ServiceType) -> &mut ServiceInstance {
@@ -87,7 +96,12 @@ impl ServiceProviderScope {
     pub fn add_instance<T: DependencyInjectableService>(&mut self, service: Arc<T>, service_type: ServiceType) {
         assert!(service_type != ServiceType::Transient, "Cannot add {} to ServiceProviderScope as Transient", type_name::<T>());
         assert!(!self.instance_map.contains_key(&TypeId::of::<T>()), "{} already exist in ServiceProviderScope", type_name::<T>());
-        self.add_struct::<T>(service_type).instance.set(Arc::new(service)).unwrap();
+        let registration = self.add_struct::<T>(service_type);
+        registration.instance.set(Arc::new(service)).unwrap();
+        // A prebuilt singleton never needs injection. Scoped registrations still need it in child scopes.
+        if service_type == ServiceType::Singleton {
+            registration.dependencies = Default::default;
+        }
     }
 
     pub(crate) fn store_instance<T: DependencyInjectableService>(&mut self, service: Arc<T>) {
@@ -108,6 +122,8 @@ impl ServiceProviderScope {
 
     pub fn create_scope(&self) -> Self {
         Self {
+            options: self.options,
+            is_child_scope: true,
             registrations: self.registrations.clone(),
             instance_map: self.instance_map.clone(),
             trait_map: self.trait_map.clone(),
@@ -141,7 +157,7 @@ impl ServiceProviderScope {
 
     pub async fn get_service<T: ?Sized + Send + Sync + 'static>(&self) -> Serv<T> {
         match self.registration_id(&TypeId::of::<T>()) {
-            Some(id) => Serv(self.registrations[id].resolve(self).await),
+            Some(id) => Serv(self.registrations[id].resolve(self, id).await),
             None => panic!("Service {} not found in scope, did you forget to register it?", type_name::<T>()),
         }
     }
@@ -151,7 +167,7 @@ impl ServiceProviderScope {
             .select_bindings(&TypeId::of::<T>(), Some(key))
             .last()
             .unwrap_or_else(|| panic!("Service {} with key {key:?} not found in scope, did you forget to register it?", type_name::<T>()));
-        Serv(self.registrations[*id].resolve(self).await)
+        Serv(self.registrations[*id].resolve(self, *id).await)
     }
 
     pub async fn get_services<T: ?Sized + Send + Sync + 'static>(&self) -> Servs<T> {
@@ -165,7 +181,7 @@ impl ServiceProviderScope {
         let ids = self.select_bindings(&TypeId::of::<T>(), key);
         let mut values = Vec::with_capacity(ids.len());
         for &id in ids {
-            values.push(Serv(self.registrations[id].resolve(self).await));
+            values.push(Serv(self.registrations[id].resolve(self, id).await));
         }
         Servs(values)
     }
