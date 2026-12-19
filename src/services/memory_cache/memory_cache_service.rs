@@ -11,7 +11,8 @@ impl CacheItem {
     fn new<T: 'static + Send + Sync>(value: T, exp_seconds: Option<u64>) -> Self {
         Self {
             value: Box::new(value),
-            expiration: exp_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds)),
+            // A lifetime beyond what `Instant` can represent never expires.
+            expiration: exp_seconds.and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds))),
         }
     }
 

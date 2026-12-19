@@ -27,6 +27,7 @@
 - [Body and form binders](docs/model_binding.md#errors) return HTTP 413 when an upload exceeds the body limit during reading, including chunked uploads. Read timeouts return 408 and other read failures return 400.
 - [TOML reloads](docs/appsettings.md#hot-reload) preserve registration order. Editing a lower-priority file no longer overrides a section supplied by a later file.
 - `MemoryCacheService::get_or_update` runs the factory outside the cache lock, so the factory can access the cache. Concurrent misses can run several factories. An unexpired value inserted in the meantime takes precedence.
+- `MemoryCacheService` no longer panics when an expiration in seconds, such as `u64::MAX`, overflows `Instant`. Such an entry never expires.
 - Before headers are sent, [request panic handling](docs/stream_response.md#rules) clears stale response headers and sets `Cache-Control: no-store` on the 500 response.
 - [WebSocket heartbeats](docs/web_sockets.md) pause while the receive queue is full, preventing false Pong timeouts when a handler reads slowly.
 - A singleton registered with `add_instance` is already constructed, so dependency validation no longer requires its constructor dependencies to be registered.
