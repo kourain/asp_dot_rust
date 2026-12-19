@@ -18,14 +18,16 @@ impl DependencyInjectableMiddleware for BasicAuthorizeMiddleware {
 #[async_trait::async_trait]
 impl Middleware for BasicAuthorizeMiddleware {
     async fn inject_invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
-        match parse_basic(http_context) {
-            Ok(user) => {
-                http_context.set_item(USER_CONTEXT_KEY, user);
-                return self.next.next_async(http_context).await;
-            }
-            Err(()) => write_unauthorized(http_context),
+        {
+            match parse_basic(http_context) {
+                Ok(user) => http_context.set_item(USER_CONTEXT_KEY, user),
+                Err(()) => {
+                    write_unauthorized(http_context);
+                    return Ok(());
+                }
+            };
         }
-        Ok(())
+        self.next.next_async(http_context).await
     }
 }
 
