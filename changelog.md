@@ -24,6 +24,7 @@
 - Listeners wait 100 ms before retrying `accept()` after resource exhaustion, preventing a tight retry loop.
 - The default `appsettings.toml` now resolves relative to the working directory on every platform. The built-in `hyper_server` binding follows the same file.
 - Static file middleware checks decoded paths for filesystem roots, drive prefixes and remaining traversal segments before joining them to the document root.
+- `utils::path::is_path_in_folder` canonicalizes the folder too and resolves `.` and `..` in a path that does not exist yet. It no longer returns `false` for files inside the folder on Windows, or `true` for a missing path that leaves the folder through `..`.
 - CORS middleware no longer returns 403 for a disallowed `Origin`. As in ASP.NET Core, the request continues without CORS headers, so the browser blocks cross-origin reads while same-origin requests that send `Origin` still work. A disallowed preflight gets 204 without CORS headers. Invalid `allowed_headers` or `exposed_headers` entries now panic when the pipeline is built instead of on each request.
 - Request panic reports filter additional Rust runtime and framework frames from backtraces.
 - [Body and form binders](docs/model_binding.md#errors) return HTTP 413 when an upload exceeds the body limit during reading, including chunked uploads. Read timeouts return 408 and other read failures return 400.
