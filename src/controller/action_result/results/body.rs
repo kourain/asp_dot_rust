@@ -35,7 +35,7 @@ impl<T: Serialize> ResponseBody for T {
             return content_negotiation::write(self, headers, response);
         }
         if !response.has_started() {
-            response.headers.entry(CONTENT_TYPE).or_insert(HeaderValue::from_static("text/plain"));
+            response.headers.entry(CONTENT_TYPE).or_insert(HeaderValue::from_static("text/plain; charset=utf-8"));
         }
         write!(&mut response.body, "{}", PlainText(self))
     }

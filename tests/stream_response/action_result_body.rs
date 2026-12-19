@@ -72,7 +72,7 @@ async fn one_status_helper_supports_negotiation_and_explicit_formats() {
 
     for (path, accept) in [("/body/plain", "application/json"), ("/body/owned", "application/xml")] {
         let (head, body) = conn.get(path, &[("Accept", accept)]).await;
-        assert_eq!(head.header("content-type"), Some("text/plain"));
+        assert_eq!(head.header("content-type"), Some("text/plain; charset=utf-8"));
         assert_eq!(body, b"A & B");
     }
     for (path, accept, content_type, expected) in [

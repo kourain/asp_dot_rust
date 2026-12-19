@@ -34,11 +34,15 @@ impl<T: DeserializeOwned> FromBody<T> {
         let bytes = read_body_for_binding(&mut http_context.request).await?;
         let mut value = None;
         let field = NamedField { name, value: &mut value };
+        // An empty body has no fields: optional fields bind None and required fields are missing.
+        let empty = bytes.iter().all(u8::is_ascii_whitespace);
         match media.as_str() {
+            "application/json" | "text/json" if empty => {}
             "application/json" | "text/json" => {
                 let mut json = serde_json::Deserializer::from_slice(bytes);
                 json.deserialize_map(field).and_then(|()| json.end()).map_err(|e| BindError::Deserialize(e.to_string()))?;
             }
+            "application/xml" | "text/xml" if empty => {}
             "application/xml" | "text/xml" => {
                 quick_xml::de::Deserializer::from_reader(bytes)
                     .deserialize_map(field)

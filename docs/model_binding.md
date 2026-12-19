@@ -10,7 +10,7 @@ Action methods may take binder parameters. The `#[controller_route]` macro resol
 | `FromQuery<T>` | `request.query_values()` | HTTP 422 |
 | `FromOptionQuery<T>` | `request.query_values()` | Alias of `FromQuery<Option<T>>`. Missing gives `None`. A supplied value that does not parse is HTTP 422, with or without `#[validate(...)]`. |
 | `FromBody<T>` | one field of the JSON / XML body | HTTP 422 for a missing or invalid field, 408 for a read timeout, 413 for a body over the limit, 400 for other read failures. See the `QUERY` exceptions below. |
-| `FromOptionBody<T>` | one field of the JSON / XML body | Alias of `FromBody<Option<T>>`. Missing or `null` gives `None`. |
+| `FromOptionBody<T>` | one field of the JSON / XML body | Alias of `FromBody<Option<T>>`. Missing or `null` gives `None`, and so does an empty body. |
 | `FromForm<T>` | one field of the form body | Same as `FromBody<T>`. |
 | `FromOptionForm<T>` | one field of the form body | Alias of `FromForm<Option<T>>`. Missing gives `None`. A supplied value that does not parse is HTTP 422. |
 | `Body<T>` | the whole body | HTTP 422 for invalid data, 408 for a read timeout, 413 for a body over the limit, 400 for other read failures. |
