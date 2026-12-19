@@ -24,12 +24,20 @@ impl SwaggerMiddleware {
     }
 
     pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
-        match http_context.request.path().as_ref() {
-            "/swagger/v1/swagger.json" | "/swagger/v1/swagger.json/" => self.serve_json(http_context),
-            "/swagger" | "/swagger/" | "/swagger/index.html" => Self::serve_ui(http_context),
-            _ => return self.next.next_async(http_context).await,
+        {
+            match http_context.request.path().as_ref() {
+                "/swagger/v1/swagger.json" | "/swagger/v1/swagger.json/" => {
+                    self.serve_json(http_context);
+                    return Ok(());
+                }
+                "/swagger" | "/swagger/" | "/swagger/index.html" => {
+                    Self::serve_ui(http_context);
+                    return Ok(());
+                }
+                _ => {}
+            };
         }
-        Ok(())
+        self.next.next_async(http_context).await
     }
 
     fn serve_json(&self, http_context: &mut HttpContext) {

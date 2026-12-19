@@ -124,58 +124,60 @@ impl StaticFileMiddleware {
     }
 
     pub async fn invoke_async(&self, http_context: &mut crate::http_context::HttpContext) -> AspResult {
-        let path = http_context.request.path();
-        let request_path = path.trim_start_matches('/');
-        // Reject empty path and path traversal segments before joining.
-        if (http_context.request.method == Method::GET || http_context.request.method == Method::HEAD)
-            && !request_path.is_empty()
-            && !request_path.split(['/', '\\']).any(|segment| segment == ".." || segment == ".")
-            && Path::new(request_path).components().all(|part| matches!(part, std::path::Component::Normal(_)))
-            && let Ok(canonical) = self.static_dir_path.join(request_path).canonicalize()
-            && let Ok(root) = self.static_dir_path.canonicalize()
-            && let Ok(metadata) = tokio::fs::metadata(&canonical).await
-            && canonical.starts_with(&root)
-            && metadata.is_file()
         {
-            if let Some(extension) = canonical.extension().and_then(|e| e.to_str()) {
-                let content_type = match extension {
-                    "html" => "text/html",
-                    "css" => "text/css",
-                    "js" => "application/javascript",
-                    "png" => "image/png",
-                    "jpg" | "jpeg" => "image/jpeg",
-                    "gif" => "image/gif",
-                    "json" => "application/json",
-                    "mp3" => "audio/mpeg",
-                    "mp4" => "video/mp4",
-                    "opus" => "audio/opus",
-                    "svg" => "image/svg+xml",
-                    "txt" => "text/plain",
-                    "wasm" => "application/wasm",
-                    "woff" => "font/woff",
-                    "woff2" => "font/woff2",
-                    _ => "application/octet-stream",
-                };
-                http_context.response.headers.set_content_type(content_type);
-            }
-            let context: &mut crate::http_context::HttpContextValue = http_context;
-            let response = &mut context.response;
-            response.body.clear();
-            response.status_code = StatusCode::OK;
-            response.headers.insert_str(header::ACCEPT_RANGES, "bytes");
-            if context.request.method == Method::HEAD {
-                response.headers.insert_val(header::CONTENT_LENGTH, metadata.len());
-            } else if serve_get(&canonical, &context.request.headers, response).await.is_err() {
-                if response.has_started() {
-                    response.abort();
-                } else {
-                    response.body.clear();
-                    response.headers.remove(header::CONTENT_RANGE);
-                    response.headers.set_content_length(0);
-                    response.status_code = StatusCode::INTERNAL_SERVER_ERROR;
+            let path = http_context.request.path();
+            let request_path = path.trim_start_matches('/');
+            // Reject empty path and path traversal segments before joining.
+            if (http_context.request.method == Method::GET || http_context.request.method == Method::HEAD)
+                && !request_path.is_empty()
+                && !request_path.split(['/', '\\']).any(|segment| segment == ".." || segment == ".")
+                && Path::new(request_path).components().all(|part| matches!(part, std::path::Component::Normal(_)))
+                && let Ok(canonical) = self.static_dir_path.join(request_path).canonicalize()
+                && let Ok(root) = self.static_dir_path.canonicalize()
+                && let Ok(metadata) = tokio::fs::metadata(&canonical).await
+                && canonical.starts_with(&root)
+                && metadata.is_file()
+            {
+                if let Some(extension) = canonical.extension().and_then(|e| e.to_str()) {
+                    let content_type = match extension {
+                        "html" => "text/html",
+                        "css" => "text/css",
+                        "js" => "application/javascript",
+                        "png" => "image/png",
+                        "jpg" | "jpeg" => "image/jpeg",
+                        "gif" => "image/gif",
+                        "json" => "application/json",
+                        "mp3" => "audio/mpeg",
+                        "mp4" => "video/mp4",
+                        "opus" => "audio/opus",
+                        "svg" => "image/svg+xml",
+                        "txt" => "text/plain",
+                        "wasm" => "application/wasm",
+                        "woff" => "font/woff",
+                        "woff2" => "font/woff2",
+                        _ => "application/octet-stream",
+                    };
+                    http_context.response.headers.set_content_type(content_type);
                 }
+                let context: &mut crate::http_context::HttpContextValue = http_context;
+                let response = &mut context.response;
+                response.body.clear();
+                response.status_code = StatusCode::OK;
+                response.headers.insert_str(header::ACCEPT_RANGES, "bytes");
+                if context.request.method == Method::HEAD {
+                    response.headers.insert_val(header::CONTENT_LENGTH, metadata.len());
+                } else if serve_get(&canonical, &context.request.headers, response).await.is_err() {
+                    if response.has_started() {
+                        response.abort();
+                    } else {
+                        response.body.clear();
+                        response.headers.remove(header::CONTENT_RANGE);
+                        response.headers.set_content_length(0);
+                        response.status_code = StatusCode::INTERNAL_SERVER_ERROR;
+                    }
+                }
+                return Ok(());
             }
-            return Ok(());
         }
         self.next.next_async(http_context).await
     }

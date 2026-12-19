@@ -68,14 +68,17 @@ impl RateLimitMiddleware {
         }
     }
     pub async fn invoke_async(&self, context: &mut HttpContext) -> AspResult {
-        let admitted = {
-            let mut client = self.clients.entry(context.request.client_socket_addr.ip()).or_default();
-            client.admit(Instant::now(), self.window, self.max_requests, self.block_duration)
-        };
-        if !admitted {
-            context.response.status_code = http::StatusCode::TOO_MANY_REQUESTS;
-            context.response.body = b"Too Many Requests".to_vec();
-            return Ok(());
+        {
+            let admitted = self
+                .clients
+                .entry(context.request.client_socket_addr.ip())
+                .or_default()
+                .admit(Instant::now(), self.window, self.max_requests, self.block_duration);
+            if !admitted {
+                context.response.status_code = http::StatusCode::TOO_MANY_REQUESTS;
+                context.response.body = b"Too Many Requests".to_vec();
+                return Ok(());
+            }
         }
         self.next.next_async(context).await
     }
