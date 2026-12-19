@@ -22,6 +22,7 @@ async fn start_with_builder(mut builder: ApplicationBuilder, configure: impl FnO
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     builder.with_loopback_ip().with_http_port(port);
     let mut app = builder.build();
+    app.use_request_timeout();
     configure(&mut app);
     let task = tokio::spawn(app.run());
     loop {

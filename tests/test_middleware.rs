@@ -89,10 +89,10 @@ fn request(port: u16, path: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn draft_runs_in_order_and_stop() {
+async fn middleware_runs_in_order_and_stop() {
     LOGGER::disable();
     let port = 18935;
-    let mut builder = ApplicationBuilder::new("draft");
+    let mut builder = ApplicationBuilder::new("middleware");
     builder.with_loopback_ip().with_http_port(port);
     builder.add_controllers();
     let mut app = builder.build();

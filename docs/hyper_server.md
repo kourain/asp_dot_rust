@@ -7,7 +7,7 @@
 | `header_read_timeout` | `u64`, 10 seconds | Time allowed to read HTTP/1 request headers. Zero disables the header timeout. |
 | `request_body_read_timeout` | `u64`, 30 seconds | Total time allowed to wait for HTTP/1 and HTTP/2 request body data. Zero disables this limit. [Upload timeouts](#upload-timeouts) |
 | `disconnect_timeout` | `u64`, 15 seconds | Time for pending work to finish after a [client disconnect](#client-disconnects). Zero stops it immediately. |
-| `action_timeout` | `u64`, 0 (disabled) | Default time allowed for controller actions and `app.map` handlers. A controller or action can override it with [`#[action_timeout(seconds)]`](./routing.md#action-timeout-per-route). |
+| `action_timeout` | `u64`, 0 (disabled) | Default time allowed for controller actions and `app.map` handlers when [`use_request_timeout()`](#action-timeouts) is registered. A controller or action can override it with [`#[action_timeout(seconds)]`](./routing.md#action-timeout-per-route). |
 | `http2_keep_alive_interval` | `u64`, 20 seconds | Interval between HTTP/2 keep-alive PINGs. Zero disables keep-alive PINGs. |
 | `http2_keep_alive_timeout` | `u64`, 10 seconds | Time to wait for a PING acknowledgement. Zero also disables keep-alive PINGs. |
 | `max_request_body_size` | `usize`, 100 MiB | Default request body limit. A matched route can override it with `#[max_body_size(...)]`. |
@@ -33,7 +33,7 @@ Before the middleware pipeline runs, ASP.RS checks the request headers, counting
 
 ## Upload timeouts
 
-The listener enforces `request_body_read_timeout` even without `use_request_timeout()`. All reads of the same request share the limit, including body and form binders. Each wait for a new frame counts, even if the handler cancels the read and retries. Receiving a chunk does not restart the timer. Time spent processing chunks or replaying buffered bytes is excluded.
+The listener enforces `request_body_read_timeout` for every request. All reads of the same request share the limit, including body and form binders. Each wait for a new frame counts, even if the handler cancels the read and retries. Receiving a chunk does not restart the timer. Time spent processing chunks or replaying buffered bytes is excluded.
 
 A timed-out read fails with `io::ErrorKind::TimedOut`. When the pipeline returns, the server sends **408 Request Timeout** and closes HTTP/1.x connections with an incomplete body. HTTP/2 keeps the connection available for other streams. If the response has already started, the server aborts the response stream. Handlers reading the body directly should return on read errors.
 
@@ -57,13 +57,11 @@ An explicit `ctx.abort()` or listener shutdown stops the pipeline even during cl
 
 ## Action timeouts
 
-The router uses the [route timeout](./routing.md#action-timeout-per-route) when present and otherwise falls back to `HyperConfig::action_timeout`. Zero disables the action deadline, including when a route explicitly overrides a positive server default.
+Call `app.use_request_timeout()` to enable the deadline. Without it, `action_timeout` and `#[action_timeout]` have no effect. The middleware uses the [route timeout](./routing.md#action-timeout-per-route) when present and otherwise falls back to `HyperConfig::action_timeout`. Zero disables the deadline, including when a route explicitly overrides a positive server default.
 
-A positive timeout starts when the router dispatches a controller or `app.map` endpoint. This covers controller activation, binding, the handler and writing its action result. Sending headers, calling `complete_async()` or disconnecting does not restart the timer. An accepted WebSocket upgrade ends the HTTP deadline.
+A positive timeout starts when the request reaches `RequestTimeoutMiddleware`. It covers the middleware registered after `use_request_timeout()` and the endpoint, including controller activation, binding, the handler and writing its action result. Register it last to limit only the endpoint. Sending headers, calling `complete_async()` or disconnecting does not restart the timer. An accepted WebSocket upgrade ends the HTTP deadline.
 
-At the deadline the router drops the pending action and signals the original request token. It sends **408 Request Timeout** if headers are still pending, or aborts an active stream. A completed response keeps its original status. Tokio can only interrupt asynchronous work when it yields. Blocking code and separately spawned tasks need their own cancellation handling.
-
-The deadline applies without `use_request_timeout()`. That optional [middleware](./middleware.md) can set a separate limit around a larger part of the pipeline. The first limit reached takes effect.
+At the deadline the middleware drops the pending pipeline and signals the original request token. It sends **408 Request Timeout** if headers are still pending, or aborts an active stream. A completed response keeps its original status. Tokio can only interrupt asynchronous work when it yields. Blocking code and separately spawned tasks need their own cancellation handling.
 
 In Rust, `HyperLimit` is an alias for `HyperConfig`. Both names configure the same `[hyper_server]` entry.
 

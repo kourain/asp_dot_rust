@@ -276,7 +276,7 @@ impl FilesController {
 
 ## Action timeout per route
 
-Use `#[action_timeout(seconds)]` to set the [action deadline](./hyper_server.md#action-timeouts) for every route on an action. An action overrides its controller's setting. A controller with no setting inherits `HyperConfig::action_timeout`, which defaults to `0` (disabled).
+Use `#[action_timeout(seconds)]` to set the [action deadline](./hyper_server.md#action-timeouts) for every route on an action. The deadline requires `app.use_request_timeout()`. An action overrides its controller's setting. A controller with no setting inherits `HyperConfig::action_timeout`, which defaults to `0` (disabled).
 
 ```rust
 use asp_dot_rust::{api_controller, controller::{action_timeout, get}, http_context::HttpContext, macros::controller};
@@ -303,7 +303,7 @@ impl ReportsController {
 
 `#[action_timeout(5)]` stores the same metadata as `#[attr(action_timeout = 5u64)]`. Read it with `endpoint.metadata.get::<u64>("action_timeout")`. A missing key or a value of another type falls back to the server setting.
 
-The [disconnect timeout](./hyper_server.md#client-disconnects) and optional request timeout middleware still apply when the action deadline is disabled.
+The [disconnect timeout](./hyper_server.md#client-disconnects) still applies when the action deadline is disabled.
 
 ## Request body limit per route
 

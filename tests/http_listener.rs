@@ -18,7 +18,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use asp_dot_rust::configuration::{CorsConfiguration, HyperConfig, RequestTimeoutConfiguration};
+use asp_dot_rust::configuration::{CorsConfiguration, HyperConfig};
 
 api_controller!(pub ListenerController {});
 
@@ -269,34 +269,55 @@ async fn cors_preserves_vary_and_routes_ordinary_options() {
     }
 }
 
-asp_dot_rust::middleware!(pub StalledResponse, |ctx, _next| {
-    ctx.response.headers.insert_str("Content-Encoding", "gzip");
-    ctx.response.headers.insert_str("Content-Type", "application/json");
-    ctx.response.headers.insert_str("ETag", "\"original\"");
-    ctx.response.headers.insert_str("Content-Length", "999");
-    std::future::pending::<()>().await;
-});
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn timeout_sends_headers_for_its_own_body() {
     let port = 18711;
     start(
         port,
         |builder| {
-            builder.configuration.insert(|cfg: &mut RequestTimeoutConfiguration| cfg.timeout_seconds = 0);
+            builder.configuration.insert(|cfg: &mut HyperConfig| cfg.action_timeout = 1);
         },
         |app| {
-            app.use_request_timeout().use_middleware::<StalledResponse>();
+            app.use_request_timeout();
+            app.map("/stalled", async |ctx| {
+                ctx.response.headers.insert_str("Content-Encoding", "gzip");
+                ctx.response.headers.insert_str("Content-Type", "application/json");
+                ctx.response.headers.insert_str("ETag", "\"original\"");
+                ctx.response.headers.insert_str("Content-Length", "999");
+                std::future::pending::<()>().await;
+            });
         },
     )
     .await;
-    let response = raw_request(port, "GET", "/listener", "").await;
+    let response = raw_request(port, "GET", "/stalled", "").await;
     assert_eq!(status_of(&response), 408, "{response}");
     assert_eq!(body_of(&response), "Request Timeout");
     assert_eq!(header_of(&response, "content-type").as_deref(), Some("text/plain; charset=utf-8"));
     assert_eq!(header_of(&response, "content-length").as_deref(), Some("15"));
     assert!(header_of(&response, "content-encoding").is_none());
     assert!(header_of(&response, "etag").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn action_timeout_needs_the_request_timeout_middleware() {
+    let port = 18723;
+    start(
+        port,
+        |builder| {
+            builder.configuration.insert(|cfg: &mut HyperConfig| cfg.action_timeout = 1);
+        },
+        |app| {
+            app.map("/slow", async |ctx| {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                ctx.response.status_code = http::StatusCode::OK;
+                ctx.response.body = b"finished".to_vec();
+            });
+        },
+    )
+    .await;
+    let response = raw_request(port, "GET", "/slow", "").await;
+    assert_eq!(status_of(&response), 200, "{response}");
+    assert_eq!(body_of(&response), "finished");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

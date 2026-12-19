@@ -88,6 +88,82 @@ required-features = ["controller", "websocket"]
 name = "test_authorize"
 required-features = ["controller", "basic_auth", "jwt_auth"]
 
+[[test]]
+name = "test_middleware"
+required-features = ["controller"]
+
+[[test]]
+name = "oha"
+required-features = ["controller"]
+
+[[test]]
+name = "controller_route_diagnostics"
+required-features = ["controller"]
+
+[[test]]
+name = "dependency_injection"
+required-features = ["controller"]
+
+[[test]]
+name = "http_listener"
+required-features = ["controller"]
+
+[[test]]
+name = "model_binding_test"
+required-features = ["controller"]
+
+[[test]]
+name = "rate_limit_concurrency"
+required-features = ["controller"]
+
+[[test]]
+name = "routing_test"
+required-features = ["controller"]
+
+[[test]]
+name = "startup_dependency_validation"
+required-features = ["controller"]
+
+[[test]]
+name = "test_application"
+required-features = ["controller"]
+
+[[test]]
+name = "test_middleware_di"
+required-features = ["controller"]
+
+[[test]]
+name = "test_parallel_controller_registration"
+required-features = ["controller"]
+
+[[test]]
+name = "test_performance"
+required-features = ["controller"]
+
+[[test]]
+name = "test_route_attributes"
+required-features = ["controller"]
+
+[[test]]
+name = "test_route_body_limit"
+required-features = ["controller"]
+
+[[test]]
+name = "test_route_foreign_attributes"
+required-features = ["controller"]
+
+[[test]]
+name = "test_route_full_path_attributes"
+required-features = ["controller"]
+
+[[test]]
+name = "test_route_full_path_validate"
+required-features = ["controller"]
+
+[[test]]
+name = "test_stream_response"
+required-features = ["controller"]
+
 [[example]]
 name = "web_socket_echo"
 required-features = ["websocket"]
