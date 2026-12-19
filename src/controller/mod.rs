@@ -21,7 +21,7 @@
 //!     #[route(["POST", "PUT"], "/upload")]
 //!     #[max_body_size(10 * 1024 * 1024)]
 //!     #[attr(rate_limit = 5u8)]
-//!     pub async fn upload(&self, #[validate(length(1, 80))] name: FromQuery<String>) -> impl ActionResult {
+//!     pub async fn upload(&self, #[validate(length(1, 80))] name: FromQuery<String>) -> AspResult<impl ActionResult> {
 //!         results::ok(format!("Accepted {}", *name))
 //!     }
 //! }

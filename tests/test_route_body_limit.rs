@@ -6,6 +6,7 @@ mod ports;
 use std::time::Duration;
 
 use asp_dot_rust::{
+    AspResult,
     ApplicationBuilder, api_controller,
     configuration::HyperConfig,
     controller::{ActionResult, FromForm, attr, max_body_size, post, results, route},
@@ -44,7 +45,7 @@ impl LimitController {
 
     #[post("/replay")]
     #[max_body_size(600)]
-    pub async fn replay(&mut self) -> impl ActionResult {
+    pub async fn replay(&mut self) -> AspResult<impl ActionResult> {
         let request = &mut self.http_context.request;
         request.enable_buffering();
         let body = &mut request.body;
@@ -67,7 +68,7 @@ impl LimitController {
         results::ok("complete".to_owned())
     }
     #[post("/late-buffer")]
-    pub async fn late_buffer(&mut self) -> impl ActionResult {
+    pub async fn late_buffer(&mut self) -> AspResult<impl ActionResult> {
         use std::io::SeekFrom;
         let body = &mut self.http_context.request.body;
         assert!(body.can_read());
@@ -97,53 +98,53 @@ impl LimitController {
     }
     #[post("/small")]
     #[max_body_size(10)]
-    pub async fn small(&self) -> impl ActionResult {
+    pub async fn small(&self) -> AspResult<impl ActionResult> {
         results::ok("small")
     }
 
     // the limit may be any expression of usize, and be above the default limit
     #[max_body_size(10 * 100)]
     #[post("/big")]
-    pub async fn big(&self) -> impl ActionResult {
+    pub async fn big(&self) -> AspResult<impl ActionResult> {
         results::ok("big")
     }
 
     #[post("/default")]
-    pub async fn default_limit(&self) -> impl ActionResult {
+    pub async fn default_limit(&self) -> AspResult<impl ActionResult> {
         results::ok("default")
     }
 
     #[post("/non_usize_limit")]
     #[attr(max_body_size = 1024i32)]
-    pub async fn non_usize_limit(&self) -> impl ActionResult {
+    pub async fn non_usize_limit(&self) -> AspResult<impl ActionResult> {
         results::ok("default")
     }
 
     #[route(["post", "put"], "/multi")]
     #[max_body_size(10)]
-    pub async fn multi(&self) -> impl ActionResult {
+    pub async fn multi(&self) -> AspResult<impl ActionResult> {
         results::ok("multi")
     }
 
     #[post("/bind_small")]
     #[max_body_size(10)]
-    pub fn bind_small(&self, value: FromForm<String>) -> impl ActionResult {
+    pub fn bind_small(&self, value: FromForm<String>) -> AspResult<impl ActionResult> {
         results::ok(value.0)
     }
 
     #[post("/read_small")]
     #[max_body_size(10)]
-    pub async fn read_small(&mut self) -> impl ActionResult {
+    pub async fn read_small(&mut self) -> AspResult<impl ActionResult> {
         results::ok(self.read_all().await)
     }
 
     #[post("/read_default")]
-    pub async fn read_default(&mut self) -> impl ActionResult {
+    pub async fn read_default(&mut self) -> AspResult<impl ActionResult> {
         results::ok(self.read_all().await)
     }
 
     #[post("/retry")]
-    pub async fn retry(&mut self) -> impl ActionResult {
+    pub async fn retry(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.response.write_async("started").await.unwrap();
         let body = &mut self.http_context.request.body;
         while tokio::time::timeout(Duration::from_millis(300), body.frame()).await.is_err() {}
@@ -151,7 +152,7 @@ impl LimitController {
     }
 
     #[post("/pause")]
-    pub async fn pause(&mut self) -> impl ActionResult {
+    pub async fn pause(&mut self) -> AspResult<impl ActionResult> {
         let body = &mut self.http_context.request.body;
         body.enable_buffering();
         assert_eq!(body.read_exact(1).await.unwrap(), b"a");
@@ -162,12 +163,12 @@ impl LimitController {
 
     #[post("/value_small")]
     #[max_body_size(10)]
-    pub async fn value_small(&self) -> impl ActionResult {
+    pub async fn value_small(&self) -> AspResult<impl ActionResult> {
         results::ok(self.http_context.request.path().into_owned())
     }
 
     #[post("/value_default")]
-    pub async fn value_default(&self) -> impl ActionResult {
+    pub async fn value_default(&self) -> AspResult<impl ActionResult> {
         results::ok(self.http_context.request.path().into_owned())
     }
 }
@@ -187,26 +188,26 @@ mod controller_level {
         }
 
         #[post("/inherit")]
-        pub async fn inherit(&self) -> impl ActionResult {
+        pub async fn inherit(&self) -> AspResult<impl ActionResult> {
             results::ok("inherit")
         }
 
         #[post("/override")]
         #[max_body_size(5)]
-        pub async fn override_limit(&self) -> impl ActionResult {
+        pub async fn override_limit(&self) -> AspResult<impl ActionResult> {
             results::ok("override")
         }
 
         // the long form of #[max_body_size(7)], the value has to be a usize here: `7` alone would be an i32, an unsuffixed number is a usize here too
         #[post("/by_attr")]
         #[attr(max_body_size = 7usize)]
-        pub async fn by_attr(&self) -> impl ActionResult {
+        pub async fn by_attr(&self) -> AspResult<impl ActionResult> {
             results::ok("by_attr")
         }
 
         // the limit is a route attribute like any other
         #[post("/as_attribute")]
-        pub async fn as_attribute(&self) -> impl ActionResult {
+        pub async fn as_attribute(&self) -> AspResult<impl ActionResult> {
             results::ok(format!("{:?}", self.http_context.get_endpoint().and_then(|endpoint| endpoint.metadata.get::<usize>("max_body_size"))))
         }
     }

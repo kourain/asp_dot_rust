@@ -1,5 +1,7 @@
 #[path = "http_listener/controller_guard.rs"]
 mod controller_guard;
+#[path = "http_listener/error_results.rs"]
+mod error_results;
 #[path = "http_listener/body_fields.rs"]
 mod body_fields;
 #[path = "http_listener/cors.rs"]
@@ -11,7 +13,7 @@ mod wrapper_types;
 
 use asp_dot_rust::{
     Application, ApplicationBuilder, AspError, AspResult, HttpErrorResponse, api_controller,
-    controller::{ControllerActionFieldValidate, ActionResult, Body, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromQuery, FromRoute, Validate, ValidationError, get, post, query, results, route},
+    controller::{ControllerActionFieldValidate, ActionResult, Body, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromQuery, FromRoute, Validate, ValidationError, get, post, query, results::{self, BoxedActionResult}, route},
     http_context::{HttpContext, HttpHeaderExt},
     logging::LOGGER,
     macros::{controller_inject, controller_route},
@@ -74,7 +76,7 @@ impl ListenerController {
         Self { http_context }
     }
     #[get("/listener")]
-    pub async fn listener(&self) -> impl ActionResult {
+    pub async fn listener(&self) -> AspResult<impl ActionResult> {
         results::ok("listening")
     }
     #[get("/fallible-controller/{id}")]
@@ -82,11 +84,11 @@ impl ListenerController {
         if *id == 0 {
             Err(std::io::Error::other("private controller error"))?;
         }
-        Ok(results::created(format!("item {id}", id = *id)))
+        results::created(format!("item {id}", id = *id))
     }
     #[get("/fallible-controller-boxed")]
     fn fallible_controller_boxed(&self) -> AspResult<Box<dyn ActionResult + '_>> {
-        Ok(results::ok(self.http_context.request.raw_path()).into())
+        results::ok(self.http_context.request.raw_path()).boxed()
     }
     #[get("/fallible-controller-empty")]
     async fn fallible_controller_empty(&self) -> AspResult {
@@ -101,68 +103,68 @@ impl ListenerController {
         Ok(())
     }
     #[post("/upload")]
-    pub async fn upload(&self) -> impl ActionResult {
+    pub async fn upload(&self) -> AspResult<impl ActionResult> {
         results::ok("uploaded")
     }
     #[query("/search")]
     #[route(["QuErY"], "/search-alias")]
-    async fn search(&self, filter: Body<SearchFilter>) -> impl ActionResult {
+    async fn search(&self, filter: Body<SearchFilter>) -> AspResult<impl ActionResult> {
         results::ok(filter.into_inner().term)
     }
     #[post("/search-form")]
-    fn search_form(&self, filter: Form<SearchFilter>) -> impl ActionResult {
+    fn search_form(&self, filter: Form<SearchFilter>) -> AspResult<impl ActionResult> {
         results::ok(filter.into_inner().term)
     }
     #[post("/limited-form")]
-    fn limited_form(&self, filter: Form<LimitedSearch>) -> impl ActionResult {
+    fn limited_form(&self, filter: Form<LimitedSearch>) -> AspResult<impl ActionResult> {
         results::ok(filter.into_inner().term)
     }
     #[post("/limited-body")]
-    async fn limited_body(&self, filter: Body<LimitedSearch>) -> impl ActionResult {
+    async fn limited_body(&self, filter: Body<LimitedSearch>) -> AspResult<impl ActionResult> {
         results::ok(filter.into_inner().term)
     }
     #[query("/search-term")]
-    async fn search_term(&self, term: FromBody<String>) -> impl ActionResult {
+    async fn search_term(&self, term: FromBody<String>) -> AspResult<impl ActionResult> {
         results::ok(term.into_inner())
     }
     #[post("/fields-form")]
-    fn fields_form(&self, name: FromForm<String>, age: FromForm<u32>, admin: FromForm<bool>, id: FromForm<uuid::Uuid>) -> impl ActionResult {
+    fn fields_form(&self, name: FromForm<String>, age: FromForm<u32>, admin: FromForm<bool>, id: FromForm<uuid::Uuid>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {} {} {}", *name, *age, *admin, *id))
     }
     #[post("/fields-body")]
-    fn fields_body(&self, name: FromBody<String>, age: FromBody<u32>, nick: FromBody<Option<String>>, tags: FromBody<Vec<String>>) -> impl ActionResult {
+    fn fields_body(&self, name: FromBody<String>, age: FromBody<u32>, nick: FromBody<Option<String>>, tags: FromBody<Vec<String>>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {} {:?} {:?}", *name, *age, *nick, *tags))
     }
     #[post("/body-flag")]
-    fn body_flag(&self, flag: FromBody<bool>) -> impl ActionResult {
+    fn body_flag(&self, flag: FromBody<bool>) -> AspResult<impl ActionResult> {
         results::ok(flag.to_string())
     }
     #[post("/body-value")]
-    fn body_value(&self, value: FromBody<serde_json::Value>) -> impl ActionResult {
+    fn body_value(&self, value: FromBody<serde_json::Value>) -> AspResult<impl ActionResult> {
         results::ok(value.to_string())
     }
     #[post("/option-fields")]
-    fn option_fields(&self, a: FromOptionForm<u32>, b: FromForm<Option<String>>, on: FromOptionForm<bool>) -> impl ActionResult {
+    fn option_fields(&self, a: FromOptionForm<u32>, b: FromForm<Option<String>>, on: FromOptionForm<bool>) -> AspResult<impl ActionResult> {
         results::ok(format!("{:?} {:?} {}", *a, *b, on.flag()))
     }
     #[post("/option-body")]
-    fn option_body(&self, a: FromOptionBody<u32>, b: FromBody<Option<String>>) -> impl ActionResult {
+    fn option_body(&self, a: FromOptionBody<u32>, b: FromBody<Option<String>>) -> AspResult<impl ActionResult> {
         results::ok(format!("{:?} {:?}", *a, *b))
     }
     #[get("/direct-option-query")]
-    fn direct_option_query(&self, #[validate(length(2))] code: FromQuery<Option<String>>) -> impl ActionResult {
+    fn direct_option_query(&self, #[validate(length(2))] code: FromQuery<Option<String>>) -> AspResult<impl ActionResult> {
         results::ok(format!("{:?}", *code))
     }
     #[post("/whole-and-field-form")]
-    fn whole_and_field_form(&self, user: Form<SearchFilter>, extra: FromForm<String>) -> impl ActionResult {
+    fn whole_and_field_form(&self, user: Form<SearchFilter>, extra: FromForm<String>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {}", user.term, *extra))
     }
     #[post("/field-then-raw-body")]
-    fn field_then_raw_body(&self, term: FromBody<String>, raw: Body<String>) -> impl ActionResult {
+    fn field_then_raw_body(&self, term: FromBody<String>, raw: Body<String>) -> AspResult<impl ActionResult> {
         results::ok(format!("{}|{}", *term, *raw))
     }
     #[post("/field-then-action-reads")]
-    async fn field_then_action_reads(&mut self, term: FromBody<String>) -> impl ActionResult {
+    async fn field_then_action_reads(&mut self, term: FromBody<String>) -> AspResult<impl ActionResult> {
         // the binder rewound the body, so the action reads it from the start
         let raw = self.http_context.request.body.read_to_end().await.unwrap();
         results::ok(format!("{}|{}", *term, String::from_utf8(raw).unwrap()))
@@ -174,15 +176,15 @@ impl ListenerController {
         #[validate(range(min = 1, max = 100))] limit: FromQuery<u8>,
         #[validate(range(min = -10, max = 10))] offset: FromQuery<i8>,
         #[validate(range(min = 0.0, max = 1.0))] score: FromQuery<f64>,
-    ) -> impl ActionResult {
+    ) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {} {} {}", *term, *limit, *offset, *score))
     }
     #[post("/validated-body/{id}")]
-    fn validated_body(&self, #[validate(min(1))] id: FromRoute<u8>, #[validate(max(2))] count: FromOptionBody<i32>) -> impl ActionResult {
+    fn validated_body(&self, #[validate(min(1))] id: FromRoute<u8>, #[validate(max(2))] count: FromOptionBody<i32>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {:?}", *id, *count))
     }
     #[post("/validated-form")]
-    fn validated_form(&self, #[validate(prefix("ok"))] tag: FromForm<String>, #[validate(length(2))] code: FromOptionForm<String>) -> impl ActionResult {
+    fn validated_form(&self, #[validate(prefix("ok"))] tag: FromForm<String>, #[validate(length(2))] code: FromOptionForm<String>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {:?}", *tag, *code))
     }
     #[get("/optional-query")]
@@ -192,7 +194,7 @@ impl ListenerController {
         #[validate(range(max = 0.5))] score: FromOptionQuery<f32>,
         #[validate(range(min = 340282366920938463463374607431768211454))] count: FromOptionQuery<u128>,
         legacy: FromOptionQuery<u8>,
-    ) -> impl ActionResult {
+    ) -> AspResult<impl ActionResult> {
         results::ok(format!("{:?} {:?} {:?} {:?}", *term, *score, *count, *legacy))
     }
     #[get("/query-rule-method")]
@@ -202,23 +204,23 @@ impl ListenerController {
         #[bind(name = "abcd", default = "aaaa", validate_default = false)]
         #[validate(length(2))] _code2: FromQuery<String>,
         #[validate(prefix("ok"))] tag: FromOptionQuery<String>,
-    ) -> impl ActionResult {
+    ) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {:?}", *code, *tag))
     }
     #[get("/typed/{id}")]
-    fn typed(&self, id: FromRoute<uuid::Uuid>, ulid: FromQuery<ulid::Ulid>, ip: FromOptionQuery<std::net::IpAddr>) -> impl ActionResult {
+    fn typed(&self, id: FromRoute<uuid::Uuid>, ulid: FromQuery<ulid::Ulid>, ip: FromOptionQuery<std::net::IpAddr>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {} {:?}", *id, *ulid, *ip))
     }
     #[get("/names/{name}")]
-    fn names(&self, name: FromRoute<String>, note: FromOptionQuery<String>) -> impl ActionResult {
+    fn names(&self, name: FromRoute<String>, note: FromOptionQuery<String>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {:?}", *name, *note))
     }
     #[get("/flag")]
-    fn flag(&self, verbose: FromOptionQuery<bool>, count: FromOptionQuery<u32>) -> impl ActionResult {
+    fn flag(&self, verbose: FromOptionQuery<bool>, count: FromOptionQuery<u32>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {:?} {:?}", verbose.flag(), *verbose, *count))
     }
     #[get("/utf8-header")]
-    pub async fn utf8_header(&mut self) -> impl ActionResult {
+    pub async fn utf8_header(&mut self) -> AspResult<impl ActionResult> {
         // a UTF-8 value (e.g. a file name) is a valid header value (obs-text)
         self.http_context.response.headers.insert("x-file-name", http::HeaderValue::from_bytes("caf\u{e9}.txt".as_bytes()).unwrap());
         self.http_context.response.headers.insert("x-plain", http::HeaderValue::from_static("plain"));

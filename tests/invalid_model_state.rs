@@ -103,32 +103,32 @@ impl ModelController {
     }
 
     #[post("/user")]
-    fn user(&self, user: Body<User>) -> impl ActionResult {
+    fn user(&self, user: Body<User>) -> AspResult<impl ActionResult> {
         results::ok(user.name.clone())
     }
 
     #[post("/login")]
-    fn login(&self, login: Form<Login>) -> impl ActionResult {
+    fn login(&self, login: Form<Login>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {}", login.name, login.age))
     }
 
     #[post("/strict")]
-    fn strict(&self, login: Body<Login>) -> impl ActionResult {
+    fn strict(&self, login: Body<Login>) -> AspResult<impl ActionResult> {
         results::ok(login.name.clone())
     }
 
     #[post("/page")]
-    fn page(&self, page: Body<Page>) -> impl ActionResult {
+    fn page(&self, page: Body<Page>) -> AspResult<impl ActionResult> {
         results::ok(page.range.from.to_string())
     }
 
     #[post("/members")]
-    fn members(&self, name: FromBody<String>, #[validate(max(150))] age: FromBody<u32>, address: FromBody<Address>) -> impl ActionResult {
+    fn members(&self, name: FromBody<String>, #[validate(max(150))] age: FromBody<u32>, address: FromBody<Address>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {} {}", *name, *age, address.city))
     }
 
     #[post("/fields")]
-    fn fields(&self, name: FromForm<String>, #[validate(max(150))] age: FromForm<u32>) -> impl ActionResult {
+    fn fields(&self, name: FromForm<String>, #[validate(max(150))] age: FromForm<u32>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {}", *name, *age))
     }
 
@@ -142,12 +142,12 @@ impl ModelController {
         sort: FromQuery<String>,
         stop: CancellationToken,
         user: Body<User>,
-    ) -> impl ActionResult {
+    ) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {} {} {} {}", *id, *page, *sort, stop.is_cancelled(), user.name))
     }
 
     #[query("/search")]
-    fn search(&self, user: Body<User>) -> impl ActionResult {
+    fn search(&self, user: Body<User>) -> AspResult<impl ActionResult> {
         results::ok(user.name.clone())
     }
 }

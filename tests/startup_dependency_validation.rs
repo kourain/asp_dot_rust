@@ -7,6 +7,7 @@ use std::{
 };
 
 use asp_dot_rust::{
+    AspResult,
     Application, ApplicationBuilder, api_controller,
     configuration::HostBuilder,
     controller::{ActionResult, get, results::ok},
@@ -65,7 +66,7 @@ mod request_controller {
         }
 
         #[get("/registration-check")]
-        async fn get(&self) -> impl ActionResult {
+        async fn get(&self) -> AspResult<impl ActionResult> {
             ok("unexpected")
         }
     }
@@ -103,7 +104,7 @@ impl DependencyController {
     }
 
     #[get("/dependency")]
-    async fn get(&mut self) -> impl ActionResult {
+    async fn get(&mut self) -> AspResult<impl ActionResult> {
         ok("ok")
     }
 }

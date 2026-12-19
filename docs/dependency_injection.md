@@ -227,7 +227,7 @@ impl HomeController {
     }
 
     #[get("/")]
-    pub async fn index(&mut self) -> impl ActionResult {
+    pub async fn index(&mut self) -> AspResult<impl ActionResult> {
         results::ok(self.ex_service.greet("world"))
     }
 }

@@ -1,6 +1,7 @@
 mod ports;
 
 use asp_dot_rust::{
+    AspResult,
     Application, ApplicationBuilder, api_controller,
     configuration::WebSocketOptions,
     controller::{ActionResult, results, route},
@@ -41,7 +42,7 @@ impl SocketController {
     }
 
     #[route(["GET", "CONNECT"], "/optional-protocol")]
-    async fn optional_protocol(&mut self) -> impl ActionResult {
+    async fn optional_protocol(&mut self) -> AspResult<impl ActionResult> {
         let mut ws = self.http_context.web_sockets();
         let preferred = WebSocketAcceptContext {
             sub_protocol: Some("chat"),
@@ -57,7 +58,7 @@ impl SocketController {
     }
 
     #[route(["GET"], "/slow-reader")]
-    async fn slow_reader(&mut self) -> impl ActionResult {
+    async fn slow_reader(&mut self) -> AspResult<impl ActionResult> {
         let mut socket = self.http_context.web_sockets().accept_web_socket_async().await.unwrap();
         sleep(Duration::from_millis(600)).await;
         for _ in 0..2 {
@@ -68,7 +69,7 @@ impl SocketController {
     }
 
     #[route(["GET"], "/close-silent")]
-    async fn close_silent(&mut self) -> impl ActionResult {
+    async fn close_silent(&mut self) -> AspResult<impl ActionResult> {
         let mut socket = self.http_context.web_sockets().accept_web_socket_async().await.unwrap();
         let started = Instant::now();
         socket.close_async(None).await.unwrap();
@@ -77,7 +78,7 @@ impl SocketController {
     }
 
     #[route(["GET"], "/request-lifetime")]
-    async fn request_lifetime(&mut self) -> impl ActionResult {
+    async fn request_lifetime(&mut self) -> AspResult<impl ActionResult> {
         assert!(self.http_context.get_item::<WebSocketManager>(WEB_SOCKET_MANAGER_CONTEXT_KEY).is_some());
         let mut socket = self.http_context.web_sockets().accept_web_socket_async().await.unwrap();
         tokio::spawn(async move { socket.receive_async().await });

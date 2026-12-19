@@ -12,7 +12,7 @@ use crate::http_context::HttpContext;
 /// Without one, binding ends at the first error, and the router sends it as text.
 ///
 /// ```
-/// use asp_dot_rust::{controller::results::Json, macros::DependencyInjectableService, prelude::*};
+/// use asp_dot_rust::{controller::results::Json, macros::DependencyInjectableService, prelude::*, third_party::http::StatusCode};
 ///
 /// #[derive(serde::Serialize)]
 /// struct ErrorBody {
@@ -26,7 +26,7 @@ use crate::http_context::HttpContext;
 /// impl InvalidModelStateResponseFactory for ApiErrors {
 ///     fn create(&self, _: &HttpContext, model_state: ModelState) -> Box<dyn ActionResult> {
 ///         // {"code":"INVALID","errors":{"age":["is not plausible"]}}
-///         results::bad_request(Json(ErrorBody { code: "INVALID", errors: model_state })).into()
+///         RouteResult::new(StatusCode::BAD_REQUEST, Json(ErrorBody { code: "INVALID", errors: model_state })).into()
 ///     }
 /// }
 /// ```

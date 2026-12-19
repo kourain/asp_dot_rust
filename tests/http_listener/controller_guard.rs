@@ -1,7 +1,8 @@
 use super::{body_of, header_of, raw_request, start, status_of};
 use asp_dot_rust::{
+    AspResult,
     api_controller,
-    controller::{ActionResult, get, results},
+    controller::{ActionResult, get, results::{self, BoxedActionResult}},
     http_context::HttpContext,
     macros::controller,
 };
@@ -23,13 +24,13 @@ impl GuardController {
     }
 
     #[get("/guard/borrowed")]
-    async fn borrowed(&self) -> Box<dyn ActionResult + '_> {
+    async fn borrowed(&self) -> AspResult<Box<dyn ActionResult + '_>> {
         std::future::pending::<()>().await;
-        results::ok(self.http_context.request.raw_path()).into()
+        results::ok(self.http_context.request.raw_path()).boxed()
     }
 
     #[get("/guard/{case}")]
-    async fn run(&mut self) -> impl ActionResult {
+    async fn run(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.set_item("phase", "action");
         match self.http_context.request.raw_path() {
             "/guard/cancel" => std::future::pending().await,

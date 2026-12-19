@@ -91,14 +91,14 @@ impl TodoController {
     #[post("/a/{id}")]
     fn done_a(&self, id: FromRoute<u32>) -> AspResult<impl ActionResult> {
         complete(*id)?;
-        Ok(results::ok("done"))
+        results::ok("done")
     }
 
     #[post("/b/{id}")]
-    fn done_b(&self, id: FromRoute<u32>) -> Box<dyn ActionResult> {
+    fn done_b(&self, id: FromRoute<u32>) -> AspResult<Box<dyn ActionResult>> {
         match complete(*id) {
-            Ok(()) => results::ok("done").into(),
-            Err(error) => error.into(),
+            Ok(()) => results::ok("done").boxed(),
+            Err(error) => Ok(error.into()),
         }
     }
 }

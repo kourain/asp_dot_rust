@@ -46,7 +46,7 @@ impl<'a, T: Into<Box<dyn ActionResult + 'a>>> IntoActionResult<'a> for AspResult
 
 impl<'a> IntoActionResult<'a> for AspResult {
     fn into_action_result(self) -> Result<Box<dyn ActionResult + 'a>, RoutingError> {
-        self.map(|()| results::no_content().into()).map_err(RoutingError::Action)
+        self.map(|()| results::RouteResult::empty(http::StatusCode::NO_CONTENT).into()).map_err(RoutingError::Action)
     }
 }
 

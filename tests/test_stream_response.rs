@@ -16,7 +16,7 @@ use std::{
 use asp_dot_rust::{
     Application, ApplicationBuilder, AspError, AspResult, HttpErrorResponse, api_controller,
     configuration::CompressionConfiguration,
-    controller::{ActionResult, FromQuery, FromRoute, get, results, route},
+    controller::{ActionResult, FromQuery, FromRoute, get, results::{self, BoxedActionResult, RouteResultExt}, route},
     http_context::{HttpContext, HttpHeaderExt, HttpResponse},
     logging::{LOGGER, LogCommand, LogLevel},
     macros::{controller_inject, controller_route},
@@ -102,44 +102,44 @@ impl StreamController {
     // ----- complete responses -----
 
     #[get("/complete/model")]
-    pub fn complete_model(&self) -> results::RouteResult<Item> {
-        results::Created(Item { name: "A&B" }).with_location("/items/1").unwrap()
+    pub fn complete_model(&self) -> AspResult<impl ActionResult> {
+        results::Created(Item { name: "A&B" }).with_location("/items/1")
     }
 
     #[get("/complete/collection/{kind}")]
-    pub fn complete_collection(&self, kind: FromRoute<String>) -> Box<dyn ActionResult> {
+    pub fn complete_collection(&self, kind: FromRoute<String>) -> AspResult<Box<dyn ActionResult>> {
         match kind.as_str() {
-            "items" => results::ok(vec![Item { name: "A&B" }]).into(),
-            "vec" => results::ok(vec![0u8, 255]).into(),
-            "array" => results::ok([0u8, 255]).into(),
-            "slice" => results::ok(&[0u8, 255][..]).into(),
-            "binary" => results::ok(results::Raw([0u8, 255])).into(),
-            _ => results::not_found("unknown collection").into(),
+            "items" => results::ok(vec![Item { name: "A&B" }]).boxed(),
+            "vec" => results::ok(vec![0u8, 255]).boxed(),
+            "array" => results::ok([0u8, 255]).boxed(),
+            "slice" => results::ok(&[0u8, 255][..]).boxed(),
+            "binary" => results::ok(results::Raw([0u8, 255])).boxed(),
+            _ => results::not_found("unknown collection").boxed(),
         }
     }
 
     #[get("/complete/model/{format}")]
-    pub fn complete_model_format(&self, format: FromRoute<String>) -> Box<dyn ActionResult> {
+    pub fn complete_model_format(&self, format: FromRoute<String>) -> AspResult<Box<dyn ActionResult>> {
         let model = Item { name: "A&B" };
         match format.as_str() {
-            "json" => results::created(results::Json(model)).into(),
-            "xml" => results::created(results::Xml(model)).into(),
-            _ => results::not_found("unknown format").into(),
+            "json" => results::created(results::Json(model)).boxed(),
+            "xml" => results::created(results::Xml(model)).boxed(),
+            _ => results::not_found("unknown format").boxed(),
         }
     }
 
     #[get("/complete/text")]
-    pub async fn complete_text(&mut self) -> impl ActionResult {
+    pub async fn complete_text(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.response.headers.insert_str("Content-Type", "text/html");
         results::Ok(TEXT_BODY)
     }
 
     #[get("/complete/borrowed")]
-    pub fn complete_borrowed(&self, id: FromQuery<u32>) -> Box<dyn ActionResult + '_> {
+    pub fn complete_borrowed(&self, id: FromQuery<u32>) -> AspResult<Box<dyn ActionResult + '_>> {
         if *id != 42 {
-            return results::BadRequest("invalid id").into();
+            return results::BadRequest("invalid id").boxed();
         }
-        BorrowedText(self.http_context.request.uri.path()).into()
+        Ok(BorrowedText(self.http_context.request.uri.path()).into())
     }
 
     #[get("/stream/result")]
@@ -148,28 +148,28 @@ impl StreamController {
     }
 
     #[get("/complete/string")]
-    pub async fn complete_string(&mut self) -> impl ActionResult {
+    pub async fn complete_string(&mut self) -> AspResult<impl ActionResult> {
         results::ok("{\"ok\":true}".to_string())
     }
 
     #[get("/complete/large")]
-    pub async fn complete_large(&mut self) -> impl ActionResult {
+    pub async fn complete_large(&mut self) -> AspResult<impl ActionResult> {
         results::ok(results::Raw(large_body()))
     }
 
     #[get("/complete/compressible")]
-    pub async fn complete_compressible(&mut self) -> impl ActionResult {
+    pub async fn complete_compressible(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.response.headers.insert(http::header::ETAG, http::HeaderValue::from_static("\"original\""));
         results::ok("a".repeat(10_000))
     }
 
     #[get("/complete/empty")]
-    pub async fn complete_empty(&mut self) -> impl ActionResult {
+    pub async fn complete_empty(&mut self) -> AspResult<impl ActionResult> {
         results::ok("")
     }
 
     #[get("/complete/no_content")]
-    pub async fn complete_no_content(&mut self) -> impl ActionResult {
+    pub async fn complete_no_content(&mut self) -> AspResult<impl ActionResult> {
         results::NoContent()
     }
 
@@ -185,29 +185,29 @@ impl StreamController {
     }
 
     #[get("/complete/status/{status}")]
-    pub fn complete_status(&self, status: FromRoute<u16>) -> Box<dyn ActionResult> {
+    pub fn complete_status(&self, status: FromRoute<u16>) -> AspResult<Box<dyn ActionResult>> {
         let location = "/complete/text";
         match *status {
             201 => {
-                let mut result = results::created("created").with_location(location).unwrap();
+                let mut result = results::created("created").with_location(location)?;
                 let headers = result.headers_mut();
                 headers.insert_str("Cache-Control", "no-store");
                 headers.append_str("Set-Cookie", "a=1");
                 headers.append_str("Set-Cookie", "b=2");
-                result.into()
+                Ok(result.into())
             }
-            301 => results::moved_permanently(location).unwrap().into(),
-            302 => results::Redirect(location).unwrap().into(),
-            303 => results::see_other(location).unwrap().into(),
-            304 => results::not_modified().into(),
-            307 => results::temporary_redirect(location).unwrap().into(),
-            308 => results::permanent_redirect(location).unwrap().into(),
-            _ => results::bad_request("unsupported status").into(),
+            301 => results::moved_permanently(location).boxed(),
+            302 => results::Redirect(location).boxed(),
+            303 => results::see_other(location).boxed(),
+            304 => results::not_modified().boxed(),
+            307 => results::temporary_redirect(location).boxed(),
+            308 => results::permanent_redirect(location).boxed(),
+            _ => results::bad_request("unsupported status").boxed(),
         }
     }
 
     #[route(["get", "head"], "/complete/head")]
-    pub async fn complete_head(&mut self) -> impl ActionResult {
+    pub async fn complete_head(&mut self) -> AspResult<impl ActionResult> {
         results::ok(TEXT_BODY)
     }
 
@@ -230,19 +230,19 @@ impl StreamController {
     }
 
     #[get("/stream/mixed")]
-    pub async fn stream_mixed(&mut self) -> impl ActionResult {
+    pub async fn stream_mixed(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.response.write_async(b"prefix-").await.unwrap();
         results::ok("tail")
     }
 
     #[get("/stream/mixed_large")]
-    pub async fn stream_mixed_large(&mut self) -> impl ActionResult {
+    pub async fn stream_mixed_large(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.response.write_async(b"prefix-").await.unwrap();
         results::ok("a".repeat(10_000))
     }
 
     #[get("/stream/headers_only")]
-    pub async fn stream_headers_only(&mut self) -> impl ActionResult {
+    pub async fn stream_headers_only(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.response.headers.insert_str("X-Early", "1");
         self.http_context.response.start_async().await.unwrap();
         tokio::time::sleep(Duration::from_millis(300)).await;
@@ -251,7 +251,7 @@ impl StreamController {
     }
 
     #[get("/stream/has_started")]
-    pub async fn stream_has_started(&mut self) -> impl ActionResult {
+    pub async fn stream_has_started(&mut self) -> AspResult<impl ActionResult> {
         let before = self.http_context.response.has_started();
         self.http_context.response.write_async("x").await.unwrap();
         let after = self.http_context.response.has_started();
@@ -260,7 +260,7 @@ impl StreamController {
     }
 
     #[get("/stream/complete")]
-    pub async fn stream_complete(&mut self) -> impl ActionResult {
+    pub async fn stream_complete(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.response.write_async("a").await.unwrap();
         self.http_context.response.body = b"b".to_vec();
         self.http_context.response.complete_async().await.unwrap();
@@ -282,7 +282,7 @@ impl StreamController {
     }
 
     #[get("/stream/abort")]
-    pub async fn stream_abort(&mut self) -> impl ActionResult {
+    pub async fn stream_abort(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.response.write_async("partial").await.unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         self.http_context.abort();
@@ -290,13 +290,13 @@ impl StreamController {
     }
 
     #[get("/stream/abort_before")]
-    pub async fn stream_abort_before(&mut self) -> impl ActionResult {
+    pub async fn stream_abort_before(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.abort();
         results::ok("discarded")
     }
 
     #[get("/stream/disconnect")]
-    pub async fn stream_disconnect(&mut self) -> impl ActionResult {
+    pub async fn stream_disconnect(&mut self) -> AspResult<impl ActionResult> {
         DISCONNECT_TOKEN.set(self.http_context.request_aborted.clone()).unwrap();
         loop {
             if self.http_context.response.write_async([b'x'; 1024]).await.is_err() {
@@ -308,7 +308,7 @@ impl StreamController {
     }
 
     #[get("/stream/backpressure")]
-    pub async fn stream_backpressure(&mut self) -> impl ActionResult {
+    pub async fn stream_backpressure(&mut self) -> AspResult<impl ActionResult> {
         let chunk = vec![7u8; BACKPRESSURE_CHUNK_SIZE];
         for _ in 0..BACKPRESSURE_CHUNKS {
             if self.http_context.response.write_bytes_async(chunk.clone()).await.is_err() {
@@ -320,7 +320,7 @@ impl StreamController {
     }
 
     #[get("/stream/panic_before")]
-    pub async fn stream_panic_before(&mut self) -> impl ActionResult {
+    pub async fn stream_panic_before(&mut self) -> AspResult<impl ActionResult> {
         if std::hint::black_box(true) {
             panic!("test panic before any write");
         }
@@ -328,7 +328,7 @@ impl StreamController {
     }
 
     #[get("/stream/panic_json")]
-    pub async fn stream_panic_json(&mut self) -> impl ActionResult {
+    pub async fn stream_panic_json(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.response.headers.insert_str("Content-Type", "application/json");
         if std::hint::black_box(true) {
             self.http_context.response.headers.insert_str("Content-Encoding", "gzip");
@@ -338,7 +338,7 @@ impl StreamController {
     }
 
     #[get("/stream/panic_after")]
-    pub async fn stream_panic_after(&mut self) -> impl ActionResult {
+    pub async fn stream_panic_after(&mut self) -> AspResult<impl ActionResult> {
         self.http_context.response.write_async("partial").await.unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         if std::hint::black_box(true) {

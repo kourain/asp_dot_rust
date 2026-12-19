@@ -1,5 +1,6 @@
 //! Behavior of the middleware chain in the style of ASP.NET: order, stop and wrappers.
 use asp_dot_rust::{
+    AspResult,
     ApplicationBuilder, api_controller,
     controller::{ActionResult, get, results},
     http_context::HttpContext,
@@ -68,12 +69,12 @@ impl HookController {
         Self { http_context }
     }
     #[get("/ok")]
-    pub async fn ok(&mut self) -> impl ActionResult {
+    pub async fn ok(&mut self) -> AspResult<impl ActionResult> {
         event("handler");
         results::ok("ok")
     }
     #[get("/blocked")]
-    pub async fn blocked(&mut self) -> impl ActionResult {
+    pub async fn blocked(&mut self) -> AspResult<impl ActionResult> {
         event("handler");
         results::ok("blocked")
     }

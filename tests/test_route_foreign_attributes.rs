@@ -5,6 +5,7 @@ mod ports;
 use std::time::Duration;
 
 use asp_dot_rust::{
+    AspResult,
     ApplicationBuilder, api_controller,
     controller::{ActionResult, results},
     http_context::HttpContext,
@@ -27,12 +28,12 @@ impl ForeignController {
 
     // a macro of another crate, written with its own path: it must be left alone
     #[other_get_macro::get("/theirs")]
-    pub async fn theirs(&self) -> impl ActionResult {
+    pub async fn theirs(&self) -> AspResult<impl ActionResult> {
         results::ok("theirs")
     }
 
     #[asp_dot_rust::controller::get("/ours")]
-    pub async fn ours(&self) -> impl ActionResult {
+    pub async fn ours(&self) -> AspResult<impl ActionResult> {
         results::ok("ours")
     }
 }
@@ -52,7 +53,7 @@ mod without_async_trait {
         }
 
         #[asp_dot_rust::controller::get("/")]
-        pub async fn index(&self) -> impl ActionResult {
+        pub async fn index(&self) -> AspResult<impl ActionResult> {
             results::ok("no import")
         }
     }

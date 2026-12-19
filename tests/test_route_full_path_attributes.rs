@@ -5,6 +5,7 @@ mod ports;
 use std::time::Duration;
 
 use asp_dot_rust::{
+    AspResult,
     ApplicationBuilder, api_controller,
     controller::{ActionResult, results},
     http_context::HttpContext,
@@ -27,24 +28,24 @@ impl FullPathController {
     }
 
     #[asp_dot_rust::controller::get("/get")]
-    pub async fn get_action(&self) -> impl ActionResult {
+    pub async fn get_action(&self) -> AspResult<impl ActionResult> {
         results::ok("get")
     }
 
     #[asp_dot_rust::controller::route(["GET", "POST"], "/route")]
-    pub async fn route_action(&self) -> impl ActionResult {
+    pub async fn route_action(&self) -> AspResult<impl ActionResult> {
         results::ok("route")
     }
 
     #[asp_dot_rust::controller::get("/encoded%20path/{value}")]
-    pub async fn encoded_path(&self) -> impl ActionResult {
+    pub async fn encoded_path(&self) -> AspResult<impl ActionResult> {
         let request = &self.http_context.request;
         results::ok(format!("{}|{}", request.path(), request.raw_path()))
     }
 
     #[asp_dot_rust::controller::get("/attr")]
     #[asp_dot_rust::controller::attr(limit = 7)]
-    pub async fn attr_action(&self) -> impl ActionResult {
+    pub async fn attr_action(&self) -> AspResult<impl ActionResult> {
         let metadata = &self.http_context.get_endpoint().unwrap().metadata;
         let zone = metadata.get::<&'static str>("zone").unwrap_or("none");
         let limit = metadata.get::<i32>("limit").unwrap_or(-1);

@@ -1,5 +1,6 @@
 //! Middleware and controller dependency injection with startup and request arguments.
 use asp_dot_rust::{
+    AspResult,
     ApplicationBuilder, api_controller,
     controller::{ActionResult, get, results},
     dependency_injection::{CfgOption, CfgReload, CfgRequire, Serv},
@@ -79,7 +80,7 @@ impl DiController {
         Self { http_context, routing }
     }
     #[get("/ok")]
-    pub async fn ok(&mut self) -> impl ActionResult {
+    pub async fn ok(&mut self) -> AspResult<impl ActionResult> {
         assert!(self.routing.get_allowed_methods(self.http_context.request.raw_path()).unwrap().contains(&http::Method::GET));
         results::ok("ok")
     }
@@ -103,7 +104,7 @@ mod derived_controller {
     #[controller("derived")]
     impl DerivedController {
         #[get("/")]
-        async fn get(&self) -> impl ActionResult {
+        async fn get(&self) -> AspResult<impl ActionResult> {
             assert!(self.settings.enabled);
             assert!(!self.marker);
             assert!(self.routing.get_allowed_methods(self.http_context.request.raw_path()).unwrap().contains(&http::Method::GET));

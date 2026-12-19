@@ -1,8 +1,9 @@
 use asp_dot_rust::{
+    AspResult,
     api_controller,
     controller::{
         ActionResult, FromRoute, get,
-        results::{Json, Raw, Xml, not_found, ok},
+        results::{BoxedActionResult, Json, Raw, Xml, not_found, ok},
     },
     http_context::HttpContext,
     macros::{controller_inject, controller_route},
@@ -34,20 +35,20 @@ impl BodyController {
     }
 
     #[get("/{kind}")]
-    fn body(&self, kind: FromRoute<String>) -> Box<dyn ActionResult + '_> {
+    fn body(&self, kind: FromRoute<String>) -> AspResult<Box<dyn ActionResult + '_>> {
         let text = self.text.as_str();
         match kind.as_str() {
-            "label-ref" => ok(&self.label).into(),
-            "label" => ok(Label(text)).into(),
-            "raw" => ok(Raw(text.as_bytes())).into(),
-            "plain" => ok(text).into(),
-            "owned" => ok(text.to_owned()).into(),
-            "json" => ok(Json(text)).into(),
-            "xml" => ok(Xml(text)).into(),
-            "words" => ok(vec![text]).into(),
-            "vec" => ok(Vec::from(self.numbers)).into(),
-            "slice" => ok(&self.numbers[..]).into(),
-            _ => not_found("unknown body").into(),
+            "label-ref" => ok(&self.label).boxed(),
+            "label" => ok(Label(text)).boxed(),
+            "raw" => ok(Raw(text.as_bytes())).boxed(),
+            "plain" => ok(text).boxed(),
+            "owned" => ok(text.to_owned()).boxed(),
+            "json" => ok(Json(text)).boxed(),
+            "xml" => ok(Xml(text)).boxed(),
+            "words" => ok(vec![text]).boxed(),
+            "vec" => ok(Vec::from(self.numbers)).boxed(),
+            "slice" => ok(&self.numbers[..]).boxed(),
+            _ => not_found("unknown body").boxed(),
         }
     }
 }

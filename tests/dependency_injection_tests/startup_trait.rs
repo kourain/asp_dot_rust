@@ -7,6 +7,7 @@ use crate::dependency_injection_tests::services::*;
 mod controller {
     use super::Notifier;
     use asp_dot_rust::{
+        AspResult,
         api_controller,
         controller::{ActionResult, get, results::ok},
         dependency_injection::Serv,
@@ -24,7 +25,7 @@ mod controller {
         }
 
         #[get("/notifier")]
-        async fn get(&self) -> impl ActionResult {
+        async fn get(&self) -> AspResult<impl ActionResult> {
             ok("ok")
         }
     }

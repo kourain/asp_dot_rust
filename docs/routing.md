@@ -44,22 +44,22 @@ impl HomeController {
     }
 
     #[get("/")] // -> GET /home
-    pub async fn index(&mut self) -> impl ActionResult {
+    pub async fn index(&mut self) -> AspResult<impl ActionResult> {
         results::ok("Hello, World!")
     }
 
     #[get("/{id}")] // -> GET /home/{id}, a dynamic path parameter
-    pub async fn show(&mut self, id: FromRoute<String>) -> impl ActionResult {
+    pub async fn show(&mut self, id: FromRoute<String>) -> AspResult<impl ActionResult> {
         results::ok(format!("home #{}", *id))
     }
 
     #[post("/update")] // -> POST /home/update
-    pub fn update(&mut self) -> impl ActionResult {
+    pub fn update(&mut self) -> AspResult<impl ActionResult> {
         results::ok(self.temp.clone())
     }
 
     #[route(["get", "post"], "/health")] // multiple methods on the same path
-    pub async fn health(&self) -> impl ActionResult {
+    pub async fn health(&self) -> AspResult<impl ActionResult> {
         results::ok("ok")
     }
 }
@@ -133,16 +133,16 @@ Generated OpenAPI 3.2 documents describe QUERY with the `query` field on the Pat
 
 For actions that write their own [buffered or streamed response](stream_response.md), omit the return type or use `-> ()`. This works for both sync and async actions. The router leaves the status, headers and body intact. An empty action such as `pub fn index(&self) {}` sends **204 No Content** by default.
 
-The status helpers in `asp_dot_rust::controller::results` return a `RouteResult<T>`. For example, `ok(model)` returns 200 and `created(model)` returns 201. Adding a `Location` with `.with_location(path)` returns `Result<RouteResult<T>, InvalidHeaderValue>`. Handle the header validation result before returning the action result.
+The status helpers in `asp_dot_rust::controller::results` return `AspResult<RouteResult<T>>`, which is always `Ok`. For example, `ok(model)` returns 200 and `created(model)` returns 201. An action declares `-> AspResult<impl ActionResult>` and returns the helper directly, so it can use `?` on the way without wrapping the result in `Ok`. Adding a `Location` with `.with_location(path)` returns `AspResult<RouteResult<T>>`, and an invalid location becomes an `AspError`. `RouteResultExt` in the prelude chains it onto the helper, as in `results::created(item).with_location("/items/1")`.
 
 Each status function also has a PascalCase alias. For example, `results::BadRequest("invalid id")` and `results::bad_request("invalid id")` call the same function.
 
-Use `result.headers_mut().insert(...)` to set a response header. For headers with multiple values, such as `Set-Cookie`, call `result.headers_mut().append(...)` for each value. These headers replace values that middleware set earlier under the same name.
+Use `result.headers_mut().insert(...)` to set a response header. For headers with multiple values, such as `Set-Cookie`, call `result.headers_mut().append(...)` for each value. These headers replace values that middleware set earlier under the same name. Take the result out with `?` first.
 
 A `Content-Type` set this way applies to text only. `Raw`, `Json`, `Xml` and negotiated models always send their own. To send another type, such as `image/png`, set the header and the body on `http_context.response`.
 
 ```rust
-use asp_dot_rust::controller::results::{self, RouteResult};
+use asp_dot_rust::{AspResult, controller::results::{self, RouteResult}};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -150,12 +150,18 @@ struct Message {
     text: &'static str,
 }
 
-fn look_up(found: bool) -> RouteResult<Message> {
+fn look_up(found: bool) -> AspResult<RouteResult<Message>> {
     if found {
         results::ok(Message { text: "found" })
     } else {
         results::not_found(Message { text: "missing" })
     }
+}
+
+fn with_cookie() -> AspResult<RouteResult<&'static str>> {
+    let mut result = results::ok("signed in")?;
+    result.headers_mut().append("set-cookie", "session=1".parse().unwrap());
+    Ok(result)
 }
 ```
 
@@ -163,13 +169,13 @@ The router serializes the model according to the request's `Accept` header. It o
 
 Pass a `String` or `&str` directly for UTF-8 text. For example, `ok("default")` sends the seven bytes `default` with a default content type of `text/plain`. A model with `#[derive(Serialize)]` can be returned directly or in a collection. Vectors and slices, including `Vec<u8>`, use JSON/XML negotiation. Serde supports fixed arrays directly up to 32 elements. For longer arrays, use `ok(&array[..])` when the data outlives the result, or `ok(Vec::from(array))` to return owned data.
 
-Use `ok(Raw(bytes))` to send a byte vector, byte array, byte slice or `Bytes` with `application/octet-stream`. Use `created(Json(model))` or `ok(Xml(model))` to fix the format for any serializable value. The wrapper becomes part of the return type, such as `RouteResult<Json<Item>>`. Use `Box<dyn ActionResult>` for branches with different body types.
+Use `ok(Raw(bytes))` to send a byte vector, byte array, byte slice or `Bytes` with `application/octet-stream`. Use `created(Json(model))` or `ok(Xml(model))` to fix the format for any serializable value. The wrapper becomes part of the return type, such as `RouteResult<Json<Item>>`. For branches with different body types, declare `AspResult<Box<dyn ActionResult>>` and call `.boxed()` on each helper. `BoxedActionResult` is in the prelude.
 
-Migrate a former `Ok(bytes)` call to `ok(Raw(bytes))` to preserve the response body. Use `no_content()` for 204 or `not_modified()` for 304. For a 302 with a known literal location, `redirect("/items").expect("valid redirect location")` produces the action result. Handle the possible header error for a dynamic location.
+Migrate a former `Ok(bytes)` call to `ok(Raw(bytes))` to preserve the response body. Use `no_content()` for 204 or `not_modified()` for 304. `redirect(location)` returns the 302 result, or an error for an invalid location, so an action can return it directly.
 
-If the response has yet to start, the router applies the status from `status_code()` and the headers from `write_header` first. In `write_body_async(&self, request_headers: &HeaderMap, response: &mut HttpResponse)`, fill `response.body` to buffer bytes or call `response.write_async(chunk).await?` to stream each chunk.
+If the response has yet to start, the router applies the status from `status_code()` and the headers from `write_header` first. In `write_body_async(&self, request_headers: &HeaderMap, response: &mut HttpResponse)`, fill `response.body` to buffer bytes or call `response.write_async(chunk).await?` to stream each chunk. An action that returns a custom result can still declare `-> impl ActionResult`.
 
-An action can also return `asp_dot_rust::AspResult<impl ActionResult>` or `AspResult<Box<dyn ActionResult>>` to use `?`. The router writes the action result on `Ok`. An `Err(AspError)` propagates through middleware. If the response has yet to start, the HTTP listener writes the attached response and does not log the error. Without an attached response, it logs an unhandled error and sends HTTP 500 with an empty error header map and the body `Internal Server Error`. If the response has already started, the listener aborts the stream. An action returning `AspResult<()>` sends 204 No Content on success if it has yet to start the response.
+The router writes the action result on `Ok`. An `Err(AspError)` propagates through middleware. If the response has yet to start, the HTTP listener writes the attached response and does not log the error. Without an attached response, it logs an unhandled error and sends HTTP 500 with an empty error header map and the body `Internal Server Error`. If the response has already started, the listener aborts the stream. An action returning `AspResult<()>` sends 204 No Content on success if it has yet to start the response.
 
 A service can attach the status, headers and body to expose to the client. Its caller can pass the error along with `?`.
 
@@ -186,13 +192,13 @@ fn reject_reservation() -> AspResult {
 ```
 
 ```rust
-use asp_dot_rust::controller::{ActionResult, results};
+use asp_dot_rust::{AspResult, controller::{ActionResult, results::{self, BoxedActionResult}}};
 
-fn look_up(id: u32) -> Box<dyn ActionResult> {
+fn look_up(id: u32) -> AspResult<Box<dyn ActionResult>> {
     if id == 0 {
-        return results::bad_request("id must be positive").into();
+        return results::bad_request("id must be positive").boxed();
     }
-    results::ok(format!("item {id}")).into()
+    results::ok(format!("item {id}")).boxed()
 }
 ```
 
@@ -261,11 +267,11 @@ impl FilesController {
     fn new(http_context: HttpContext) -> Self { Self { http_context } }
 
     #[get("/list")]               // rate_limit = 100 (i32), zone = "files"
-    pub async fn list(&self) -> impl ActionResult { results::ok("list") }
+    pub async fn list(&self) -> AspResult<impl ActionResult> { results::ok("list") }
 
     #[post("/upload")]
     #[attr(rate_limit = 5u8, audit = true)]   // rate_limit replaced (now a u8), audit added, zone kept
-    pub async fn upload(&self) -> impl ActionResult { results::ok("upload") }
+    pub async fn upload(&self) -> AspResult<impl ActionResult> { results::ok("upload") }
 }
 ```
 
@@ -321,11 +327,11 @@ impl FilesController {
     fn new(http_context: HttpContext) -> Self { Self { http_context } }
 
     #[post("/note")]
-    pub async fn note(&mut self) -> impl ActionResult { results::ok("note") } // 1 MiB
+    pub async fn note(&mut self) -> AspResult<impl ActionResult> { results::ok("note") } // 1 MiB
 
     #[post("/upload")]
     #[max_body_size(10 * 1024 * 1024)]            // this action: 10 MiB
-    pub async fn upload(&mut self) -> impl ActionResult { results::ok("upload") }
+    pub async fn upload(&mut self) -> AspResult<impl ActionResult> { results::ok("upload") }
 }
 ```
 

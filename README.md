@@ -35,7 +35,7 @@ impl HelloController {
     }
 
     #[get("/{name}")]
-    pub async fn greet(&self, name: FromRoute<String>) -> impl ActionResult {
+    pub async fn greet(&self, name: FromRoute<String>) -> AspResult<impl ActionResult> {
         results::ok(format!("Hello, {}!", *name))
     }
 }

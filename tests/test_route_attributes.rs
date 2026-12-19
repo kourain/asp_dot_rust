@@ -6,6 +6,7 @@ mod ports;
 use std::time::Duration;
 
 use asp_dot_rust::{
+    AspResult,
     ApplicationBuilder, api_controller,
     controller::{ActionResult, attr, get, post, results},
     http_context::HttpContext,
@@ -53,14 +54,14 @@ impl AttrController {
 
     // nothing of its own: every attribute of the impl
     #[get("/inherit")]
-    pub async fn inherit(&self) -> impl ActionResult {
+    pub async fn inherit(&self) -> AspResult<impl ActionResult> {
         results::ok(probe(&self.http_context))
     }
 
     // `limit` is overridden (and is a u8 now), `extra` is new, the others come from the impl
     #[get("/override")]
     #[attr(limit = 5u8, extra = -7i8)]
-    pub async fn override_limit(&self) -> impl ActionResult {
+    pub async fn override_limit(&self) -> AspResult<impl ActionResult> {
         results::ok(probe(&self.http_context))
     }
 
@@ -68,7 +69,7 @@ impl AttrController {
     #[get("/two")]
     #[attr(a = 1)]
     #[attr(b = "two", c = 10 * 1024u32)]
-    pub async fn two(&self) -> impl ActionResult {
+    pub async fn two(&self) -> AspResult<impl ActionResult> {
         results::ok(probe(&self.http_context))
     }
 
@@ -76,14 +77,14 @@ impl AttrController {
     #[get("/multi")]
     #[post("/multi")]
     #[attr(limit = 9)]
-    pub async fn multi(&self) -> impl ActionResult {
+    pub async fn multi(&self) -> AspResult<impl ActionResult> {
         results::ok(probe(&self.http_context))
     }
 
     // the action decides the type of the value too
     #[get("/retype")]
     #[attr(limit = "text")]
-    pub async fn retype(&self) -> impl ActionResult {
+    pub async fn retype(&self) -> AspResult<impl ActionResult> {
         results::ok(probe(&self.http_context))
     }
 }
@@ -102,14 +103,14 @@ mod plain {
         }
 
         #[get("/none")]
-        pub async fn none(&self) -> impl ActionResult {
+        pub async fn none(&self) -> AspResult<impl ActionResult> {
             let attributes = &self.http_context.get_endpoint().expect("the request resolved to a route").metadata;
             results::ok(format!("{} {}", attributes.len(), attributes.is_empty()))
         }
 
         #[get("/own")]
         #[attr(a = 1)]
-        pub async fn own(&self) -> impl ActionResult {
+        pub async fn own(&self) -> AspResult<impl ActionResult> {
             results::ok(super::probe(&self.http_context))
         }
     }

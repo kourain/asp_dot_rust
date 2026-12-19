@@ -5,6 +5,7 @@ mod ports;
 use std::time::Duration;
 
 use asp_dot_rust::{
+    AspResult,
     ApplicationBuilder,
     controller::{ActionResult, FromOptionQuery, FromQuery, get, results},
     http_context::HttpContext,
@@ -30,12 +31,12 @@ impl inner::FullPathValidateController {
     }
 
     #[get("/required")]
-    pub async fn required(&self, #[asp_dot_rust::controller::validate(length(2))] r#type: FromQuery<String>) -> impl ActionResult {
+    pub async fn required(&self, #[asp_dot_rust::controller::validate(length(2))] r#type: FromQuery<String>) -> AspResult<impl ActionResult> {
         results::ok(r#type.into_inner())
     }
 
     #[get("/optional")]
-    pub async fn optional(&self, #[asp_dot_rust::controller::validate(length(2))] code: FromOptionQuery<String>) -> impl ActionResult {
+    pub async fn optional(&self, #[asp_dot_rust::controller::validate(length(2))] code: FromOptionQuery<String>) -> AspResult<impl ActionResult> {
         results::ok(format!("{:?}", code.into_inner()))
     }
 }

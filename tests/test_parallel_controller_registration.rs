@@ -3,6 +3,7 @@
 use std::sync::{Arc, Barrier};
 
 use asp_dot_rust::{
+    AspResult,
     ApplicationBuilder, api_controller,
     controller::{ActionResult, get, results},
     http_context::HttpContext,
@@ -20,7 +21,7 @@ impl ParallelController {
     }
 
     #[get("/parallel")]
-    pub async fn index(&mut self) -> impl ActionResult {
+    pub async fn index(&mut self) -> AspResult<impl ActionResult> {
         results::ok("ok")
     }
 }

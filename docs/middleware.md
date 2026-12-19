@@ -177,7 +177,7 @@ Always set `secret_key`. The default is a public placeholder, so anyone can sign
 ```rust
 #[post("/login")]
 #[allow_anonymous]
-async fn login(&self, login: Body<Login>) -> impl ActionResult { /* ... */ }
+async fn login(&self, login: Body<Login>) -> AspResult<impl ActionResult> { /* ... */ }
 ```
 
 It is short for `#[attr(anonymous = true)]`. When it is on the `impl`, `#[attr(anonymous = false)]` makes a single action private again.

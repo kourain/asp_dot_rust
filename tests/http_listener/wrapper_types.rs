@@ -26,17 +26,17 @@ impl WrapperTypesController {
     }
 
     #[get("/wrapper-types/{id}")]
-    fn values(&self, id: FromRoute<Option<u32>>, #[validate(length(2))] code: FromQuery<Code>) -> impl ActionResult {
+    fn values(&self, id: FromRoute<Option<u32>>, #[validate(length(2))] code: FromQuery<Code>) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {:?}", id.0.0, *code))
     }
 
     #[post("/wrapper-raw-body")]
-    fn raw_body(&self, body: Body<Text>) -> impl ActionResult {
+    fn raw_body(&self, body: Body<Text>) -> AspResult<impl ActionResult> {
         results::ok(body.into_inner())
     }
 
     #[post("/wrapper-raw-form")]
-    fn raw_form(&self, form: Form<std::string::String>) -> impl ActionResult {
+    fn raw_form(&self, form: Form<std::string::String>) -> AspResult<impl ActionResult> {
         results::ok(form.into_inner())
     }
 
@@ -49,17 +49,17 @@ impl WrapperTypesController {
         #[validate(min(1))] count: FromQuery<u32>,
         #[bind(name = "abcd", default = "aaaa", validate_default = false)]
         #[validate(length(2))] code: FromQuery<Code>,
-    ) -> impl ActionResult {
+    ) -> AspResult<impl ActionResult> {
         results::ok(format!("{} {} {}", *_id, *count, code.as_deref().unwrap()))
     }
 
     #[post("/bind-body")]
-    fn bind_body(&self, #[bind(name = "value", default = "fallback")] field: FromBody<Code>) -> impl ActionResult {
+    fn bind_body(&self, #[bind(name = "value", default = "fallback")] field: FromBody<Code>) -> AspResult<impl ActionResult> {
         results::ok(format!("{:?}", *field))
     }
 
     #[post("/bind-form")]
-    fn bind_form(&self, #[bind(name = "value", default = 7)] field: FromForm<u32>) -> impl ActionResult {
+    fn bind_form(&self, #[bind(name = "value", default = 7)] field: FromForm<u32>) -> AspResult<impl ActionResult> {
         results::ok(field.to_string())
     }
 }

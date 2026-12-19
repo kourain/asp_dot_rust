@@ -28,7 +28,7 @@ fn search(
     &self,
     #[bind(name = "abcd", default = "aaaa", validate_default = false)]
     #[validate(length(2))] _code2: FromQuery<String>,
-) -> impl ActionResult {
+) -> AspResult<impl ActionResult> {
     results::ok(_code2.into_inner())
 }
 ```
@@ -73,7 +73,7 @@ fn search(
     #[validate(range(min = 1, max = 100))] limit: FromQuery<u8>,
     #[validate(range(min = -10, max = 10))] offset: FromOptionQuery<i8>,
     #[validate(range(min = 0.0, max = 1.0))] score: FromOptionQuery<f64>,
-) -> impl ActionResult {
+) -> AspResult<impl ActionResult> {
     results::ok(format!("{} {} {:?} {:?}", *term, *limit, *offset, *score))
 }
 ```
@@ -92,10 +92,10 @@ An absent optional field skips validation. A supplied field, including an empty 
 
 ```rust
 #[post("/users")]
-fn create(&mut self, name: FromBody<String>, age: FromBody<u32>, nick: FromBody<Option<String>>) -> impl ActionResult { /* ... */ }
+fn create(&mut self, name: FromBody<String>, age: FromBody<u32>, nick: FromBody<Option<String>>) -> AspResult<impl ActionResult> { /* ... */ }
 
 #[post("/login")]
-fn login(&mut self, user: FromForm<String>, remember: FromForm<bool>) -> impl ActionResult { /* ... */ }
+fn login(&mut self, user: FromForm<String>, remember: FromForm<bool>) -> AspResult<impl ActionResult> { /* ... */ }
 ```
 
 | Binder | Reads | `T` |
@@ -181,22 +181,22 @@ impl UsersController {
         &mut self,
         id: FromRoute<u32>,
         verbose: FromOptionQuery<bool>,
-    ) -> impl ActionResult {
+    ) -> AspResult<impl ActionResult> {
         results::ok(format!("user {}, verbose={:?}", *id, *verbose))
     }
 
     #[get("/search")]
-    pub async fn search(&mut self, q: FromQuery<String>) -> impl ActionResult {
+    pub async fn search(&mut self, q: FromQuery<String>) -> AspResult<impl ActionResult> {
         results::ok(format!("q={}", *q))
     }
 
     #[post("/")]
-    pub async fn create(&mut self, body: Body<CreateUser>) -> impl ActionResult {
+    pub async fn create(&mut self, body: Body<CreateUser>) -> AspResult<impl ActionResult> {
         results::ok(format!("created {}", body.name))
     }
 
     #[post("/raw")]
-    pub async fn raw(&mut self, body: Body<String>) -> impl ActionResult {
+    pub async fn raw(&mut self, body: Body<String>) -> AspResult<impl ActionResult> {
         results::ok(body.into_inner())
     }
 }
@@ -215,7 +215,7 @@ For a matched HTTP `QUERY` action, the router returns 400 before binding if the 
 Implement `InvalidModelStateResponseFactory`, the counterpart of `ApiBehaviorOptions.InvalidModelStateResponseFactory` in ASP.NET Core, and register it before `build()`.
 
 ```rust
-use asp_dot_rust::{controller::results::Json, macros::DependencyInjectableService, prelude::*};
+use asp_dot_rust::{controller::results::Json, macros::DependencyInjectableService, prelude::*, third_party::http::StatusCode};
 
 #[derive(serde::Serialize)]
 struct ErrorBody {
@@ -228,7 +228,7 @@ struct ApiErrors;
 
 impl InvalidModelStateResponseFactory for ApiErrors {
     fn create(&self, _: &HttpContext, model_state: ModelState) -> Box<dyn ActionResult> {
-        results::bad_request(Json(ErrorBody { code: "INVALID", errors: model_state })).into()
+        RouteResult::new(StatusCode::BAD_REQUEST, Json(ErrorBody { code: "INVALID", errors: model_state })).into()
     }
 }
 

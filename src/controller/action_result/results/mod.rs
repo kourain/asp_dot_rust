@@ -1,14 +1,37 @@
 //! HTTP results returned by controller actions.
+//!
+//! Each status function returns `AspResult<RouteResult<T>>`, so an action declared as
+//! `-> AspResult<impl ActionResult>` can return it directly and use `?` on the way.
 
 use std::io;
 
-use http::{
-    HeaderMap, HeaderValue, StatusCode,
-    header::{InvalidHeaderValue, LOCATION},
-};
+use http::{HeaderMap, HeaderValue, StatusCode, header::LOCATION};
 
 use super::{ActionResult, content_negotiation};
-use crate::http_context::HttpResponse;
+use crate::{AspError, AspResult, http_context::HttpResponse};
+
+/// Boxes the action result in an `AspResult`, for branches that return different result types.
+pub trait BoxedActionResult<'a> {
+    fn boxed(self) -> AspResult<Box<dyn ActionResult + 'a>>;
+}
+
+impl<'a, T: ActionResult + 'a> BoxedActionResult<'a> for AspResult<T> {
+    fn boxed(self) -> AspResult<Box<dyn ActionResult + 'a>> {
+        self.map(|result| Box::new(result) as Box<dyn ActionResult + 'a>)
+    }
+}
+
+/// Chains [RouteResult] methods onto the `AspResult` that a status function returns.
+pub trait RouteResultExt<T>: Sized {
+    /// Adds a validated Location header. An invalid location is an error.
+    fn with_location(self, location: impl AsRef<str>) -> AspResult<RouteResult<T>>;
+}
+
+impl<T> RouteResultExt<T> for AspResult<RouteResult<T>> {
+    fn with_location(self, location: impl AsRef<str>) -> AspResult<RouteResult<T>> {
+        self?.with_location(location)
+    }
+}
 
 mod body;
 use body::ResponseBody;
@@ -46,9 +69,9 @@ impl<T> RouteResult<T> {
         self.headers.get_or_insert_with(HeaderMap::new)
     }
 
-    /// Adds a validated Location header.
-    pub fn with_location(mut self, location: impl AsRef<str>) -> Result<Self, InvalidHeaderValue> {
-        self.headers_mut().insert(LOCATION, HeaderValue::from_str(location.as_ref())?);
+    /// Adds a validated Location header. An invalid location is an error.
+    pub fn with_location(mut self, location: impl AsRef<str>) -> AspResult<Self> {
+        self.headers_mut().insert(LOCATION, HeaderValue::from_str(location.as_ref()).map_err(AspError::new)?);
         Result::Ok(self)
     }
 }
@@ -95,9 +118,9 @@ impl<T: Send + Sync> ActionResult for RouteResult<T> {
 macro_rules! body_results {
     ($($name:ident as $alias:ident => $status:ident),+ $(,)?) => {
         $(
-            #[doc = concat!("Buffered response with status `", stringify!($status), "`.")]
-            pub fn $name<T: ResponseBody>(body: T) -> RouteResult<T> {
-                RouteResult::new(StatusCode::$status, body)
+            #[doc = concat!("Buffered response with status `", stringify!($status), "`, always `Ok`.")]
+            pub fn $name<T: ResponseBody>(body: T) -> AspResult<RouteResult<T>> {
+                Result::Ok(RouteResult::new(StatusCode::$status, body))
             }
             pub use self::$name as $alias;
         )+
@@ -124,8 +147,8 @@ body_results! {
 macro_rules! redirects {
     ($($name:ident as $alias:ident => $status:ident),+ $(,)?) => {
         $(
-            #[doc = concat!("Empty redirect with status `", stringify!($status), "` and a Location header.")]
-            pub fn $name(location: impl AsRef<str>) -> Result<RouteResult<()>, InvalidHeaderValue> {
+            #[doc = concat!("Empty redirect with status `", stringify!($status), "` and a Location header. An invalid location is an error.")]
+            pub fn $name(location: impl AsRef<str>) -> AspResult<RouteResult<()>> {
                 RouteResult::empty(StatusCode::$status).with_location(location)
             }
             pub use self::$name as $alias;
@@ -142,13 +165,13 @@ redirects! {
 }
 
 /// HTTP 204 No Content.
-pub const fn no_content() -> RouteResult<()> {
-    RouteResult::empty(StatusCode::NO_CONTENT)
+pub const fn no_content() -> AspResult<RouteResult<()>> {
+    Result::Ok(RouteResult::empty(StatusCode::NO_CONTENT))
 }
 
 /// HTTP 304 Not Modified.
-pub const fn not_modified() -> RouteResult<()> {
-    RouteResult::empty(StatusCode::NOT_MODIFIED)
+pub const fn not_modified() -> AspResult<RouteResult<()>> {
+    Result::Ok(RouteResult::empty(StatusCode::NOT_MODIFIED))
 }
 
 pub use self::{no_content as NoContent, not_modified as NotModified};

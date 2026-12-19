@@ -1,4 +1,5 @@
 use asp_dot_rust::{
+    AspResult,
     ApplicationBuilder, api_controller,
     controller::{ActionResult, get},
     http_context::HttpContext,
@@ -24,7 +25,7 @@ mod first {
         }
 
         #[get("/{id}")]
-        async fn get(&self) -> impl ActionResult {
+        async fn get(&self) -> AspResult<impl ActionResult> {
             ok("first")
         }
     }
@@ -48,7 +49,7 @@ mod second {
         }
 
         #[get("/{name}")]
-        async fn get(&self) -> impl ActionResult {
+        async fn get(&self) -> AspResult<impl ActionResult> {
             ok("second")
         }
     }

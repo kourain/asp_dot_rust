@@ -2,6 +2,7 @@
 mod ports;
 
 use asp_dot_rust::{
+    AspResult,
     ApplicationBuilder, api_controller,
     configuration::JwtAuthConfiguration,
     controller::{ActionResult, allow_anonymous, attr, get, results},
@@ -30,20 +31,20 @@ impl AuthController {
     }
 
     #[get("/whoami")]
-    pub async fn whoami(&mut self) -> impl ActionResult {
+    pub async fn whoami(&mut self) -> AspResult<impl ActionResult> {
         results::ok(user_of(&self.http_context))
     }
 
     #[get("/public")]
     #[allow_anonymous]
-    pub async fn public(&mut self) -> impl ActionResult {
+    pub async fn public(&mut self) -> AspResult<impl ActionResult> {
         results::ok(user_of(&self.http_context))
     }
 
     // the long form of #[allow_anonymous]
     #[get("/public/attr")]
     #[attr(anonymous = true)]
-    pub async fn public_attr(&mut self) -> impl ActionResult {
+    pub async fn public_attr(&mut self) -> AspResult<impl ActionResult> {
         results::ok(user_of(&self.http_context))
     }
 }
@@ -57,13 +58,13 @@ impl PublicController {
     }
 
     #[get("/whoami")]
-    pub async fn whoami(&mut self) -> impl ActionResult {
+    pub async fn whoami(&mut self) -> AspResult<impl ActionResult> {
         results::ok(user_of(&self.http_context))
     }
 
     #[get("/private")]
     #[attr(anonymous = false)]
-    pub async fn private(&mut self) -> impl ActionResult {
+    pub async fn private(&mut self) -> AspResult<impl ActionResult> {
         results::ok(user_of(&self.http_context))
     }
 }
