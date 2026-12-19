@@ -196,7 +196,8 @@ impl RouteRegistration {
     }
 }
 
-// Rust 2024 opaque returns capture the receiver by default, including inside AspResult.
+// Rust 2024 opaque returns capture the receiver by default, including inside AspResult
+// and on both sides of Result.
 fn set_action_lifetime(ty: &mut syn::Type) {
     match ty {
         syn::Type::ImplTrait(opaque) if !opaque.bounds.iter().any(|b| matches!(b, syn::TypeParamBound::Lifetime(_))) => {
@@ -206,9 +207,12 @@ fn set_action_lifetime(ty: &mut syn::Type) {
             if let Some(segment) = path.path.segments.last_mut()
                 && (segment.ident == "AspResult" || segment.ident == "Result")
                 && let syn::PathArguments::AngleBracketed(args) = &mut segment.arguments
-                && let Some(syn::GenericArgument::Type(ok)) = args.args.first_mut()
             {
-                set_action_lifetime(ok);
+                for arg in args.args.iter_mut().take(2) {
+                    if let syn::GenericArgument::Type(ty) = arg {
+                        set_action_lifetime(ty);
+                    }
+                }
             }
         }
         _ => {}

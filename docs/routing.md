@@ -196,6 +196,40 @@ fn look_up(id: u32) -> Box<dyn ActionResult> {
 }
 ```
 
+An action can also return `Result<T, E>` where `E` is itself an action result, such as `Result<impl ActionResult, impl ActionResult>` or `Result<impl ActionResult, RouteResult<Problem>>`. The router writes either side with content negotiation. The error does not propagate through middleware and is not logged. `Result<(), E>` sends 204 No Content on success. Implement `From<YourError> for RouteResult<Body>` so that `?` maps a domain error to a response. Use `AspResult` instead when an error should reach middleware and the HTTP listener.
+
+```rust
+use asp_dot_rust::prelude::*;
+
+#[derive(serde::Serialize)]
+struct Problem {
+    error: &'static str,
+}
+
+struct Reserved;
+
+impl From<Reserved> for RouteResult<Problem> {
+    fn from(_: Reserved) -> Self {
+        results::conflict(Problem { error: "reserved" })
+    }
+}
+
+// Inside a controller impl.
+#[get("/items/{id}")]
+fn reserve(&self, id: FromRoute<u32>) -> Result<impl ActionResult, RouteResult<Problem>> {
+    let id = self.repository.reserve(*id)?; // Result<u32, Reserved>
+    Ok(results::created(format!("reserved {id}")))
+}
+
+#[get("/items/{id}/name")]
+async fn name(&self, id: FromRoute<u32>) -> Result<impl ActionResult, impl ActionResult> {
+    let Some(item) = self.repository.find(*id) else {
+        return Err(results::not_found("item not found"));
+    };
+    Ok(results::ok(item))
+}
+```
+
 ## Path parameter conflicts are caught at startup
 
 Two different controllers (or two actions) cannot register conflicting

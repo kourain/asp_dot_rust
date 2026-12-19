@@ -50,6 +50,25 @@ impl<'a> IntoActionResult<'a> for AspResult {
     }
 }
 
+/// An `Err` that is itself an action result is written as the response.
+impl<'a, T: Into<Box<dyn ActionResult + 'a>>, E: ActionResult + 'a> IntoActionResult<'a> for Result<T, E> {
+    fn into_action_result(self) -> Result<Box<dyn ActionResult + 'a>, RoutingError> {
+        Ok(match self {
+            Ok(result) => result.into(),
+            Err(result) => Box::new(result),
+        })
+    }
+}
+
+impl<'a, E: ActionResult + 'a> IntoActionResult<'a> for Result<(), E> {
+    fn into_action_result(self) -> Result<Box<dyn ActionResult + 'a>, RoutingError> {
+        Ok(match self {
+            Ok(()) => results::no_content().into(),
+            Err(result) => Box::new(result),
+        })
+    }
+}
+
 #[derive(Debug)]
 pub struct ActionRoute {
     pub action_name: &'static str,
