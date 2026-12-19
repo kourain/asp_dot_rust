@@ -1,6 +1,21 @@
-use std::{collections::HashMap, env, str::FromStr};
+use std::{collections::HashMap, env, ffi::OsString, str::FromStr};
 
 use crate::logging::LOGGER;
+
+/// Converts process arguments to strings. An argument that is not valid Unicode is converted
+/// lossily, with U+FFFD for invalid sequences, and a warning names its position.
+fn lossy_args(args: impl IntoIterator<Item = OsString>) -> Vec<String> {
+    args.into_iter()
+        .enumerate()
+        .map(|(index, arg)| {
+            arg.into_string().unwrap_or_else(|arg| {
+                let lossy = arg.to_string_lossy().into_owned();
+                LOGGER::warn(format!("Command-line argument {} is not valid Unicode, read as {lossy:?}", index + 1));
+                lossy
+            })
+        })
+        .collect()
+}
 
 /// Recognized token forms, parsed left to right in a single pass:
 /// - `--key=value`
@@ -13,8 +28,7 @@ pub struct StartupArgsConfiguration {
 
 impl StartupArgsConfiguration {
     pub fn with_args(&mut self) {
-        let args: Vec<String> = env::args().skip(1).collect();
-        self.parse(args);
+        self.parse(lossy_args(env::args_os().skip(1)));
         LOGGER::info(format!("Parsed {} command-line argument(s)", self.len()));
     }
     /// Parse an arbitrary argument list. Use [`Self::with_args`] for process arguments.
