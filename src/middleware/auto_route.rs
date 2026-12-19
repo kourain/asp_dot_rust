@@ -13,10 +13,7 @@ use crate::{
     http_context::{HttpContext, HttpHeaderExt, HttpResponse},
     middleware::{Middleware, MiddlewareNext},
     services::{
-        routing::{
-            ACTION_TIMEOUT_ATTRIBUTE,
-            RoutingResult::{Found, MethodNotAllowed, NotFound},
-        },
+        routing::RoutingResult::{Found, MethodNotAllowed, NotFound},
         service_provider::ServiceProviderScope,
     },
 };
@@ -39,27 +36,6 @@ impl DependencyInjectableMiddleware for RoutingMiddleware {
 #[async_trait::async_trait]
 impl Middleware for RoutingMiddleware {
     async fn inject_invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
-        let timeout = http_context
-            .get_endpoint()
-            .and_then(|endpoint| endpoint.metadata.get::<u64>(ACTION_TIMEOUT_ATTRIBUTE))
-            .map(std::time::Duration::from_secs)
-            .unwrap_or(http_context.action_timeout);
-        if timeout.is_zero() {
-            return Self::dispatch(http_context).await;
-        }
-        let lifetime = http_context.response.lifetime.clone();
-        if let Ok(outcome) = super::request_timeout::with_timeout(&lifetime, timeout, Self::dispatch(http_context)).await {
-            return outcome;
-        }
-        // Dropping dispatch returns the controller's exclusive context guard.
-        lifetime.action_timed_out();
-        super::request_timeout::timeout_response(http_context);
-        Ok(())
-    }
-}
-
-impl RoutingMiddleware {
-    async fn dispatch(http_context: &mut HttpContext) -> AspResult {
         match &http_context.request.routing_info.route_info {
             Found(route) => {
                 let route = route.clone();

@@ -1,6 +1,6 @@
 use asp_dot_rust::{
     Application, ApplicationBuilder, api_controller,
-    configuration::{RequestTimeoutConfiguration, WebSocketOptions},
+    configuration::WebSocketOptions,
     controller::{ActionResult, results, route},
     http_context::{HttpContext, WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSocketAcceptContext, WebSocketManager, WebSocketMessage},
     macros::controller,
@@ -87,7 +87,6 @@ async fn server(configure: impl FnOnce(&mut ApplicationBuilder), register: impl 
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let mut builder = ApplicationBuilder::new("WebSocketTest");
     builder.with_loopback_ip().with_http_port(port).add_controllers();
-    builder.configuration.insert::<RequestTimeoutConfiguration>(|cfg| cfg.timeout_seconds = 1);
     builder.configuration.insert::<asp_dot_rust::configuration::HyperConfig>(|cfg| cfg.action_timeout = 1);
     configure(&mut builder);
     let mut app = builder.build();

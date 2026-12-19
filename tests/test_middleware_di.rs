@@ -125,7 +125,7 @@ fn request(port: u16, path: &str) -> String {
 async fn startup_and_request_dependencies_are_injected() {
     LOGGER::disable();
     let port = 18936;
-    let mut builder = ApplicationBuilder::new("draft_di");
+    let mut builder = ApplicationBuilder::new("middleware_di");
     builder.with_loopback_ip().with_http_port(port);
     builder.configuration.insert::<DiSettings>(|config| config.enabled = true);
     builder.add_controllers();
