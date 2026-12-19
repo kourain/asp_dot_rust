@@ -26,6 +26,7 @@ impl ServiceProviderScope {
         }
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn validate_startup_dependencies(
         &self,
         configuration: &ConfigurationService,

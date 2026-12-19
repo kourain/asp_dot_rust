@@ -1,0 +1,2 @@
+# Copy to .dev.vars for `wrangler dev`. In production: `npx wrangler secret put API_TOKEN`.
+API_TOKEN = "local-token"

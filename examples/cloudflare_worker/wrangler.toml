@@ -1,0 +1,10 @@
+name = "asp-dot-rust-example"
+main = "build/index.js"
+compatibility_date = "2026-10-01"
+
+[build]
+command = "cargo install -q worker-build && worker-build --release"
+
+# Read by `app.configure::<T>(name)` when the application is built.
+[vars]
+GREETING = { text = "Hello", punctuation = "!" }

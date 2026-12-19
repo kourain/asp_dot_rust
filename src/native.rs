@@ -1,11 +1,7 @@
-// private extern internal
-extern crate self as asp_dot_rust;
-
 mod application;
 pub mod configuration;
 #[cfg(feature = "controller")]
 pub mod controller;
-pub mod dependency_injection;
 mod error;
 pub mod extensions;
 pub mod hosted_service;
@@ -13,7 +9,6 @@ pub mod http_context;
 pub mod http_listener;
 pub mod logging;
 pub mod middleware;
-pub mod services;
 pub mod macros {
     #[cfg(feature = "controller")]
     pub use asp_dot_rust_macros::*;
@@ -67,4 +62,3 @@ pub use application::{Application, ApplicationBuilder};
 pub use error::{AspError, AspResult, HttpErrorResponse};
 
 pub type MutexAsync<T> = tokio::sync::Mutex<T>;
-pub type ArcAny = std::sync::Arc<dyn std::any::Any + Send + Sync + 'static>;

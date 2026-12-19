@@ -1,6 +1,5 @@
 use super::{ServiceInstance, ServiceType};
 use crate::{
-    ArcAny,
     dependency_injection::{DependencyInjectableService, Serv, ServiceProviderOptions, Servs},
     logging::LOGGER,
 };
@@ -10,7 +9,6 @@ use std::{
     collections::HashMap,
     sync::Arc,
 };
-use tokio::sync::OnceCell;
 
 #[derive(Clone, Default)]
 struct TraitBindings {
@@ -104,16 +102,18 @@ impl ServiceProviderScope {
         }
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn store_instance<T: DependencyInjectableService>(&mut self, service: Arc<T>) {
         let id = self.instance_map.get(&TypeId::of::<T>()).unwrap_or_else(|| panic!("{}", T::forgot_register_message()));
         let registration = &mut self.registrations[*id];
         assert!(registration.service_type != ServiceType::Transient, "Cannot store a transient service {}", type_name::<T>());
-        let value: ArcAny = Arc::new(service);
+        let value: crate::ArcAny = Arc::new(service);
         if registration.instance.set(value.clone()).is_err() {
-            registration.instance = Arc::new(OnceCell::from(value));
+            registration.instance = Arc::new(tokio::sync::OnceCell::from(value));
         }
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn store_instace_if_exist<T: DependencyInjectableService>(&mut self, service: Arc<T>) {
         if self.instance_map.contains_key(&TypeId::of::<T>()) {
             self.store_instance(service);

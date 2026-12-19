@@ -1,0 +1,16 @@
+[package]
+name = "cloudflare_worker_example"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+asp_dot_rust = { path = "../..", default-features = false, features = ["cloudflare-worker"] }
+serde = { version = "1", features = ["derive"] }
+worker = "0.9"
+
+# Built on its own, not as part of the asp_dot_rust package.
+[workspace]

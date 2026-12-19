@@ -82,43 +82,68 @@ In a Rust Worker project targeting `wasm32-unknown-unknown`, add these dependenc
 ```toml
 [dependencies]
 asp_dot_rust = { path = "../asp_dot_rust", default-features = false, features = ["cloudflare-worker"] }
+serde = { version = "1", features = ["derive"] }
 worker = "0.9"
 ```
 
-Register async endpoints in the Worker fetch handler:
+Build the application on the first request and reuse it for the life of the isolate, so singletons are shared and `Env` configuration is read once:
 
 ```rust
-use asp_dot_rust::Application;
+use asp_dot_rust::{Application, ApplicationBuilder};
+use std::{cell::OnceCell, rc::Rc};
 use worker::{event, Context, Env, Request, Response, Result};
+
+fn build(env: &Env) -> Application {
+    let mut app = ApplicationBuilder::new();
+    app.map("/hello/{name}", |_req, ctx| async move {
+        Response::ok(format!("Hello, {}!", ctx.param("name").unwrap()))
+    });
+    app.build(env)
+}
+
+thread_local! {
+    static APP: OnceCell<Rc<Application>> = const { OnceCell::new() };
+}
 
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    let mut app = Application::new();
-    app.map("/hello/{name}", |_req, route| async move {
-        Response::ok(format!("Hello, {}!", route.param("name").unwrap()))
-    });
+    let app = APP.with(|app| app.get_or_init(|| Rc::new(build(&env))).clone());
     app.fetch(req, env).await
 }
 ```
 
-Run `npx wrangler dev` in the Worker project and visit `/hello/Rust`. Worker routes use the same matchit version and path normalization as native routes. Parameters are decoded after matching. Read platform bindings from `route.env`.
+Run `npx wrangler dev` in the Worker project and visit `/hello/Rust`. Worker routes use the same matchit version and path normalization as native routes. Parameters are decoded after matching. Read platform bindings from `ctx.env`.
+
+[`examples/cloudflare_worker`](examples/cloudflare_worker) is a complete Worker with `Env` configuration, a secret, singleton, scoped, transient and trait services, a controller and middleware. Run `npx wrangler dev` in that folder.
 
 Implement `cloudflare_worker::Controller::register` to group actions and call `app.add_controller::<T>()` to register them. Each action uses `app.map_action(worker::Method::Get, path, handler)`. Explicit HEAD actions take priority over GET fallback. An unknown path returns 404 and an unsupported method returns 405.
 
-Register services through `app.services.add_scoped` or `add_transient`. Factories receive the request scope and can resolve dependencies. Register typed configuration with `add_config`, then resolve it as `CfgOption<T>` or `CfgRequire<T>`. Middleware receives dependencies at invocation and calls `next.run(req, ctx).await` to continue. For example:
+Workers use the same [dependency injection](docs/dependency_injection.md) container as the native server. Register services with `app.services.add_singleton`, `add_scoped` or `add_transient`, and write constructors with `#[inject]` or `#[derive(DependencyInjectableService)]`. `build(env)` registers the `ConfigurationService` and checks the dependency graph. Each request gets its own scope in `ctx.services`.
+
+Configuration comes from the Worker `Env`, not from TOML files. `app.configure::<T>("NAME")` reads the binding `NAME` once in `build` and deserializes it into `T`. The binding can be a `[vars]` entry in `wrangler.toml`, as text or a JSON object, or a secret. A missing binding, or one that does not fit `T`, leaves `T` without a value, so a `CfgRequire<T>` dependency fails the build check. Values can also be set in code with `app.configuration.insert` and `update`. Services must be `Send + Sync`, so platform bindings such as KV or D1 stay in `ctx.env`.
+
+`inject_invoke` resolves `Serv<T>`, `Servs<T>`, `CfgOption<T>`, `CfgRequire<T>`, `CfgReload<T>`, or a tuple of them, before it calls the middleware. As on the native server, a missing service or a required configuration without a value panics. For example, with `GREETING = { text = "Hello" }` under `[vars]` in `wrangler.toml`:
 
 ```rust
-use asp_dot_rust::cloudflare_worker::{CfgRequire, Serv};
+use asp_dot_rust::{cloudflare_worker::{CfgRequire, Serv}, macros::inject};
+
+#[derive(serde::Deserialize)]
+struct GreetingOptions { text: String }
 
 struct Greeting(String);
-app.services.add_config(String::from("Hello"));
-app.services.add_scoped(|scope| {
-    let text = scope.resolve::<CfgRequire<String>>()?;
-    Ok(Greeting(text.to_string()))
-});
+
+#[inject]
+impl Greeting {
+    fn new(options: CfgRequire<GreetingOptions>) -> Self {
+        Self(options.text.clone())
+    }
+}
+
+app.configure::<GreetingOptions>("GREETING");
+app.services.add_scoped::<Greeting>();
 app.inject_invoke(|req, ctx, greeting: Serv<Greeting>, next| async move {
     let mut response = next.run(req, ctx).await?;
-    response.headers_mut().set("X-Greeting", &greeting.0.0)?;
+    response.headers_mut().set("X-Greeting", &greeting.0)?;
     Ok(response)
 });
 ```
