@@ -1,12 +1,9 @@
 use super::{CfgEntry, CfgEntryAllowReloadFile, ConfigurationService, entry::get_entry};
-use crate::{configuration::HyperConfig, dependency_injection::CfgReload};
+use crate::dependency_injection::CfgReload;
 use serde::de::DeserializeOwned;
-use std::{
-    any::TypeId,
-    collections::HashMap,
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::path::Path;
+use std::{any::TypeId, collections::HashMap, path::PathBuf, sync::Arc};
 
 #[derive(Default)]
 pub struct ConfigurationServiceBuilder {
@@ -16,7 +13,30 @@ pub struct ConfigurationServiceBuilder {
 }
 
 impl ConfigurationServiceBuilder {
+    /// On Cloudflare Workers no TOML is read: configuration comes from the Worker `Env`
+    /// (`cloudflare_worker::ApplicationBuilder::configure`) or is set in code with `insert` and `update`.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Registers T with `value`, or without a value when it is `None`. No file changes it.
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    pub(crate) fn insert_optional<T>(&mut self, key: &'static str, value: Option<T>) -> &mut Self
+    where
+        T: DeserializeOwned + Send + Sync + 'static,
+    {
+        let entry = match value {
+            Some(value) => CfgEntry::from_static_entry(value),
+            None => CfgEntry::new::<T>(key, CfgEntryAllowReloadFile::NotAllowed),
+        };
+        self._inner.insert(TypeId::of::<T>(), entry);
+        self
+    }
+
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    pub fn new() -> Self {
+        use crate::configuration::HyperConfig;
         let mut _self = Self::default();
         let default_file = Path::new("appsettings.toml");
         let default_file = std::path::absolute(default_file).unwrap_or_else(|_| default_file.to_path_buf());
@@ -33,6 +53,7 @@ impl ConfigurationServiceBuilder {
     }
     /// Bind the configuration of type T to the section `key`, it is updated from any file.
     /// Nothing is read here, the value is `None` until the builder is consumed.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn configure<T>(&mut self, key: &'static str) -> &mut Self
     where
         T: DeserializeOwned + Send + Sync + 'static,
@@ -41,6 +62,7 @@ impl ConfigurationServiceBuilder {
     }
 
     /// Same as `configure`, `allow_file` tells which files may update the configuration.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn configure_entry<T>(&mut self, toml_key: &'static str, allow_file: CfgEntryAllowReloadFile) -> &mut Self
     where
         T: DeserializeOwned + Send + Sync + 'static,
@@ -50,6 +72,7 @@ impl ConfigurationServiceBuilder {
         self
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn configure_default_entry<T>(&mut self, toml_key: &'static str, allow_file: CfgEntryAllowReloadFile) -> &mut Self
     where
         T: Default + DeserializeOwned + Send + Sync + 'static,
@@ -61,6 +84,7 @@ impl ConfigurationServiceBuilder {
 
     /// Add a TOML file, `reload_on_change` tells if a change of the file reloads the configuration.
     /// A file that does not exist is skipped, it is read when it is created later.
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub fn add_toml_file(&mut self, file_path: impl AsRef<Path>, reload_on_change: bool) -> &mut Self {
         let file_path = std::path::absolute(file_path.as_ref()).unwrap_or_else(|_| file_path.as_ref().to_path_buf());
         match self._toml_file_path.iter_mut().find(|(path, _)| *path == file_path) {
@@ -120,6 +144,7 @@ impl ConfigurationServiceBuilder {
         get_entry(&self._inner)
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn has_watched_files(&self) -> bool {
         self._toml_file_path.iter().any(|(_, watch)| *watch)
     }

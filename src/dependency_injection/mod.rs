@@ -62,7 +62,7 @@ pub trait DependencyInjectableService: Send + Sync + 'static {
     }
 }
 
-#[cfg(feature = "controller")]
+#[cfg(all(feature = "controller", not(all(target_arch = "wasm32", target_os = "unknown"))))]
 #[async_trait::async_trait]
 pub trait DependencyInjectableController: Send + Sync + 'static {
     fn dependencies() -> Dependency where Self: Sized { Dependency::default() }
@@ -72,6 +72,7 @@ pub trait DependencyInjectableController: Send + Sync + 'static {
 }
 
 /// Creates a middleware from the services and the next middleware.
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[async_trait::async_trait]
 pub trait DependencyInjectableMiddleware {
     fn constructor_dependencies() -> Vec<DependencyEdge> where Self: Sized { Vec::new() }

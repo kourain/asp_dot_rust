@@ -1,9 +1,11 @@
 use super::{CfgEntry, ConfigurationServiceBuilder, entry::get_entry};
 use crate::{dependency_injection::CfgReload, logging::LOGGER};
 use asp_dot_rust_macros::inject;
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::collections::HashSet;
 use std::{
     any::TypeId,
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
@@ -60,10 +62,12 @@ impl ConfigurationService {
     }
 
     /// paths of the files that reload the configuration when they change
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) fn watched_files(&self) -> Vec<PathBuf> {
         self._toml_file_path.iter().filter(|(_, watch)| *watch).map(|(path, _)| path.clone()).collect()
     }
 
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub(crate) async fn reload_toml_file_paths(&self, file_paths: HashSet<PathBuf>) {
         for (priority, (path, watch)) in self._toml_file_path.iter().enumerate() {
             if *watch && file_paths.contains(path) {
