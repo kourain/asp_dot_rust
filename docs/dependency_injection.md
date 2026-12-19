@@ -12,7 +12,7 @@ controllers.
 | ------- | ---- | ------- |
 | Container | `ServiceProviderScope` | Holds every registered service and resolves them by type. Exposed as the public `service` field on `ApplicationBuilder`. |
 | Injectable service | `#[inject]` on an `impl` block | Marks a type as constructible by the container and records its dependency edges for cycle detection. |
-| Injectable controller | `#[controller_inject]` on an `impl` block or `#[derive(DependencyInjectableController)]` on a struct | Injects request dependencies and can provide an `HttpContextRef`. |
+| Injectable controller | `#[controller_inject]` on an `impl` block or `#[derive(DependencyInjectableController)]` on a struct | Injects request dependencies and can provide a `HttpContext`. |
 | Lifetime | `ServiceType::{Singleton, Scoped, Transient}` | Controls how long a resolved instance is reused. |
 
 ## Registering a service
@@ -66,13 +66,21 @@ builder.service.add_scoped::<RequestIdService>();      // one per request
 builder.service.add_transient::<RandomIdGenerator>(); // new value every call
 ```
 
-`add_instance(value, ServiceType::Scoped)` makes the supplied `Arc` available only
-in the scope receiving the call, including the root. `add_instance(value, ServiceType::Singleton)`
-shares the supplied `Arc` with descendants created from that scope after registration.
-Each child takes a snapshot of the registrations in its parent. A child can supply
-its own instance for an inherited concrete registration. Its parent and siblings
-keep their original registration. A second concrete instance of the same type in
-the same scope is rejected.
+`create_scope()` takes a snapshot of the parent's registrations. For a singleton,
+the parent and child share the same instance even if the child resolves it first.
+For a scoped service, the child inherits the registration and creates its own
+instance on first use. A scoped `Arc` supplied with `add_instance` stays local
+to the scope that received it.
+
+If a child calls `add_singleton::<T>()`, `add_scoped::<T>()` or `add_transient::<T>()`
+for an inherited concrete singleton, ASP.RS logs a warning and accepts the new
+registration. Future lookups in that scope and its newly created descendants use
+the new registration. The parent, existing children and previously resolved
+references keep the original instance. Only override a singleton when your
+application can handle separate instances.
+
+`add_instance::<T>()` still panics if the concrete type is already registered
+in the receiving scope or inherited from a parent.
 
 ## Injecting dependencies into another service
 
@@ -160,9 +168,7 @@ If the field needs real construction logic rather than just a default, use
 
 ## Injecting configuration
 
-All three wrappers require `T` to be registered in the application's
-`ConfigurationService`, for example with `insert::<T>()` or
-`configure::<T>()`. The wrapper determines how a registered entry is read.
+Register `T` on `builder.configuration` with `insert::<T>()` or `configure::<T>()` before `build()`. The three wrappers read the resulting `ConfigurationService` singleton. The builder already registers [`Environment` and `WebHostConfig`](./appsettings.md).
 
 | Wrapper | Resolves via | Registered entry without a value |
 | ------- | ------------- | -------------------- |
@@ -185,12 +191,12 @@ impl AuditService {
 application is running, `capture()` gives the value now. `CfgOption<T>` and
 `CfgRequire<T>` are values captured when the service is built (see
 [`appsettings.md`](./appsettings.md) for `configure::<T>()` and
-`load_all_async()`).
+`ConfigurationServiceBuilder::build()`).
 
 ## Injecting into a controller
 
 Controllers use `#[controller_inject]` instead of `#[inject]`
-and must take an `HttpContextRef` as one of their parameters, in addition to
+and must take a `HttpContext` as one of their parameters, in addition to
 any `Serv<T>` service or `CfgOption<T>`/`CfgRequire<T>`/`CfgReload<T>` configuration
 parameters:
 
@@ -201,7 +207,7 @@ use asp_dot_rust::third_party::async_trait;
 #[controller_route("home")]
 #[controller_inject]
 impl HomeController {
-    fn new(http_context: HttpContextRef, ex_service: Serv<ExService>) -> Self {
+    fn new(http_context: HttpContext, ex_service: Serv<ExService>) -> Self {
         HomeController { http_context, ex_service }
     }
 
@@ -216,6 +222,10 @@ impl HomeController {
 `#[controller_inject]`. Use `#[controller]` to omit the route prefix.
 Without `fn new`, `#[controller_inject]` leaves construction to a derive
 or a manual `DependencyInjectableController` implementation.
+
+The router transfers the request guard to the controller's owned `HttpContext`. The controller needs no lifetime parameter or explicit lock. Dropping that context returns the guard directly to the router, even during cancellation or panic unwinding. Keep the active handle in the controller. Moving it into a background task delays its return and prevents the pipeline from accessing the request.
+
+`HttpContext::clone()` creates an inactive handle. Calling `try_acquire()` on it returns `false` while the router or controller holds the guard. Reading or writing through an inactive handle panics. Pass references to helpers and copy the specific values a background task needs. To observe [request cancellation](./middleware.md#request-cancellation), clone `ctx.request_aborted` while the handle is active.
 
 Use the derive to inject fields directly from the request scope:
 
@@ -234,9 +244,9 @@ api_controller!(
 );
 ```
 
-`api_controller!` supplies the `http_context: HttpContextRef` field used by
+`api_controller!` supplies the `http_context: HttpContext` field used by
 `#[controller_route]`. When deriving on a struct that intentionally omits an
-`HttpContextRef` field, add `#[di(ignore_missing_http_context)]` below the
+`HttpContext` field, add `#[di(ignore_missing_http_context)]` below the
 derive to suppress the warning. Use `#[di(default)]` on fields initialized
 with `Default::default()`.
 
@@ -296,8 +306,15 @@ pub struct AlertService {
     #[di(key = "sms")]
     pub sms: Serv<dyn Notifier>,
 }
+```
 
-// with #[inject]
+Alternatively, use constructor injection with the same keyed registration. Choose one implementation of `DependencyInjectableService` per type.
+
+```rs
+pub struct AlertService {
+    pub sms: Serv<dyn Notifier>,
+}
+
 #[inject]
 impl AlertService {
     pub fn new(#[di(key = "sms")] sms: Serv<dyn Notifier>) -> Self { Self { sms } }
@@ -315,11 +332,35 @@ without a binding is reported as `... -> trait <name> is not bound`.
 
 ## Scoped dependencies in long-lived services
 
-Cycle errors take precedence over lifetime errors during service graph validation. A transient may depend on a scoped service when resolved within a child scope. Resolving a constructor-registered scoped service directly or through a transient from the root provider panics. Use `create_scope()` for these resolutions. The root can resolve an instance explicitly supplied to it with `add_instance(value, ServiceType::Scoped)`.
+**Both `validate_scopes` and `validate_on_build` are always enabled by default in Development, Staging and Production.** The environment does not change the defaults. Only updating `HostBuilder.service_provider` or calling `validate_scopes(false)` turns a check off.
 
-A singleton cannot inject a scoped service, including through a transient, keyed binding or collection. Otherwise the singleton would keep the instance from whichever request initialized it first. Both startup validation and `check_dependency_cycles()` reject these paths for constructors with declared DI metadata. When using a provider directly, validate registrations before the first resolution.
+> This differs from ASP.NET Core. There, `new ServiceProviderOptions()` disables both checks and the default host enables them only in Development. In ASP.RS a fresh `ServiceProviderOptions` enables both. Setting one flag through `HostBuilder` never disables the other. Production also pays for the build-time graph check unless you turn it off.
 
-Inject request-scoped dependencies into middleware `invoke_async` or controller constructors. Background work should acquire its own scope per operation and release its scoped services when the operation finishes. Prebuilt objects and values captured by user-supplied factories are opaque to the container. Middleware and hosted-service constructors use the root provider, which rejects scoped resolutions.
+`ApplicationBuilder::new()` registers the `asp_dot_rust::configuration::HostBuilder` configuration. Update its `service_provider` field to change these defaults. For example, enforce scope checks in all environments and check service registrations at build time only in Development.
+
+```rust
+let mut builder = asp_dot_rust::ApplicationBuilder::new("MyApp");
+let development = builder.environment().is_development();
+builder.configuration.update::<asp_dot_rust::configuration::HostBuilder>(move |host| {
+    host.service_provider.validate_scopes = true;
+    host.service_provider.validate_on_build = development;
+});
+let app = builder.build();
+assert!(app.service_provider.scope_validation_enabled());
+```
+
+`HostBuilder.service_provider` is an `asp_dot_rust::dependency_injection::ServiceProviderOptions` with both flags set to `true`. Each `update` call changes only the fields it sets. `build()` applies the options to the application provider and replaces options set directly on `builder.service`. After `build()`, inject `CfgRequire<HostBuilder>` to read them. To override scope validation alone while keeping the existing build policy, call `builder.validate_scopes(true)` or `builder.validate_scopes(false)`.
+
+With `validate_scopes` enabled, resolving any scoped service from the root provider panics, including instances registered with `add_instance(value, ServiceType::Scoped)`. Register a prebuilt scoped instance on the child scope that will use it. The same rule applies to root lookups through transient and hosted-service constructors. Startup checks middleware constructors.
+
+With `validate_scopes` enabled, a singleton that depends on a scoped service panics with `Captive dependency: ...` and the full path. The check follows indirect paths through transients, keyed bindings and collections, and runs at two points:
+
+- At `build()`, when `validate_on_build` is also enabled, for every registered singleton.
+- When a singleton is first created, from any scope. This check does not depend on `validate_on_build`, so it also covers singletons registered after `build()` or on a child scope. It runs once per singleton, before its constructor. Singletons registered with `add_instance` are already created and are not checked.
+
+With `builder.validate_scopes(false)`, the root can create and cache a scoped instance for its entire lifetime. Each child still gets its own scoped instance. A singleton can retain a scoped dependency from the scope that first initialized it. Checks for cycles, missing registrations and required configuration still run.
+
+Inject request-scoped dependencies into middleware `invoke_async` or controller constructors. Background work should call `create_scope()` per operation. When using `ServiceProviderScope` directly, configure `validate_scopes(bool)` and call `check_dependency_cycles()` before resolving services. Child scopes inherit the setting when created. Prebuilt objects and values captured by user-supplied factories are opaque to the container.
 
 ## DependencyInjectable traits
 
@@ -328,7 +369,7 @@ Import these traits from `asp_dot_rust::dependency_injection`. Each trait define
 | Trait | Constructor | Dependency metadata |
 | --- | --- | --- |
 | `DependencyInjectableService` | `inject(&ServiceProviderScope)` constructs a service according to its registered lifetime. Generated by `#[inject]` or `#[derive(DependencyInjectableService)]`. | `fn dependencies() -> Dependency` is required. Cycle and lifetime validation follow the registered implementation’s `constructor` dependencies. A service with no dependencies returns `Dependency::default()`. |
-| `DependencyInjectableController` | `inject(HttpContextRef)` constructs a controller for a request. Generated by `#[controller_inject]` or `#[derive(DependencyInjectableController)]`. | `fn dependencies() -> Dependency` defaults to empty. A handwritten controller declares the services and configuration its constructor needs in `constructor` so startup can validate them before the first request. |
+| `DependencyInjectableController` | `inject(HttpContext)` constructs a controller for a request. Generated by `#[controller_inject]` or `#[derive(DependencyInjectableController)]`. | `fn dependencies() -> Dependency` defaults to empty. A handwritten controller declares the services and configuration its constructor needs in `constructor` so startup can validate them before the first request. |
 | `DependencyInjectableMiddleware` | `inject(&ServiceProviderScope, MiddlewareNext)` constructs a middleware when building the pipeline. Generated by `#[middleware]` on an impl with a constructor, or by `#[derive(DependencyInjectableMiddleware)]` on the struct. | `fn constructor_dependencies() -> Vec<DependencyEdge>` defaults to empty. The companion `Middleware` trait exposes `dependencies() -> Dependency`. The `#[middleware]` macro combines the constructor metadata with the `invoke_async` dependencies in `inject_call`. |
 
 A handwritten middleware that resolves dependencies per request should declare those in `Middleware::dependencies().inject_call`. Startup checks this list even when `use_factory` supplies the instance. Middleware constructor dependencies resolve when the pipeline is built.
@@ -358,24 +399,53 @@ For a trait dependency, use `DependencyEdge::trait_service::<dyn Mailer>(Some("e
 
 ## Startup dependency validation
 
-`app.run().await` performs these steps in order:
+`ApplicationBuilder::build()` loads registered TOML files and registers the configuration service. When `validate_on_build` is enabled, it checks the registered service graph at this point, before returning the application. This check uses declared dependency metadata without constructing the services.
 
-1. **Load configuration and build routing.** The app loads configuration values, compiles the routes and stores the routing service in the provider.
-2. **Validate registered services.** For each registered service, the validator reads constructor dependencies from `DependencyInjectableService::dependencies()`. A handwritten implementation or an injection macro supplies this metadata. It checks service and configuration registrations and reports the dependency path for missing registrations or cycles such as `A -> B -> A`. All configuration wrappers require a registration. `CfgRequire<T>` also requires a value. Once all registrations pass cycle detection, the validator rejects any singleton constructor path that reaches a scoped registration.
-3. **Validate controller and middleware dependencies.** The validator checks dependencies declared by the constructors of registered controllers and by `invoke_async` on middleware in this app's pipeline. This includes middleware added through a factory. A missing dependency stops startup before the first middleware factory runs. For middleware added with `use_middleware`, the validator also checks its declared constructor dependencies and reports the path to any scoped service it would capture. `use_factory` supplies its own instance, so only invocation dependencies apply to that registration. Controller metadata comes from `T::dependencies().constructor`; middleware request metadata comes from `T::dependencies().inject_call`.
-4. **Construct middleware and hosted services.** The app builds the middleware pipeline, creates and starts hosted services, then opens the HTTP listener. Middleware and hosted-service constructors resolve services according to the [root provider lifetime rules](#scoped-dependencies-in-long-lived-services). Hosted-service construction and lookups omitted from metadata can still fail at this stage.
+ASP.RS allows registrations and middleware to change after `build()`. `app.run().await` checks registrations, configuration and cycles before serving requests. It skips the singleton lifetime check.
+
+1. **Install routing.** The app installs the routes collected from controllers and mapped handlers in the routing service.
+2. **Validate registered services.** For each registered service, the validator reads constructor dependencies from `DependencyInjectableService::dependencies()`. A handwritten implementation or an injection macro supplies this metadata. It checks service and configuration registrations and reports the dependency path for missing registrations or cycles such as `A -> B -> A`. All configuration wrappers require a registration. `CfgRequire<T>` also requires a value.
+3. **Validate controller and middleware dependencies.** The validator checks dependencies declared by the constructors of registered controllers and by `invoke_async` on middleware in this app's pipeline. This includes middleware added through a factory. A missing dependency stops startup before the first middleware factory runs. For middleware added with `use_middleware`, the validator also checks its declared constructor dependencies. When scope validation is enabled it reports the path to any scoped service the constructor would capture. `use_factory` supplies its own instance, so only invocation dependencies apply to that registration. Controller metadata comes from `T::dependencies().constructor` and middleware request metadata comes from `T::dependencies().inject_call`.
+4. **Construct middleware and hosted services.** The app builds the middleware pipeline, constructs all hosted services and starts them as concurrent tasks. The web host opens the listeners. Middleware and hosted-service constructors follow the [root provider lifetime rules](#scoped-dependencies-in-long-lived-services). Hosted-service construction and lookups omitted from metadata can still fail at this stage.
 
 When the validator finds a missing service registered by struct type in step 2 or 3, the error includes the dependency path and the message returned by that service's `DependencyInjectableService::forgot_register_message()`. Override this method to tell callers how to register the service.
 
-Calling `ServiceProviderScope::check_dependency_cycles()` directly checks the registered service graph. The full startup path also validates loaded configuration and the controller and middleware dependencies in step 3.
+Calling `ServiceProviderScope::check_dependency_cycles()` explicitly checks the registered graph, including singleton lifetimes if scope validation is enabled. The full startup path also validates loaded configuration and the controller and middleware dependencies in step 3.
 
-## Known limitations (What not work)
+## Hosted services
+
+Implement `BackGroundService` and register it with `builder.add_hosted_service::<T>()` before `build()`. The root provider supplies constructor dependencies. Create a child scope for each operation that needs scoped services.
+
+```rust
+use asp_dot_rust::{
+    ApplicationBuilder, hosted_service::BackGroundService,
+    macros::DependencyInjectableService, third_party::async_trait,
+};
+
+#[derive(DependencyInjectableService)]
+struct StartupMessage;
+
+#[async_trait::async_trait]
+impl BackGroundService for StartupMessage {
+    async fn invoke_async(&mut self) {
+        println!("Starting background work");
+    }
+}
+
+fn register(builder: &mut ApplicationBuilder) {
+    builder.add_hosted_service::<StartupMessage>();
+}
+```
+
+The web host and configuration watcher run alongside user services. Their tasks can start in any order. A service that returns normally leaves the others running. With `panic = "unwind"`, a panic in a hosted task cancels the other services, closes the listeners and aborts their tracked connections before the application resumes the panic. [Request panics](./logging.md#built-in-request-logging) are handled separately.
+
+## Known limitations
 
 - Services using `#[inject]` may define `async fn new`. Resolution awaits the constructor. The `#[controller_inject]` and `#[middleware]` constructor macros require a synchronous `fn new`.
 - `get_service::<T>()` panics rather than returning `Option`/`Result` when
   `T` was never registered.
 - `fn new` parameters must be one of `Serv<T>`, `Servs<dyn Trait>`, `CfgOption<T>`, `CfgRequire<T>`,
-  `CfgReload<T>` (or `HttpContextRef` for controllers). Bare `Arc<T>` /
+  `CfgReload<T>` (or `HttpContext` for controllers). Bare `Arc<T>` /
   `Option<Arc<T>>` parameters are **no longer recognized** as of 0.2.1 —
   use `Serv<T>` / `CfgOption<T>` instead.
 
@@ -386,10 +456,13 @@ Calling `ServiceProviderScope::check_dependency_cycles()` directly checks the re
 | `add_singleton::<T>()` | `ServiceProviderScope` | Register `T` with `Singleton` lifetime. |
 | `add_scoped::<T>()` | `ServiceProviderScope` | Register `T` with `Scoped` lifetime. |
 | `add_transient::<T>()` | `ServiceProviderScope` | Register `T` with `Transient` lifetime. |
-| `add_instance::<T>(Arc<T>, ServiceType)` | `ServiceProviderScope` | Supply a local scoped instance or a singleton inherited by new descendants. A transient lifetime panics. |
+| `add_instance::<T>(Arc<T>, ServiceType)` | `ServiceProviderScope` | Supply a local scoped instance or a singleton shared with future descendants. Panics for transient lifetimes and duplicate concrete types, including inherited registrations. |
 | `get_service::<T>()` | `ServiceProviderScope` | Resolve the last unkeyed trait registration, then fall back to the concrete registration. Panics if both are absent. |
 | `contains_service::<T>()` | `ServiceProviderScope` | Check whether `T` is registered. |
 | `create_scope()` | `ServiceProviderScope` | Create a new scope that shares Singletons but gets fresh Scoped/Transient instances. |
+| `update::<HostBuilder>(configure)` | `builder.configuration` | Configure `service_provider.validate_scopes` and `service_provider.validate_on_build` for the application provider. Both default to `true` in every environment. |
+| `validate_scopes(bool)` | `ApplicationBuilder`, `ServiceProviderScope` | Enable or disable scope validation (default `true`). When enabled, it rejects root resolution of scoped services and singletons that capture a scoped service. |
+| `scope_validation_enabled()` | `ServiceProviderScope` | Read the effective scope validation setting. |
 | `add_singleton_as::<dyn Trait, T>(cast)` | `ServiceProviderScope` | Register an independent singleton for the trait. Use `add_scoped_as` or `add_transient_as` for other lifetimes. |
 | `add_keyed_singleton_as::<dyn Trait, T>(key, cast)` | `ServiceProviderScope` | Same as `add_singleton_as`, under a key. |
 | `add_keyed_scoped_as::<dyn Trait, T>(key, cast)` | `ServiceProviderScope` | Register a keyed trait binding with one instance per child scope. |

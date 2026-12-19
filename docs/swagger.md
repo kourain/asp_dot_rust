@@ -1,6 +1,6 @@
 # Swagger / OpenAPI
 
-ASP.Rust builds an OpenAPI 3.2 document from controller actions registered by `add_controllers()` and serves Swagger UI without extra annotations.
+ASP.RS builds an OpenAPI 3.2 document from controller actions registered by `add_controllers()` and serves Swagger UI without extra annotations. Handlers registered with `app.map()` are omitted.
 
 ## Enable
 

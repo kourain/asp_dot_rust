@@ -9,7 +9,7 @@ pub struct WebSocketOptions {
     /// When set, send Ping and require its matching Pong before this timeout.
     /// None or zero sends unsolicited Pong heartbeats instead.
     pub keep_alive_timeout: Option<Duration>,
-    /// Maximum time `close_async` allows for the closing handshake before dropping the connection.
+    /// Maximum time for the `close_async` handshake or for flushing a peer-initiated Close reply.
     pub close_timeout: Duration,
     /// Largest accepted message in bytes. None means no limit.
     pub max_message_size: Option<usize>,
@@ -32,7 +32,7 @@ impl Default for WebSocketOptions {
     }
 }
 
-impl crate::services::configuration::ConfigurationService {
+impl crate::services::configuration::ConfigurationServiceBuilder {
     /// Configures the options shared by WebSocket connections in this application.
     pub fn add_web_sockets(&mut self, configure: impl Fn(&mut WebSocketOptions)) -> &mut Self {
         self.insert(configure)

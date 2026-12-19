@@ -1,5 +1,84 @@
 # Change log
 
+## 0.3.2
+
+### 0.3.2 New
+
+- Sync and async controller actions can omit the return type or declare `-> ()`. The router preserves the response, so [streaming actions](docs/stream_response.md#streamed-response) can finish without returning `results::ok("")`. An untouched response defaults to **204 No Content**.
+- `HyperConfig.max_socket_connections` and `HyperConfig.max_concurrent_requests` limit sockets and active requests across all HTTP and HTTPS listeners. The server closes excess sockets immediately and returns **503 Service Unavailable** for excess requests before middleware runs. [Server limits](docs/hyper_server.md)
+- `HyperConfig.max_http2_requests_per_socket` limits concurrent streams per HTTP/2 connection. `HyperConfig.max_http_requests_per_socket_idle_timeout` limits the TLS handshake and the time a connection can stay idle.
+- Inject `CfgRequire<WebHostConfig>` to read the application name, run ID, bind addresses and HTTP/HTTPS ports. [Configuration guide](docs/appsettings.md)
+- `ASP_RS_ENVIRONMENT`, `ASP_DOT_RUST_ENVIRONMENT`, `builder.with_environment(name)` or the `--environment` (alias `--env`) command-line flag selects `Development`, `Staging` or `Production` case-insensitively. Priority, lowest to highest: `ASP_DOT_RUST_ENVIRONMENT`, `ASP_RS_ENVIRONMENT`, `--env`, `--environment`, then `with_environment`. As in ASP.NET Core, the environment defaults to `Production` when nothing selects it. An invalid value stops startup. Inject `CfgRequire<Environment>` to read the [environment](docs/appsettings.md#environment).
+- `HyperConfig.action_timeout` sets a default deadline for controller actions and `app.map` handlers. `#[action_timeout(seconds)]` overrides it on a controller or action, and `0` disables it. Register `app.use_request_timeout()` to enforce it. At the deadline the request gets **408**, or an active stream is aborted, and `HttpContext.request_aborted` is signalled. [Action timeouts](docs/hyper_server.md#action-timeouts)
+- `HttpContext::get_endpoint()` and `HttpRequest::get_endpoint()` expose the matched endpoint and its metadata. `HttpRequest::route_values()` and `query_values()` expose route and query parameters. [Routing guide](docs/routing.md)
+- `BufferStream` supports [partial reads and replay](docs/model_binding.md#body-buffering-multiple-reads). `request.body.read_exact(n).await` reads across HTTP frames even with buffering disabled. It returns `UnexpectedEof` if the body ends early. To replay bytes, call `request.enable_buffering()` before reading and `request.seek_body(0)` afterward. Body binders still rewind the stream for the action.
+- `builder.configuration.update::<HostBuilder>(|host| ...)` configures [DI validation](docs/dependency_injection.md#scoped-dependencies-in-long-lived-services) through `host.service_provider: ServiceProviderOptions { validate_scopes, validate_on_build }`. Both flags default to `true` in every environment. Inject `CfgRequire<HostBuilder>` to read the applied options. `builder.validate_scopes(bool)` and `ServiceProviderScope::validate_scopes(bool)` override scope validation alone. Child scopes inherit the setting. `scope_validation_enabled()` reports it.
+- `ASP_RS_IP`, `ASP_RS_HTTP_PORT`, `ASP_RS_HTTPS_PORT`, `ASP_RS_TLS_CERT` and `ASP_RS_TLS_KEY`, or the same names with the `ASP_DOT_RUST_` prefix, set the bind address, listener ports and TLS files. The address and port variables and flags accept `;`- or `,`-separated lists, such as `ASP_RS_IP="0.0.0.0;::"`. Each value uses the environment priority, lowest to highest: `ASP_DOT_RUST_*`, `ASP_RS_*`, the command-line flag, then code. [Web application configuration](docs/appsettings.md#web-application-configuration)
+- `builder.environment()` and `app.environment()` return the [environment](docs/appsettings.md#environment). `Environment` provides `is_development()`, `is_staging()` and `is_production()`. `Environment::get::<T>(suffix)` and `Environment::gets::<T>(suffix)` read and parse your own `ASP_RS_{suffix}` or `ASP_DOT_RUST_{suffix}` variable, the second as a `;`- or `,`-separated list.
+
+### 0.3.2 Fix
+
+- Setting `HyperConfig.header_read_timeout` to zero disables the HTTP/1 header timeout. Setting either `http2_keep_alive_interval` or `http2_keep_alive_timeout` to zero disables HTTP/2 keep-alive PINGs. The [connection idle timer](docs/hyper_server.md#connection-and-request-handling) remains independent.
+- Slow uploads now share a [body read timeout](docs/hyper_server.md#upload-timeouts) across all reads of a request, even without timeout middleware. `HyperConfig.request_body_read_timeout` defaults to 30 seconds. Set it to zero to disable the limit. A timeout returns **408** or aborts an active response stream.
+- The `websocket` feature now includes its Base64 dependency. The [echo example](docs/web_sockets.md) builds with `websocket` alone.
+- Listeners wait 100 ms before retrying `accept()` after resource exhaustion, preventing a tight retry loop.
+- The default `appsettings.toml` now resolves relative to the working directory on every platform. The built-in `hyper_server` binding follows the same file.
+- Static file middleware checks decoded paths for filesystem roots, drive prefixes and remaining traversal segments before joining them to the document root.
+- `utils::path::is_path_in_folder` canonicalizes the folder too and resolves `.` and `..` in a path that does not exist yet. It no longer returns `false` for files inside the folder on Windows, or `true` for a missing path that leaves the folder through `..`.
+- A command-line argument that is not valid Unicode no longer panics at startup. `StartupArgsConfiguration` reads it lossily, with U+FFFD for invalid sequences, and logs a warning with its position.
+- CORS middleware no longer returns 403 for a disallowed `Origin`. As in ASP.NET Core, the request continues without CORS headers, so the browser blocks cross-origin reads while same-origin requests that send `Origin` still work. A disallowed preflight gets 204 without CORS headers. Invalid `allowed_headers` or `exposed_headers` entries now panic when the pipeline is built instead of on each request.
+- Request panic reports filter additional Rust runtime and framework frames from backtraces.
+- [Body and form binders](docs/model_binding.md#errors) return HTTP 413 when an upload exceeds the body limit during reading, including chunked uploads. Read timeouts return 408 and other read failures return 400.
+- `FromOptionBody<T>` binds `None` when the JSON or XML body is empty, instead of returning 422. A required `FromBody<T>` field reports it as missing.
+- String action results send `Content-Type: text/plain; charset=utf-8`.
+- An empty `Accept` header accepts any representation, as in ASP.NET Core, instead of returning 406.
+- [TOML reloads](docs/appsettings.md#hot-reload) preserve registration order. Editing a lower-priority file no longer overrides a section supplied by a later file.
+- `MemoryCacheService::get_or_update` runs the factory outside the cache lock, so the factory can access the cache. Concurrent misses can run several factories. An unexpired value inserted in the meantime takes precedence.
+- `MemoryCacheService` no longer panics when an expiration in seconds, such as `u64::MAX`, overflows `Instant`. Such an entry never expires.
+- Before headers are sent, [request panic handling](docs/stream_response.md#rules) clears stale response headers and sets `Cache-Control: no-store` on the 500 response.
+- [WebSocket heartbeats](docs/web_sockets.md) pause while the receive queue is full, preventing false Pong timeouts when a handler reads slowly.
+- A singleton registered with `add_instance` is already constructed, so dependency validation no longer requires its constructor dependencies to be registered.
+
+### 0.3.2 Change
+
+| Old | New | Note |
+| --- | --- | --- |
+| No server-wide socket limit | Up to 65,536 sockets on Unix, based on the soft file descriptor limit. 65,536 elsewhere. | TLS handshakes, idle sockets and upgraded WebSockets count toward the limit. Restart to change it. A value of `0` rejects every connection. |
+| No server-wide request limit | 1,000,000 concurrent requests by default | A request holds its slot until middleware and the response body finish. A WebSocket upgrade releases the request slot. Restart to change the limit. A value of `0` rejects every request. |
+| Hyper supplied the HTTP/2 stream limit | 20 concurrent streams per connection by default | Changes apply to new connections after reload. |
+| No idle connection timeout | 30 seconds by default | Streaming responses keep the connection active. HTTP/2 PINGs do not reset the timer. Set `0` to disable both the idle and TLS handshake timers. |
+| All fields in `[hyper_server]` were required | Omitted fields use `HyperConfig::default()` | An empty section restores all defaults. |
+| `Application::run()` loaded TOML files | `ApplicationBuilder::build()` loads them in registration order | For file-backed entries, `update::<T>()` callbacks run again after each successful load or reload, in registration order. |
+| Full static file responses were buffered regardless of size | Files larger than 64 KiB stream in chunks of up to 64 KiB | [Buffered compression](docs/compression.md#behavior) still applies to eligible full responses up to 64 KiB. |
+| Background services ran independently of the web server | The web server runs as a [hosted service](docs/dependency_injection.md#hosted-services) | A hosted-service panic stops the other services, closes the listeners and aborts their connection tasks. |
+| Controllers received `HttpContextRef` | Controller constructors and derived controllers accept `HttpContext` directly with [asp_dot_rust_macros 0.3.1](asp_dot_rust_macros/changelog.md#031) | `HttpContextRef` remains a deprecated alias. The router transfers exclusive access to the controller and recovers it when the context drops. [Controller injection](docs/dependency_injection.md) |
+
+### 0.3.2 Breaking Change
+
+| Old | New | Note |
+| --- | --- | --- |
+| `--ip`, `--http-port` and `--https-port` added a listener next to addresses and ports set in code | An address or port set in code replaces the matching flag and environment variables | To listen on several addresses or ports, call `with_ip` or `with_http_port` once per value in code. |
+| `HttpContext::abort()` did nothing before the first write | Aborts the request even before headers and signals `HttpContext.request_aborted` | [Request cancellation](docs/middleware.md#request-cancellation) also stops pending pipelines on disconnect or listener shutdown. |
+| `third_party::chrono` and `LogInfo.timestamp: chrono::DateTime<chrono::Utc>` | `third_party::time` and `LogInfo.timestamp: time::UtcDateTime` | Use `unix_timestamp()` for Unix seconds. The console keeps its default UTC output and accepts `time`'s strftime directives plus `%.3f`. [Logging guide](docs/logging.md#configuring-output) |
+| Five-field `HyperConfig` literals | Four additional fields | Supply the new fields or append `..Default::default()`. |
+| Registration on `ConfigurationService` and `load_all_async().await` | Register entries on `builder.configuration` or a standalone `ConfigurationServiceBuilder` and call `build()`. | Read values through `ConfigurationService`. `update` callbacks must be `Send + Sync + 'static`. |
+| `Application.name`, `Application.runner_id` and the builder's public name, IP and port fields | `WebHostConfig.app_name`, `run_id`, `ip`, `http_port` and `https_port` | Configure listeners with the builder's `with_*` methods. |
+| `request.path() -> &str` | `request.path() -> Cow<'_, str>` | The decoded path resolves `.` and `..` segments and preserves encoded slashes such as `%2F`. Use `request.raw_path()` for the original path used by routing. |
+| `Route`, `RouteAttribute` and `route_attr` | `Endpoint`, `EndpointMetadata` and `metadata` | Replace `request.route_attributes()` and `request.route_attribute::<T>(key)` with `request.get_endpoint()` followed by `endpoint.metadata` or `endpoint.metadata.get::<T>(key)`. |
+| `ResolvedRoute.router_info`, `path_params` and `query_params` | `route_info`, `route_values` and `query_values` | Each `DecodableValue<String>` exposes `value` and `is_decoded`. Failed decoding preserves the raw text. |
+| `RequestBody` and `request.buffered_body()` | `BufferStream<Limited<Incoming>>` and `request.body.buffered()` | The buffer contains the bytes cached so far. `body.seek()` now takes `std::io::SeekFrom`. |
+| `request.enable_buffering().await` read the entire body | `request.enable_buffering()` enables caching from the current position | Remove `.await` and handle errors when reading the body. |
+| Body size errors used `BindError::BodyRead` | `BindError::PayloadTooLarge` | Add a case to exhaustive matches on `BindError`. The new variant maps to HTTP 413. |
+| CORS accepted `"*"` with credentials enabled | The middleware rejects that combination when the pipeline is built | [List explicit origins](docs/middleware.md#cors-with-credentials) or disable credentials. |
+| Cloned `HttpContext` handles could directly access the same state | Clones start inactive | Use references in helpers. Call `try_acquire()` before accessing a clone. |
+| Manual `Controller::routing` returned a potentially borrowed result | Return `Result<Option<Box<dyn ActionResult>>, RoutingError>` | Return `Some(result)` for an owned result or `None` after writing it. [Borrowed action results](docs/stream_response.md#complete-response) require an explicit lifetime on a shared receiver's result. |
+| `HttpRequest.keep_alive` | Field removed | Hyper manages connection reuse. |
+| `use_request_timeout()` read `RequestTimeoutConfiguration.timeout_seconds` | `RequestTimeoutConfiguration` is removed. `use_request_timeout()` reads `#[action_timeout(seconds)]`, then `HyperConfig.action_timeout` | Zero now disables the limit. Without `use_request_timeout()`, neither setting has an effect. [Action timeouts](docs/hyper_server.md#action-timeouts) |
+| The root provider created and cached scoped services | With `validate_scopes` enabled, resolving a scoped service from the root panics. This includes `add_instance(value, ServiceType::Scoped)` and lookups from transient or hosted-service constructors. | Resolve scoped services from `create_scope()`. Register a prebuilt scoped instance on the child scope that uses it. Call `validate_scopes(false)` to restore the old behavior. [Scoped dependencies](docs/dependency_injection.md#scoped-dependencies-in-long-lived-services) |
+| `Application::run()` checked the service graph at startup | With `validate_on_build` enabled, `ApplicationBuilder::build()` panics on cycles, missing registrations, unbound traits, missing required configuration and singletons that depend on scoped services | Startup still checks late registrations, controllers and middleware. To defer the graph check to `run()`, set `validate_on_build = false`. `run()` then checks registrations, cycles and configuration but not singleton lifetimes; with `validate_scopes` enabled, a singleton is still checked when first created. |
+| Singletons with a scoped dependency were rejected only at startup | With `validate_scopes` enabled, a singleton is also checked when first created in any scope, even if `validate_on_build` is disabled or it was registered after `build()` | Panics with `Captive dependency: ...` and the full path, including indirect paths through transients, keyed bindings and collections. |
+| Lifetime checks always ran | `validate_scopes(false)` skips the singleton and middleware-constructor checks, including in `check_dependency_cycles()` | Checks for cycles, missing registrations and required configuration still run. |
+
 ## 0.3.1
 
 ### 0.3.1 New

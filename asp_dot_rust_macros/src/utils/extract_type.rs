@@ -8,19 +8,6 @@ pub fn type_name(ty: &Type) -> Option<&Ident> {
     }
 }
 
-/// Returns the exact type, unwrapping references if necessary.
-pub fn get_exact_type(ty: &Type) -> &Type {
-    match ty {
-        Type::Path(_) => {
-            return ty;
-        }
-        Type::Reference(r) => {
-            return get_exact_type(&r.elem);
-        }
-        _ => return ty,
-    }
-}
-
 /// Extract inner type T from a single-generic-arg wrapper like `Serv<T>`,
 /// `CfgOption<T>`, `CfgRequire<T>`, `CfgReload<T>` — matched by ident name only,
 /// so it works regardless of which crate path the wrapper was imported from.

@@ -27,6 +27,13 @@ pub struct WrapperService {
     pub inner: Serv<CounterService>,
 }
 
+/// Depends on `CounterService` only through `WrapperService`.
+#[allow(dead_code)] // Only constructed to trigger the lifetime check.
+#[derive(DependencyInjectableService)]
+pub struct WrapperOwnerService {
+    pub wrapper: Serv<WrapperService>,
+}
+
 /// A service mixing an injected dependency with a field that is
 /// intentionally not injected. `#[di(default)]` marks the opt-in so the
 /// derive builds it with `Default::default()` without emitting the
@@ -241,6 +248,6 @@ impl NotifierMiddleware {
     }
 
     async fn invoke_async(&self, ctx: &mut HttpContext, #[di(key = "email")] _email: Serv<dyn Notifier>, _all: Servs<dyn Notifier>) {
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await.unwrap();
     }
 }

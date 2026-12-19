@@ -11,7 +11,8 @@ impl CacheItem {
     fn new<T: 'static + Send + Sync>(value: T, exp_seconds: Option<u64>) -> Self {
         Self {
             value: Box::new(value),
-            expiration: exp_seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds)),
+            // A lifetime beyond what `Instant` can represent never expires.
+            expiration: exp_seconds.and_then(|seconds| Instant::now().checked_add(Duration::from_secs(seconds))),
         }
     }
 
@@ -68,9 +69,12 @@ impl MemoryCacheService {
         T: 'static + Send + Sync + Clone,
         F: FnOnce() -> T
     {
-        let type_id = std::any::TypeId::of::<T>();
-        let type_map = self._inner.entry(type_id).or_default();
-        let new_item = || CacheItem::new(value_factory(), exp_seconds);
+        if let Some(value) = self.get::<T>(key) {
+            return value;
+        }
+        let value = value_factory();
+        let type_map = self._inner.entry(std::any::TypeId::of::<T>()).or_default();
+        let new_item = || CacheItem::new(value, exp_seconds);
         let entry = match type_map.entry(key.to_string()) {
             Entry::Occupied(mut entry) => {
                 if entry.get().is_expired() {

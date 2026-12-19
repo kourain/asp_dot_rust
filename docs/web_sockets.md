@@ -1,6 +1,11 @@
 # WebSockets
 
-The `websocket` Cargo feature is enabled by default. To disable it in your application, set `asp_dot_rust = { version = "0.3", default-features = false }` in `Cargo.toml`. To enable WebSockets explicitly with default features disabled, add `features = ["websocket"]` to that dependency.
+Only `controller` is enabled by default. Enable `websocket` in `Cargo.toml` to accept WebSockets. The `full` feature also includes it.
+
+```toml
+[dependencies]
+asp_dot_rust = { version = "0.3.2", features = ["websocket"] }
+```
 
 With the feature enabled, Hyper advertises extended CONNECT when it opens an HTTP/2 connection. A request becomes available to `ctx.web_sockets()` only when it reaches the registered WebSocket middleware and passes its handshake and origin checks. Middleware registered earlier can change the headers or end the request before those checks run.
 
@@ -28,7 +33,9 @@ app.map("/ws", async |ctx| {
 });
 ```
 
-Run the [complete echo example](../examples/web_socket_echo.rs) with `cargo run --example web_socket_echo`. The handler awaits the echo loop, which receives complete messages and sends them back with their original text or binary type. The transport reassembles fragmented messages and acknowledges a peer's Close with its status and description. Calling `HttpContext::abort()` or ending the request terminates an active socket.
+From the repository root, run the [complete echo example](../examples/web_socket_echo.rs) with `cargo run --features websocket --example web_socket_echo`. The handler awaits the echo loop, which receives complete messages and sends them back with their original text or binary type. The transport reassembles fragmented messages and acknowledges a peer's Close with its status and description. Calling `HttpContext::abort()` or ending the request terminates an active socket.
+
+A successful upgrade releases the server-wide request slot. The TCP connection still counts toward `max_socket_connections`. An HTTP/2 WebSocket also occupies a stream on its connection. See [server limits](./hyper_server.md).
 
 ## Options
 
@@ -50,7 +57,9 @@ app.use_web_sockets();
 
 - **Origins.** The default list contains `"*"` and allows all origins. To restrict origins, replace the list as shown above. A valid handshake with an unlisted Origin receives HTTP 403. An empty list allows all origins, and clients may omit Origin. Apply authentication and authorization before accepting the socket.
 - **Keep-alive.** By default, the server sends a Ping every two minutes and waits one second for a matching Pong. Setting `keep_alive_timeout` to `None` or zero selects unsolicited Pong frames. A zero interval disables heartbeats. Request timeouts apply until the handshake commits.
+- **Slow readers.** When the receive queue fills, the server waits for the handler to consume a message. The heartbeat timer pauses during that wait because the server cannot read a Pong until space becomes available.
 - **Subprotocols.** Read the client's offers with `ws.requested_protocols()`. Pass the selected token in `WebSocketAcceptContext { sub_protocol: Some("chat"), ..Default::default() }` to `accept_web_socket_with_context_async`. An invalid or unoffered selection returns an error before the response starts. The same context can override the keep-alive interval and timeout per connection.
 - **Size limits.** `max_message_size` (default 64 MiB) and `max_frame_size` (default 16 MiB) limit incoming data, `None` removes the limit. A larger message ends the connection and `receive_async` returns an error.
-- **Closing.** `close_timeout` limits how long `close_async` waits for the closing handshake. It defaults to one second. If the deadline expires, the server drops the connection and returns `Ok(())`.
+- **Client-initiated close.** When the transport reads a Close frame, it replies with the same status and description, then signals `ctx.request_aborted` and starts the [cleanup deadline](./hyper_server.md#client-disconnects). The reply has a `close_timeout` deadline (one second by default). If the reply fails or times out, the handler still gets the signal.
+- **Server-initiated close.** The client's acknowledgement lets `close_async` finish normally. If `close_timeout` expires first, the server drops the connection and `close_async` returns `Ok(())`.
 - **Compression.** WebSocket frames are uncompressed. The HTTP response compression middleware skips the committed handshake.

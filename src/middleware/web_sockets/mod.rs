@@ -2,7 +2,7 @@ mod socket;
 
 use crate::http_context::{HttpContext, HttpRequest, HttpResponse};
 use crate::services::configuration::ConfigurationService;
-use crate::{Application, configuration::WebSocketOptions, dependency_injection::CfgRequire, middleware::MiddlewareNext};
+use crate::{Application, AspResult, configuration::WebSocketOptions, dependency_injection::CfgRequire, middleware::MiddlewareNext};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, Version, header};
 use hyper::upgrade::OnUpgrade;
@@ -43,17 +43,17 @@ impl crate::dependency_injection::DependencyInjectableMiddleware for WebSocketMi
 
 #[async_trait::async_trait]
 impl crate::middleware::Middleware for WebSocketMiddleware {
-    async fn inject_invoke_async(&self, ctx: &mut HttpContext) {
+    async fn inject_invoke_async(&self, ctx: &mut HttpContext) -> AspResult {
         if ctx.get_item::<WebSocketManager>(WEB_SOCKET_MANAGER_CONTEXT_KEY).is_none()
             && let Some(manager) = WebSocketManager::from_request(&mut ctx.request, &self.options)
         {
             if !origin_allowed(&ctx.request.headers, &self.options.allowed_origins) {
                 ctx.response.status_code = StatusCode::FORBIDDEN;
-                return;
+                return Ok(());
             }
             ctx.set_item(WEB_SOCKET_MANAGER_CONTEXT_KEY, manager);
         }
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await
     }
 }
 
@@ -154,10 +154,11 @@ pub struct WebSocketManagerRef<'a> {
 
 impl HttpContext {
     pub fn web_sockets(&mut self) -> WebSocketManagerRef<'_> {
+        let context: &mut crate::http_context::HttpContextValue = self;
         WebSocketManagerRef {
-            manager: self.context_data.get_mut(WEB_SOCKET_MANAGER_CONTEXT_KEY).and_then(|item| item.downcast_mut()),
-            headers: &self.request.headers,
-            response: &mut self.response,
+            manager: context.context_data.get_mut(WEB_SOCKET_MANAGER_CONTEXT_KEY).and_then(|item| item.downcast_mut()),
+            headers: &context.request.headers,
+            response: &mut context.response,
         }
     }
 }
@@ -205,8 +206,13 @@ impl WebSocketManager {
         let config = WebSocketConfig::default().max_message_size(options.max_message_size).max_frame_size(options.max_frame_size);
         let PendingUpgrade { on_upgrade, accept_key } = pending.take().ok_or_else(|| io::Error::other("WebSocket upgrade already consumed"))?;
         Self::commit_handshake(response, protocol, accept_key)?;
-        let transport = on_upgrade.await.map_err(io::Error::other)?;
-        let (socket, abort_handle) = WebSocket::new(transport, keep_alive, config, options.close_timeout).await;
+        let transport = on_upgrade.await.map_err(|error| {
+            response.abort_token.cancel();
+            io::Error::other(error)
+        })?;
+        // An upgraded socket is bounded by the socket and stream limits, not by the request limit.
+        let disconnected = response.lifetime.finish_upgrade()?;
+        let (socket, abort_handle) = WebSocket::new(transport, keep_alive, config, options.close_timeout, disconnected).await;
         *active_socket = Some(abort_handle);
         Ok(socket)
     }

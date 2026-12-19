@@ -10,16 +10,25 @@ used by `axum` and `hyper`'s own examples. `add_controllers()` invokes the regis
 | ------- | ---- | ------- |
 | Route collector | `RoutingServiceBuilder` | Each `ApplicationBuilder` has its own router. The process-wide `inventory` contains controller registration callbacks. |
 | Compiled router | `RoutingService` | Registered as a singleton by `ApplicationBuilder::build()`. `Application::run()` stores the router prepared by `RoutingServiceBuilder` before initializing middleware. Read-only after startup. |
-| Resolution result | `ResolvedRoute` | Carries the matched `RoutingResult`, extracted `path_params`, and parsed `query_params` for one request. Reachable at `http_context.request.routing_info`. |
+| Resolution result | `ResolvedRoute` | `http_context.request.routing_info` contains the match outcome in `route_info`, path parameters in `route_values` and query parameters in `query_values`. |
 | Match outcome | `RoutingResult` | `Found(info)`, `NotFound`, or `MethodNotAllowed(allowed_methods)`. |
 
 ## Declaring routes on a controller
 
+When upgrading to `asp_dot_rust` 0.3.2, check that `Cargo.lock` selects [`asp_dot_rust_macros` 0.3.1](../asp_dot_rust_macros/changelog.md#031) or a compatible newer release. If it still selects 0.3.0, run `cargo update -p asp_dot_rust_macros` before switching constructors to `HttpContext`.
+
+Controller constructors receive an owned `HttpContext` handle. Existing
+constructors can still use the deprecated `HttpContextRef` alias. When passing
+the context to a helper, borrow it as `&HttpContext` for reads or
+`&mut HttpContext` for mutation. The controller holds exclusive access until
+its context drops. Middleware then regains access, including when a timeout
+cancels the action or a panic unwinds the controller. See [controller ownership](./dependency_injection.md#injecting-into-a-controller).
+
 ```rust
 use asp_dot_rust::{
     api_controller,
-    controller::{ActionResult, get, post, results, route},
-    http_context::HttpContextRef,
+    controller::{ActionResult, FromRoute, get, post, results, route},
+    http_context::HttpContext,
     macros::{controller_inject, controller_route},
     third_party::async_trait,
 };
@@ -31,7 +40,7 @@ api_controller!(pub HomeController {
 #[controller_route("home")] // root prefix; omit the argument (`#[controller_route]`) for no prefix
 #[controller_inject]
 impl HomeController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { temp: Default::default(), http_context }
     }
 
@@ -41,9 +50,8 @@ impl HomeController {
     }
 
     #[get("/{id}")] // -> GET /home/{id}, a dynamic path parameter
-    pub async fn show(&mut self) -> impl ActionResult {
-        let id = self.http_context.request.routing_info.path_params.get("id").and_then(|value| value.as_deref().ok()).unwrap_or_default();
-        results::ok(format!("home #{id}"))
+    pub async fn show(&mut self, id: FromRoute<String>) -> impl ActionResult {
+        results::ok(format!("home #{}", *id))
     }
 
     #[post("/update")] // -> POST /home/update
@@ -64,13 +72,42 @@ impl HomeController {
   `#[controller_route("home")]` + `#[get("index")]` produce the same route.
 - Path parameters use `matchit`'s `{name}` syntax (e.g. `/{id}`,
   `/{category}/{id}`). They are resolved per-request and exposed as
-  `http_context.request.routing_info.path_params: HashMap<String, Result<String, String>>`.
+  `http_context.request.routing_info.route_values: HashMap<String, DecodableValue<String>>`.
   The values are percent-decoded after the route matched (an encoded `%2F` does not
-  split a segment). A value that is not valid UTF-8 after decoding is stored as `Err(raw)`.
+  split a segment). A value that is not valid UTF-8 after decoding is stored with its raw text and `is_decoded = false`.
 - An action may declare several route attributes, including different paths for the same HTTP method. Registering the same controller twice or repeating a path and method panics during registration.
 - To conditionally register an action, put `#[cfg(...)]` and the route attribute directly on the method. A route attribute inside `#[cfg_attr(...)]` produces a compile error.
 - A WebSocket controller action can use `#[route(["GET", "CONNECT"], "/ws")]` to handle both HTTP/1.1 Upgrade and HTTP/2 extended CONNECT. [WebSockets](web_sockets.md)
 - A route attribute can be written by name (`#[get("/")]`) or with the full path of this crate (`#[asp_dot_rust::controller::get("/")]`). A name alone is always taken as the macro of this crate, so a `get` imported from another crate (`use other::get;`) is also taken as a route here. To use a macro of another crate with the same name, write its full path (`#[other::get("/")]`), a path that does not start at this crate is left to the other crate.
+
+## Action cancellation
+
+Declare an `asp_dot_rust::http_context::CancellationToken` parameter to receive a clone of the current `HttpContext.request_aborted` token. The controller macro supplies it directly, alongside any route or body parameters.
+
+```rust
+#[get("/report/{id}")]
+async fn report(&mut self, id: FromRoute<u32>, token: CancellationToken) {
+    let report = self.reports.generate(*id, token).await;
+    self.http_context.response.status_code = http::StatusCode::OK;
+    self.http_context.response.body = report;
+}
+```
+
+ASP.RS signals the token when the client disconnects. The action can continue for [up to 15 seconds by default](./hyper_server.md#client-disconnects), even without a token parameter. Pass the token to services or separately spawned tasks that need to observe [request cancellation](./middleware.md#request-cancellation).
+
+## Request paths
+
+For `/v1/./old/../A%20B%2FC?x=1`, the request exposes three separate values.
+
+| Method | Result |
+| --- | --- |
+| `request.raw_path()` | `/v1/./old/../A%20B%2FC` |
+| `request.path()` | `/v1/A B%2FC` |
+| `request.query_string()` | `x=1` |
+
+Routing and CORS method lookups use the raw path with trailing slashes trimmed. `path()` returns a `Cow<'_, str>`. It decodes valid UTF-8 escapes, preserves `%2F` and `%2f` and resolves `.` and `..` segments on absolute paths, including encoded dots. For `OPTIONS *`, `raw_path()` returns `"*"` and `path()` returns `""`.
+
+After matching `/files/{name}` against `/files/A%2FB`, `request.route_values()["name"].value` is `"A/B"`. Check `is_decoded` before using a value manually, or use a [typed binder](./model_binding.md). `request.query_values()` exposes the parsed query parameters.
 
 ## Mapping a handler directly
 
@@ -78,6 +115,7 @@ After `build()`, call `app.map` to register an async handler for every HTTP meth
 
 ```rust
 app.map("/health", async |ctx| {
+    ctx.response.status_code = asp_dot_rust::third_party::http::StatusCode::OK;
     ctx.response.body = b"ok".to_vec();
 });
 ```
@@ -91,6 +129,8 @@ Use `#[query("/search")]` or `#[route(["QUERY"], "/search")]` to register the `h
 Generated OpenAPI 3.2 documents describe QUERY with the `query` field on the Path Item Object. [OpenAPI 3.2 Path Item Object](https://spec.openapis.org/oas/v3.2.1.html#path-item-object)
 
 ## Action results
+
+For actions that write their own [buffered or streamed response](stream_response.md), omit the return type or use `-> ()`. This works for both sync and async actions. The router leaves the status, headers and body intact. An empty action such as `pub fn index(&self) {}` sends **204 No Content** by default.
 
 The status helpers in `asp_dot_rust::controller::results` return a `RouteResult<T>`. For example, `ok(model)` returns 200 and `created(model)` returns 201. Adding a `Location` with `.with_location(path)` returns `Result<RouteResult<T>, InvalidHeaderValue>`. Handle the header validation result before returning the action result.
 
@@ -126,6 +166,22 @@ Migrate a former `Ok(bytes)` call to `ok(Raw(bytes))` to preserve the response b
 
 If the response has yet to start, the router applies the status from `status_code()` and the headers from `write_header` first. In `write_body_async(&self, request_headers: &HeaderMap, response: &mut HttpResponse)`, fill `response.body` to buffer bytes or call `response.write_async(chunk).await?` to stream each chunk.
 
+An action can also return `asp_dot_rust::AspResult<impl ActionResult>` or `AspResult<Box<dyn ActionResult>>` to use `?`. The router writes the action result on `Ok`. An `Err(AspError)` propagates through middleware. The HTTP listener logs the error and writes its attached response if the response has yet to start. The default is HTTP 500 with an empty error header map and the body `Internal Server Error`. If the response has already started, the listener aborts the stream. An action returning `AspResult<()>` sends 204 No Content on success if it has yet to start the response.
+
+A service can attach the status, headers and body to expose to the client. Its caller can pass the error along with `?`.
+
+```rust
+use asp_dot_rust::{AspError, AspResult, HttpErrorResponse, third_party::http::{HeaderValue, StatusCode, header}};
+
+fn reject_reservation() -> AspResult {
+    let body = br#"{"error":"queue_full"}"#.to_vec();
+    let mut response = HttpErrorResponse::new(StatusCode::TOO_MANY_REQUESTS, body);
+    response.headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response.headers.insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
+    Err(AspError::new("reservation queue at capacity").with_response(response))
+}
+```
+
 ```rust
 use asp_dot_rust::controller::{ActionResult, results};
 
@@ -148,7 +204,7 @@ at match time. Insertion into `matchit` fails in `add_controller_route`, so `add
 ## Query string
 
 `RoutingService::resolve` parses the request URI's query string into
-`http_context.request.routing_info.query_params: HashMap<String, Result<String, String>>`:
+`http_context.request.routing_info.query_values: HashMap<String, DecodableValue<String>>`:
 
 - Keys and values are decoded as form data: `%XX` is decoded and `+` is a space
   (`%2B` is a plus).
@@ -157,7 +213,7 @@ at match time. Insertion into `matchit` fails in `add_controller_route`, so `add
 - Duplicate keys: the last occurrence wins, whether it is valid or not, so
   `?id=1&id=2` gives `"2"`. The earlier values are discarded without an error.
 - Empty pairs (`a=1&&b=2`) and pairs with an empty key (`=v`) are skipped.
-- Invalid UTF-8 values retain the encoded text as `Err(raw)` for binder errors (HTTP 422).
+- Invalid UTF-8 values retain the encoded text in `value` with `is_decoded = false` for binder errors (HTTP 422).
   A key with invalid UTF-8 cannot match a
   parameter name and is dropped.
 
@@ -178,7 +234,7 @@ failure cases instead of collapsing them into one:
   registered route, but not with this HTTP method. `auto_route` replies
   `405 Method Not Allowed` and lists the explicitly registered methods in
   the `Allow` header. HEAD appears only when the path has a registered HEAD action.
-- `RoutingResult::Found(Arc<Route>)` — the path and method both
+- `RoutingResult::Found(Arc<Endpoint>)` — the path and method both
   matched. The router invokes the controller action or mapped handler.
 
 `RoutingService::get_allowed_methods(path)` returns an `Option<HashSet<http::Method>>`.
@@ -199,6 +255,8 @@ The CORS middleware uses this result to build `Access-Control-Allow-Methods`.
 #[attr(rate_limit = 100, zone = "files")] // below #[controller_route]: the default of every route of the controller
 #[controller_inject]
 impl FilesController {
+    fn new(http_context: HttpContext) -> Self { Self { http_context } }
+
     #[get("/list")]               // rate_limit = 100 (i32), zone = "files"
     pub async fn list(&self) -> impl ActionResult { results::ok("list") }
 
@@ -211,10 +269,41 @@ impl FilesController {
 - Several `#[attr]` can be put on an impl or an action. A key can be set once on each of them, a second time is a compile error.
 - An attribute on an action replaces the attribute with the same key of the impl, the value can be of another type. It applies to every route of the action.
 - `#[attr]` on the impl has to be below `#[controller_route]`; above it, it is a compile error.
-- Read them in an action or a middleware: `request.route_attribute::<u8>("rate_limit")`, `request.route_attributes()` (`None` when the request resolved to no route) or `route.attributes()` on a resolved `Route`.
+- Use `request.get_endpoint()` or `http_context.get_endpoint()` to access the matched route. Both return `None` for an unmatched request. Read a value with `endpoint.metadata.get::<u8>("rate_limit")`.
 - `get::<T>` returns `None` when the key is missing or the value was stored as another type: a number is never converted (`5` is not found as a `u8`).
 - `#[max_body_size(..)]` is a built-in attribute macro: `#[name(value)]` is `#[attr(name = value)]` with the value typed as the macro declares, and it needs no import of `attr`. They are all declared in `for_each_attr_alias!` in `asp_dot_rust_macros/src/controller/extra_attribute.rs`: a new one is one more entry there (`name: type`, with its doc comment) and nothing else. If you want it in `asp_dot_rust::controller`, add its name to the `pub use` of `src/controller/mod.rs`.
 - The key `max_body_size` is the request body limit of the route, see below.
+
+## Action timeout per route
+
+Use `#[action_timeout(seconds)]` to set the [action deadline](./hyper_server.md#action-timeouts) for every route on an action. The deadline requires `app.use_request_timeout()`. An action overrides its controller's setting. A controller with no setting inherits `HyperConfig::action_timeout`, which defaults to `0` (disabled).
+
+```rust
+use asp_dot_rust::{api_controller, controller::{action_timeout, get}, http_context::HttpContext, macros::controller};
+
+api_controller!(ReportsController {});
+
+#[controller("reports")]
+#[action_timeout(30)]
+impl ReportsController {
+    fn new(http_context: HttpContext) -> Self { Self { http_context } }
+
+    #[get("/summary")]
+    #[action_timeout(5)]
+    async fn summary(&self) { /* up to 5 seconds */ }
+
+    #[get("/list")]
+    async fn list(&self) { /* inherits 30 seconds */ }
+
+    #[get("/export")]
+    #[action_timeout(0)]
+    async fn export(&self) { /* no action deadline */ }
+}
+```
+
+`#[action_timeout(5)]` stores the same metadata as `#[attr(action_timeout = 5u64)]`. Read it with `endpoint.metadata.get::<u64>("action_timeout")`. A missing key or a value of another type falls back to the server setting.
+
+The [disconnect timeout](./hyper_server.md#client-disconnects) still applies when the action deadline is disabled.
 
 ## Request body limit per route
 
@@ -225,6 +314,8 @@ impl FilesController {
 #[max_body_size(1024 * 1024)]                     // default of the controller
 #[controller_inject]
 impl FilesController {
+    fn new(http_context: HttpContext) -> Self { Self { http_context } }
+
     #[post("/note")]
     pub async fn note(&mut self) -> impl ActionResult { results::ok("note") } // 1 MiB
 
@@ -235,13 +326,13 @@ impl FilesController {
 ```
 
 - `#[max_body_size(5)]` reads `5` as a `usize`. For the long form, use `#[attr(max_body_size = 5usize)]`. Both the long form and `ActionRoute::with_attribute` preserve the value's type. If the value has another type, the listener uses `HyperConfig::max_request_body_size`.
-- The listener selects the effective limit before constructing `HttpRequest` and passes it to the body stream. On a matched route, `request.route_attribute::<usize>("max_body_size")` exposes an explicit override. The effective limit is not stored as a public request field.
-- A declared `Content-Length` over the limit is refused with 413, the body is not read.
-- `http_context.request.body` is a `RequestBody` (`Stream(Limited<Incoming>)` or `Buffered`). Reading more than the limit from the stream fails with `LengthLimitError`. Call `enable_buffering` then `seek_body(0)` to read the body more than once (see `docs/model_binding.md`).
+- The listener selects the effective limit before constructing `HttpRequest` and passes it to the body stream. On a matched route, `endpoint.metadata.get::<usize>("max_body_size")` exposes an explicit override. The effective limit is not stored as a public request field.
+- The listener rejects a declared `Content-Length` over the limit with HTTP 413 before middleware runs. If a [body binder](./model_binding.md#errors) detects the excess while reading a chunked upload, it also returns 413.
+- When reading `request.body` directly, handle the read error yourself. The underlying error is `http_body_util::LengthLimitError`. With [buffering](./model_binding.md#body-buffering-multiple-reads) enabled, follow `Error::source()` to inspect it.
 - An unknown path or method uses the default limit.
 
 ## Known limitations
 
 - No route groups/areas beyond a single controller-level prefix.
 
-Model binding (`FromRoute` / `FromQuery` / `FromBody` / …) is documented in `docs/model_binding.md`.
+See [model binding](./model_binding.md) for `FromRoute`, `FromQuery` and `FromBody`.

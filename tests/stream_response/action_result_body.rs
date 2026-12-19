@@ -4,7 +4,7 @@ use asp_dot_rust::{
         ActionResult, FromRoute, get,
         results::{Json, Raw, Xml, not_found, ok},
     },
-    http_context::HttpContextRef,
+    http_context::HttpContext,
     macros::{controller_inject, controller_route},
 };
 use serde::Serialize;
@@ -24,7 +24,7 @@ api_controller!(BodyController {
 #[controller_route("/body")]
 #[controller_inject]
 impl BodyController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self {
             http_context,
             text: "A & B".into(),
@@ -72,7 +72,7 @@ async fn one_status_helper_supports_negotiation_and_explicit_formats() {
 
     for (path, accept) in [("/body/plain", "application/json"), ("/body/owned", "application/xml")] {
         let (head, body) = conn.get(path, &[("Accept", accept)]).await;
-        assert_eq!(head.header("content-type"), Some("text/plain"));
+        assert_eq!(head.header("content-type"), Some("text/plain; charset=utf-8"));
         assert_eq!(body, b"A & B");
     }
     for (path, accept, content_type, expected) in [

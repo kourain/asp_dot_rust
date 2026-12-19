@@ -18,6 +18,7 @@ async fn building_an_application_does_not_log_a_replace_configuration_warning() 
 
 /// `with_https_port` loads the certificate and key eagerly, so a missing file
 /// must fail at startup instead of on the first HTTPS request.
+#[cfg(feature = "https")]
 #[test]
 #[should_panic(expected = "Failed to load TLS certificate/key for HTTPS")]
 fn registering_an_https_port_with_missing_tls_files_panics_at_startup() {
@@ -27,6 +28,7 @@ fn registering_an_https_port_with_missing_tls_files_panics_at_startup() {
 }
 
 /// Registering the same port for HTTP and HTTPS is rejected.
+#[cfg(feature = "https")]
 #[test]
 #[should_panic(expected = "is already in use by HTTP")]
 fn registering_the_same_port_for_http_and_https_panics() {

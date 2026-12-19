@@ -3,7 +3,7 @@ use asp_dot_rust::controller::route;
 use asp_dot_rust::{
     api_controller,
     controller::{ActionResult, get, post, put, results},
-    http_context::{HttpContextRef, HttpHeaderExt},
+    http_context::{HttpContext, HttpHeaderExt},
     logging::LOGGER,
     macros::{controller_inject, controller_route},
 };
@@ -15,7 +15,7 @@ api_controller!(pub HomeController {
 #[controller_route]
 #[controller_inject]
 impl HomeController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self {
             temp: Default::default(),
             http_context,

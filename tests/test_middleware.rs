@@ -2,7 +2,7 @@
 use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     controller::{ActionResult, get, results},
-    http_context::{HttpContext, HttpContextRef},
+    http_context::HttpContext,
     logging::LOGGER,
     macros::{controller_inject, controller_route},
     middleware::{Middleware, MiddlewareNext},
@@ -21,7 +21,7 @@ fn event(text: &str) {
 
 asp_dot_rust::middleware!(pub Outer, |ctx, next| {
     event("outer.before");
-    next.next_async(ctx).await;
+    next.next_async(ctx).await.unwrap();
     event("outer.after");
 });
 
@@ -33,14 +33,14 @@ asp_dot_rust::middleware!(pub Guard, |ctx, next| {
         return;
     }
     event("guard.pass");
-    next.next_async(ctx).await;
+    next.next_async(ctx).await.unwrap();
 });
 
 // shape Split with an async part
 asp_dot_rust::middleware!(pub Slow, |ctx, next| {
     tokio::time::sleep(Duration::from_millis(1)).await;
     event("slow.before");
-    next.next_async(ctx).await;
+    next.next_async(ctx).await.unwrap();
     tokio::time::sleep(Duration::from_millis(1)).await;
     event("slow.after");
 });
@@ -49,14 +49,14 @@ asp_dot_rust::middleware!(pub Slow, |ctx, next| {
 asp_dot_rust::middleware!(pub Wrapper, |ctx, next| {
     event("wrapper.before");
     let future = next.next_async(ctx);
-    future.await;
+    future.await.unwrap();
     event("wrapper.after");
 });
 
 // shape Split where a local is shared, becomes a wrapper
 asp_dot_rust::middleware!(pub Shared, |ctx, next| {
     let started = std::time::Instant::now();
-    next.next_async(ctx).await;
+    next.next_async(ctx).await.unwrap();
     event(if started.elapsed().as_secs() < 5 { "shared.fast" } else { "shared.slow" });
 });
 
@@ -64,7 +64,7 @@ api_controller!(pub HookController {});
 #[controller_route]
 #[controller_inject]
 impl HookController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
     #[get("/ok")]
@@ -89,10 +89,10 @@ fn request(port: u16, path: &str) -> String {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn draft_runs_in_order_and_stop() {
+async fn middleware_runs_in_order_and_stop() {
     LOGGER::disable();
     let port = 18935;
-    let mut builder = ApplicationBuilder::new("draft");
+    let mut builder = ApplicationBuilder::new("middleware");
     builder.with_loopback_ip().with_http_port(port);
     builder.add_controllers();
     let mut app = builder.build();

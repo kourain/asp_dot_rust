@@ -6,7 +6,7 @@ use std::time::Duration;
 use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     controller::{ActionResult, attr, get, post, results},
-    http_context::HttpContextRef,
+    http_context::HttpContext,
     logging::LOGGER,
     macros::{controller_inject, controller_route},
 };
@@ -16,12 +16,12 @@ use tokio::{
 };
 
 /// Reads every key the tests use, as every type they are stored as, and lists the ones that match: `name=value`.
-fn probe(http_context: &HttpContextRef) -> String {
-    let request = &http_context.request;
+fn probe(http_context: &HttpContext) -> String {
+    let metadata = &http_context.get_endpoint().unwrap().metadata;
     let mut found = Vec::new();
     macro_rules! read {
         ($type:ty, $key:literal, $name:literal) => {
-            if let Some(value) = request.route_attribute::<$type>($key) {
+            if let Some(value) = metadata.get::<$type>($key) {
                 found.push(format!("{}={:?}", $name, value));
             }
         };
@@ -45,7 +45,7 @@ api_controller!(pub AttrController {});
 #[attr(zone = "impl_zone", limit = 100, ratio = 0.5, flag = true)]
 #[controller_inject]
 impl AttrController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 
@@ -95,13 +95,13 @@ mod plain {
     #[controller_route("plain")]
     #[controller_inject]
     impl PlainController {
-        fn new(http_context: HttpContextRef) -> Self {
+        fn new(http_context: HttpContext) -> Self {
             Self { http_context }
         }
 
         #[get("/none")]
         pub async fn none(&self) -> impl ActionResult {
-            let attributes = self.http_context.request.route_attributes().expect("the request resolved to a route");
+            let attributes = &self.http_context.get_endpoint().expect("the request resolved to a route").metadata;
             results::ok(format!("{} {}", attributes.len(), attributes.is_empty()))
         }
 

@@ -1,22 +1,22 @@
 use std::{any::Any, collections::HashMap, sync::Arc};
 
-use crate::http_context::HttpContext;
 #[cfg(feature = "controller")]
-use crate::{controller::Controller, http_context::HttpContextRef};
+use crate::controller::Controller;
+use crate::http_context::HttpContext;
 
 #[cfg(feature = "controller")]
-pub(crate) type ControllerActivator = fn(HttpContextRef) -> std::pin::Pin<Box<dyn Future<Output = Box<dyn Controller>> + Send>>;
+pub(crate) type ControllerActivator = fn(HttpContext) -> std::pin::Pin<Box<dyn Future<Output = Box<dyn Controller>> + Send>>;
 pub type RouteAttributeMap = HashMap<&'static str, Box<dyn Any + Send + Sync + 'static>>;
 
 type EndpointHandler = dyn for<'a> Fn(&'a mut HttpContext) -> futures::future::BoxFuture<'a, ()> + Send + Sync;
 
-pub(crate) enum RouteActivator {
+pub(crate) enum EndpointActivator {
     ApplicationRoute(Box<EndpointHandler>),
     #[cfg(feature = "controller")]
     Controller(ControllerActivator),
 }
 
-impl std::fmt::Debug for RouteActivator {
+impl std::fmt::Debug for EndpointActivator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             Self::ApplicationRoute(_) => "ApplicationRoute",
@@ -28,26 +28,26 @@ impl std::fmt::Debug for RouteActivator {
 
 pub(crate) enum RouteType {
     #[cfg(feature = "controller")]
-    ByMethod(HashMap<http::Method, Arc<Route>>),
-    Any(Arc<Route>),
+    ControllerEndpoint(HashMap<http::Method, Arc<Endpoint>>),
+    MappedEnpoint(Arc<Endpoint>),
 }
 #[derive(Debug)]
-pub struct Route {
+pub struct Endpoint {
     pub controller_name: &'static str,
     pub controller_type_name: &'static str,
     pub action_name: &'static str,
-    pub route_attr: RouteAttribute,
-    pub(crate) activator: RouteActivator,
+    pub metadata: EndpointMetadata,
+    pub(crate) activator: EndpointActivator,
 }
-impl Route {
-    /// The attributes of the route, set with `#[attr(key = value)]` and `#[max_body_size(bytes)]`.
-    pub fn attributes(&self) -> &RouteAttribute {
-        &self.route_attr
+impl Endpoint {
+    /// Route metadata from `#[attr(key = value)]`
+    pub fn attributes(&self) -> &EndpointMetadata {
+        &self.metadata
     }
 }
 #[derive(Debug)]
-pub struct RouteAttribute(RouteAttributeMap);
-impl RouteAttribute {
+pub struct EndpointMetadata(RouteAttributeMap);
+impl EndpointMetadata {
     pub(crate) fn new(val: RouteAttributeMap) -> Self {
         Self(val)
     }

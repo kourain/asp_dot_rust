@@ -11,6 +11,21 @@ impl ServiceProviderScope {
         Validator::new(self, None).registered_services();
     }
 
+    pub(crate) fn validate_registered_services(&self, configuration: &ConfigurationService) {
+        Validator::new(self, Some(configuration)).registered_services();
+    }
+
+    /// Panics if the singleton at `id` reaches a scoped service through its constructor graph.
+    /// Runs before the singleton is first created while scope validation is enabled.
+    #[track_caller]
+    pub(crate) fn check_singleton_lifetime(&self, id: usize) {
+        let mut validator = Validator::new(self, None);
+        validator.validate_and_check_for_scoped_service(id);
+        if let Visit::Done { next_on_scoped_path: Some(child) } = validator.visits[id] {
+            validator.captive_dependency(self.registrations[id].concrete_name, child);
+        }
+    }
+
     pub(crate) fn validate_startup_dependencies(
         &self,
         configuration: &ConfigurationService,
@@ -18,8 +33,8 @@ impl ServiceProviderScope {
         middleware: impl Iterator<Item = (&'static str, super::Dependency)>,
     ) {
         let mut validator = Validator::new(self, Some(configuration));
-        // Validate the service graph once and remember which services reach a scoped registration.
-        validator.registered_services();
+        // Recheck registrations and cycles for late additions. Singleton lifetimes were checked at build.
+        validator.visit_registered_services();
 
         // Controllers resolve dependencies per request, so scoped services are valid here.
         // Only the controller's direct requirements still need checking.
@@ -32,7 +47,9 @@ impl ServiceProviderScope {
 
             // The pipeline reuses this middleware across requests. A constructor dependency
             // that holds a scoped service, even indirectly, would outlive its request scope.
-            if let Some(child) = validator.dependencies(name, &dependencies.constructor, true) {
+            if let Some(child) = validator.dependencies(name, &dependencies.constructor, true)
+                && self.scope_validation_enabled()
+            {
                 validator.captive_dependency(name, child);
             }
         }
@@ -64,11 +81,18 @@ impl<'a> Validator<'a> {
         }
     }
 
-    fn registered_services(&mut self) {
+    fn visit_registered_services(&mut self) {
         for id in 0..self.scope.registrations.len() {
             self.validate_and_check_for_scoped_service(id);
         }
+    }
+
+    fn registered_services(&mut self) {
+        self.visit_registered_services();
         // Check lifetimes after every component has passed cycle detection.
+        if !self.scope.scope_validation_enabled() {
+            return;
+        }
         for (id, registration) in self.scope.registrations.iter().enumerate() {
             if registration.service_type == ServiceType::Singleton
                 && let Visit::Done { next_on_scoped_path: Some(child) } = self.visits[id]
@@ -103,11 +127,7 @@ impl<'a> Validator<'a> {
             Visit::Unvisited => {}
         }
         self.visits[id] = Visit::Visiting;
-        let next_on_scoped_path = if registration.instance.initialized() && !scoped {
-            None
-        } else {
-            self.dependencies(registration.concrete_name, &(registration.dependencies)().constructor, true)
-        };
+        let next_on_scoped_path = self.dependencies(registration.concrete_name, &(registration.dependencies)().constructor, true);
         self.visits[id] = Visit::Done { next_on_scoped_path };
         scoped || next_on_scoped_path.is_some()
     }

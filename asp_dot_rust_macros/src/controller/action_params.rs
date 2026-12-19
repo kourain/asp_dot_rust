@@ -9,6 +9,7 @@ use crate::utils::find_crate::asp_dot_rust_crate_path;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BinderKind {
+    CancellationToken,
     FromRoute,
     /// `FromQuery<T>`, also `FromOptionQuery<T>` which is `FromQuery<Option<T>>`.
     FromQuery,
@@ -32,6 +33,7 @@ pub struct ActionParam {
 
 fn binder_kind(ty: &Type) -> Option<BinderKind> {
     match type_name(ty)?.to_string().as_str() {
+        "CancellationToken" => Some(BinderKind::CancellationToken),
         "FromRoute" => Some(BinderKind::FromRoute),
         "FromQuery" | "FromOptionQuery" => Some(BinderKind::FromQuery),
         "FromBody" | "FromOptionBody" => Some(BinderKind::FromBody),
@@ -64,7 +66,7 @@ pub fn parse_action_params(inputs: &mut syn::punctuated::Punctuated<FnArg, syn::
                     return Err(create_compiler_error(
                         ty,
                         format!(
-                            "action parameter `{}` on `{}` must be FromRoute<T>, FromQuery<T>, FromOptionQuery<T>, FromBody<T>, FromOptionBody<T>, FromForm<T>, FromOptionForm<T>, Body<T> or Form<T>",
+                            "action parameter `{}` on `{}` must be CancellationToken, FromRoute<T>, FromQuery<T>, FromOptionQuery<T>, FromBody<T>, FromOptionBody<T>, FromForm<T>, FromOptionForm<T>, Body<T> or Form<T>",
                             name, method_name
                         ),
                     ));
@@ -84,7 +86,7 @@ pub fn parse_action_params(inputs: &mut syn::punctuated::Punctuated<FnArg, syn::
                 }
                 let mut validation = None;
                 for attr in attrs.iter().filter(|attr| attr_named(attr, "validate")) {
-                    if matches!(kind, BinderKind::Body | BinderKind::Form) {
+                    if matches!(kind, BinderKind::Body | BinderKind::Form | BinderKind::CancellationToken) {
                         return Err(create_compiler_error(attr, "#[validate(...)] requires a route, query, form or body field binder"));
                     }
                     if validation.is_some() {
@@ -94,7 +96,7 @@ pub fn parse_action_params(inputs: &mut syn::punctuated::Punctuated<FnArg, syn::
                 }
                 let mut bind = None;
                 for attr in attrs.iter().filter(|attr| attr_named(attr, "bind")) {
-                    if matches!(kind, BinderKind::Body | BinderKind::Form) {
+                    if matches!(kind, BinderKind::Body | BinderKind::Form | BinderKind::CancellationToken) {
                         return Err(create_compiler_error(attr, "#[bind(...)] requires a route, query, form or body field binder"));
                     }
                     if bind.is_some() {
@@ -134,6 +136,7 @@ pub fn generate_bind_code(params: &[ActionParam]) -> (TokenStream2, Vec<TokenStr
             None => (quote!(#name), quote_spanned!(span=> bind), TokenStream2::new()),
         };
         let bind_expr = match param.kind {
+            BinderKind::CancellationToken => quote_spanned! { span=> self.http_context.request_aborted.clone() },
             BinderKind::FromRoute | BinderKind::FromQuery => {
                 quote_spanned! { span=> <#wrapper>::#call(#name_lit, &self.http_context #default_arg)? }
             }

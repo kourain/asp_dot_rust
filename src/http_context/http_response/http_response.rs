@@ -4,7 +4,8 @@ use hyper::body::Bytes;
 use std::io;
 use tokio::sync::oneshot;
 
-use crate::http_context::HttpHeaderExt;
+use crate::http_context::{CancellationToken, HttpHeaderExt};
+use crate::http_listener::hyper::RequestLifetime;
 
 /// Chunk size (64KB) used to write a complete body into the stream.
 const BODY_CHUNK_SIZE: usize = 64 * 1024;
@@ -35,6 +36,8 @@ pub struct HttpResponse {
     pub headers: HeaderMap<HeaderValue>,
     pub body: Vec<u8>,
     pub written_phase: WritenPhase,
+    pub(crate) abort_token: CancellationToken,
+    pub(crate) lifetime: RequestLifetime,
     is_head_request: bool,
     /// Waits for the head, it is `None` once the head is sent.
     head_tx: Option<oneshot::Sender<ResponseHead>>,
@@ -44,8 +47,6 @@ pub struct HttpResponse {
     body_tx: Option<Sender<Bytes, io::Error>>,
     /// The status that was really sent, `status_code` can still be changed after the head is sent.
     committed_status: Option<StatusCode>,
-    #[cfg(feature = "websocket")]
-    upgrade_committed: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 fn closed_error() -> io::Error {
@@ -58,8 +59,56 @@ fn status_forbids_body(status: StatusCode) -> bool {
 }
 
 impl HttpResponse {
+    /// A shared action can inspect the current response while its result
+    /// writes through the original transport. The router restores it on drop.
+    #[cfg(feature = "controller")]
+    pub(crate) fn take_writer(&mut self) -> Self {
+        let view = Self {
+            status_code: self.status_code,
+            headers: self.headers.clone(),
+            body: self.body.clone(),
+            written_phase: self.written_phase,
+            abort_token: self.abort_token.clone(),
+            lifetime: self.lifetime.clone(),
+            is_head_request: self.is_head_request,
+            head_tx: None,
+            pending_body: None,
+            body_tx: None,
+            committed_status: self.committed_status,
+        };
+        std::mem::replace(self, view)
+    }
+
+    pub(crate) fn reset_error(&mut self, status: StatusCode) {
+        use http::header;
+        self.status_code = status;
+        self.body = status.canonical_reason().unwrap_or_default().as_bytes().to_vec();
+        for name in [
+            header::CONTENT_ENCODING,
+            header::CONTENT_LENGTH,
+            header::CONTENT_RANGE,
+            header::CONTENT_DISPOSITION,
+            header::CONTENT_LANGUAGE,
+            header::CONTENT_LOCATION,
+            header::ETAG,
+            header::LAST_MODIFIED,
+            header::ACCEPT_RANGES,
+            header::TRANSFER_ENCODING,
+            header::TRAILER,
+            header::LOCATION,
+            header::EXPIRES,
+        ] {
+            self.headers.remove(name);
+        }
+        for name in ["content-digest", "repr-digest", "digest", "content-md5"] {
+            self.headers.remove(name);
+        }
+        self.headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+        self.headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+
     /// Creates the response and the receiver of its head, the receiver gets the head when the first byte is written or the response ends.
-    pub(crate) fn new_streaming(method: &http::Method) -> (Self, oneshot::Receiver<ResponseHead>) {
+    pub(crate) fn new_streaming(method: &http::Method, abort_token: CancellationToken, lifetime: RequestLifetime) -> (Self, oneshot::Receiver<ResponseHead>) {
         let mut headers = HeaderMap::new();
         headers.insert("server", "ASP.RS".parse().unwrap());
         let (head_tx, head_rx) = oneshot::channel();
@@ -69,13 +118,13 @@ impl HttpResponse {
             headers,
             body: Vec::new(),
             written_phase: WritenPhase::None,
+            abort_token,
+            lifetime,
             is_head_request: *method == http::Method::HEAD,
             head_tx: Some(head_tx),
             pending_body: Some(body_rx),
             body_tx: Some(body_tx),
             committed_status: None,
-            #[cfg(feature = "websocket")]
-            upgrade_committed: None,
         };
         (response, head_rx)
     }
@@ -115,6 +164,9 @@ impl HttpResponse {
 
     /// Sends the status and headers, `content_length` (when known) replaces the Content-Length header.
     fn commit(&mut self, content_length: Option<usize>) -> io::Result<()> {
+        if self.abort_token.is_cancelled() {
+            return Err(closed_error());
+        }
         if self.has_started() {
             return Ok(());
         }
@@ -166,18 +218,14 @@ impl HttpResponse {
     }
 
     #[cfg(feature = "websocket")]
-    pub(crate) fn track_upgrade(&mut self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
-        self.upgrade_committed.get_or_insert_with(Default::default).clone()
-    }
-
-    #[cfg(feature = "websocket")]
     /// Commits a protocol switch. All further bytes belong to the upgraded transport.
     pub(crate) fn commit_upgrade(&mut self) -> io::Result<()> {
         self.body.clear();
         self.headers.remove(http::header::CONTENT_LENGTH);
         self.headers.remove(http::header::TRANSFER_ENCODING);
         self.commit(None)?;
-        self.track_upgrade().store(true, std::sync::atomic::Ordering::Release);
+        // Hyper hands the connection to the upgraded transport, which now owns cancellation.
+        self.lifetime.upgrade();
         self.body_tx = None;
         self.written_phase = WritenPhase::END;
         Ok(())
@@ -245,8 +293,8 @@ impl HttpResponse {
     }
 
     /// Ends the stream with an error, the client sees a broken response instead of a complete one. Use `HttpContext::abort`.
-    /// Does nothing when the head is not sent yet, set the status and body instead.
     pub(crate) fn abort(&mut self) {
+        self.abort_token.cancel();
         if !self.has_started() {
             return;
         }

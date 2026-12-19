@@ -8,13 +8,14 @@ Register a middleware type with `app.use_middleware::<LogMiddleware>()`. The pip
 
 ### Register an inline handler
 
-Call `Use` on the application after `build()`. Code after `next(ctx).await` runs when the inner middleware returns. To end a request early, set the response and return before calling `next`.
+Call `Use` on the application after `build()`. Use `next(ctx).await?` to pass an error to the caller. To end a request early, set the response and return before calling `next`.
 
 ```rust
-app.Use(async |ctx, next| {
+app.Use(async |ctx, next| -> asp_dot_rust::AspResult {
     let started = std::time::Instant::now();
-    next(ctx).await;
+    next(ctx).await?;
     asp_dot_rust::logging::LOGGER::debug(format!("Request took {:?}", started.elapsed()));
+    Ok(())
 });
 ```
 
@@ -24,7 +25,7 @@ app.Use(async |ctx, next| {
 use asp_dot_rust::{
     http_context::HttpContext,
     macros::{DependencyInjectableMiddleware, middleware},
-    middleware::MiddlewareNext,
+    AspResult, middleware::MiddlewareNext,
 };
 
 #[derive(DependencyInjectableMiddleware)]
@@ -33,10 +34,8 @@ pub struct LogMiddleware {
 }
 #[middleware]
 impl LogMiddleware {
-    pub async fn invoke_async(&self, http_context: &mut HttpContext) {
-        // before the handler
-        self.next.next_async(http_context).await;
-        // after the handler
+    pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
+        self.next.next_async(http_context).await
     }
 }
 ```
@@ -44,7 +43,7 @@ impl LogMiddleware {
 ### Inject constructor parameters with `fn new`
 
 ```rust
-use asp_dot_rust::{http_context::HttpContext, macros::middleware, middleware::MiddlewareNext};
+use asp_dot_rust::{AspResult, http_context::HttpContext, macros::middleware, middleware::MiddlewareNext};
 
 pub struct LogMiddleware {
     next: MiddlewareNext,
@@ -54,13 +53,25 @@ impl LogMiddleware {
     pub fn new(next: MiddlewareNext) -> Self {
         Self { next }
     }
-    pub async fn invoke_async(&self, http_context: &mut HttpContext) {
-        // before the handler
-        self.next.next_async(http_context).await;
-        // after the handler
+    pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
+        self.next.next_async(http_context).await
     }
 }
 ```
+
+## Request cancellation
+
+Like [ASP.NET Core's HttpContext.RequestAborted](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/use-http-context#requestaborted), `ctx.request_aborted` signals a client disconnect during an active request or a server abort. Clone the token before passing it to a long-running operation. Its type is `asp_dot_rust::http_context::CancellationToken`, re-exported from Tokio.
+
+When the server detects a disconnect it signals the token immediately. The handler and middleware can continue asynchronous work for up to [`disconnect_timeout`](./hyper_server.md#client-disconnects) seconds (15 by default). They can await `ctx.request_aborted.cancelled()` to start cleanup. A handler that ignores the token can also finish within this period.
+
+Sending the full response leaves the handler running. If the connection closes, the same deadline applies after HEAD, 304, fixed-length responses and `complete_async()`. Resetting one HTTP/2 stream only signals the affected request. After a [WebSocket upgrade](./web_sockets.md), the transport signals the token on a connection error or after replying to a client-initiated Close frame.
+
+Call `ctx.abort()` to cancel the original token and terminate the request. Return immediately afterward. ASP.RS drops the pending pipeline when Tokio next polls it. Synchronous code runs until it yields or returns. Separately spawned tasks can listen with `token.cancelled().await`.
+
+Before headers are sent, `ctx.abort()` closes the HTTP/1 connection or resets the affected HTTP/2 stream. After headers are sent, it aborts the active response or WebSocket. Stopping the listener cancels its outstanding pipelines. To send an ordinary HTTP error response, set the status and body and return without calling `next`.
+
+Middleware can assign `ctx.request_aborted = ctx.request_aborted.child_token();` to give downstream operations a separate cancellation scope. The child inherits disconnects and aborts. Cancelling only the child leaves the HTTP pipeline running. See [request cancellation](./hyper_server.md#request-cancellation) for when the listener stops the pipeline after cancellation of the original token.
 
 ## Dependency injection
 
@@ -74,6 +85,8 @@ impl LogMiddleware {
 
 `DependencyInjectableMiddleware::inject` takes ownership of `MiddlewareNext` and passes it directly to the constructor or stores it in the derived field.
 
+`invoke_async` can return `()` or a result whose error converts into `AspError`. The `Middleware` trait declares `inject_invoke_async` with return type `Result<(), AspError>`. The framework logs errors that reach the HTTP listener and returns HTTP 500 or aborts a response whose headers have already been sent.
+
 ## Built-in middleware
 
 Register middleware on the `Application` returned by `build()`. The first one registered is the outermost. The router runs at the end of the chain.
@@ -81,19 +94,42 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | Method on `Application` | Behavior | Configuration at pipeline startup |
 | --- | --- | --- |
 | `use_compression()` | Compresses eligible buffered responses after the inner middleware returns. | Optional `CompressionConfiguration`. [Compression](./compression.md) |
-| `use_web_sockets()` | Lets mapped endpoints, middleware and controllers accept HTTP/1.1 and HTTP/2 WebSockets. | Pass options directly with `use_web_sockets_with_options(options)`, or configure defaults with `builder.configuration.add_web_sockets(\|options\| { ... })`. [Echo endpoint example](./web_sockets.md) |
-| `use_cors()` | Applies the origin policy and answers allowed preflight requests. | Register `CorsConfiguration`. An empty entry uses its default. |
+| `use_web_sockets()` | Lets mapped endpoints, middleware and controllers accept HTTP/1.1 and HTTP/2 WebSockets. | Enable `websocket`. Pass options directly with `use_web_sockets_with_options(options)`, or configure defaults with `builder.configuration.add_web_sockets(\|options\| { ... })`. [Echo endpoint example](./web_sockets.md) |
+| `use_cors()` | Adds CORS headers for allowed origins and answers preflight requests with 204. A disallowed origin gets no CORS headers, and the request continues. | Register `CorsConfiguration`. An empty entry uses its default. [CORS with credentials](#cors-with-credentials) |
 | `use_rate_limit()` | Counts requests per client socket IP and returns 429 when the limit is exceeded. | Requires a populated `RateLimitConfiguration`. |
-| `use_request_timeout()` | Limits the time spent in the inner pipeline. On timeout it returns 408 or aborts a response that has already started. | Requires a populated `RequestTimeoutConfiguration`. |
-| `use_static_files()` | GET buffers the whole file and returns 200, including when the request contains a `Range` header. HEAD returns the file headers with an empty body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
-| `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. | No configuration required. |
-| `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Requires a populated `JwtAuthConfiguration`. |
-| `use_swagger()` | Serves the UI and generated API document. | Uses the routing service. [Swagger endpoints](./swagger.md#endpoints) |
+| `use_request_timeout()` | Applies the [action timeout](./hyper_server.md#action-timeouts) to the middleware registered after it and the endpoint. On timeout it returns 408 or aborts a response that has already started. | Set `HyperConfig.action_timeout` or `#[action_timeout(seconds)]`. Zero disables the limit. |
+| `use_static_files()` | GET serves a full file or one byte range. HEAD returns the full file headers without a body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
+| `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. | Enable `basic_auth`. |
+| `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Enable `jwt_auth` and supply `JwtAuthConfiguration`. |
+| `use_swagger()` | Serves the UI and generated API document. | Call `builder.add_swagger_gen()` before `build()` to register `OpenApiService`. [Swagger endpoints](./swagger.md#endpoints) |
+
+### CORS with credentials
+
+The default policy allows any origin and disables credentials. For credentialed requests, list each allowed origin explicitly. The middleware panics during pipeline construction if `allow_credentials` is true and `allowed_origins` contains `"*"`.
+
+```rust
+use asp_dot_rust::{ApplicationBuilder, configuration::CorsConfiguration};
+
+let mut builder = ApplicationBuilder::new("Api");
+builder.configuration.insert::<CorsConfiguration>(|cors| {
+    cors.allow_origin("https://app.example.com").allow_credentials();
+});
+let mut app = builder.build();
+app.use_cors();
+```
+
+`allow_origin()` replaces the default wildcard with the first explicit origin. Call it again for each additional origin. Calling `allow_any_origin()` restores the wildcard and disables credentials.
+
+### Static file ranges
+
+A full GET returns 200. Files up to 64 KiB are buffered for response compression. Larger files stream in chunks of up to 64 KiB and bypass buffered compression. A satisfiable single byte range such as `Range: bytes=0-99` streams a 206 response with `Content-Range`. A range starting beyond the file returns 416. Malformed ranges, multiple ranges and requests with `If-Range` fall back to a full GET.
+
+The middleware checks the [decoded path](./routing.md#request-paths) and serves only regular files whose canonical path is inside the configured directory. Unmatched requests continue down the pipeline.
 
 ## Limits
 
 - A middleware is a singleton, take request scoped services in the parameters of `invoke_async`, not in `new`.
 - Middlewares are created when the application runs, after all services are registered.
 - Call `app.use_factory(|next| ...)` to construct middleware once when the pipeline is built.
-- The macro `middleware!(pub Name, |ctx, next| { next.next_async(ctx).await; })` defines a middleware with only the field `next`.
+- The macro `middleware!(pub Name, |ctx, next| -> AspResult { next.next_async(ctx).await })` defines a middleware with only the field `next`.
 - Per request trace logging of each middleware was removed from the pipeline.

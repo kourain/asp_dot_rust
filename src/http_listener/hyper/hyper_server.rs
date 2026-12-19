@@ -1,18 +1,25 @@
+use super::{ServerLimits, connection::ClientSocket};
 use crate::{
     logging::LOGGER,
     middleware::MiddlewareNext,
     services::{configuration::ConfigurationService, routing::RoutingService, service_provider::ServiceProviderScope},
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
+use tokio::task::JoinSet;
+use tokio_util::sync::CancellationToken;
+
+/// Pause after a failed accept, so an exhausted resource does not spin the loop.
+const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
 pub(crate) async fn serve_listeners<S, F>(
     listeners: Vec<TcpListener>,
     scheme: &str,
     app_service_provider: Arc<ServiceProviderScope>,
     middleware_pipeline: MiddlewareNext,
-    prepare_stream: impl Fn(TcpStream) -> F + Sync,
+    limits: &ServerLimits,
+    prepare_stream: impl Fn(ClientSocket) -> F + Sync,
 ) -> std::io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
@@ -25,37 +32,62 @@ where
     };
     #[cfg(panic = "unwind")]
     super::super::handle_error::HandleError::install_request_panic_hook();
+    // Streaming pipelines and upgraded sockets can outlive Hyper's connection future.
+    let shutdown = CancellationToken::new();
+    let _cancel_on_drop = shutdown.clone().drop_guard();
     futures::future::try_join_all(listeners.into_iter().map(|listener| {
         let prepare_stream = &prepare_stream;
+        let shutdown = &shutdown;
         let app_service_provider = app_service_provider.clone();
         let middleware_pipeline = middleware_pipeline.clone();
         let routing_service = routing_service.clone();
         let hypercfg = hypercfg.clone();
         async move {
+            // Dropping the listener future aborts its connections, so a stopped host closes them.
+            let mut connections = JoinSet::new();
             loop {
-                match listener.accept().await {
-                    Ok((stream, _)) => {
-                        let (client_addr, local_addr) = match (stream.peer_addr(), stream.local_addr()) {
-                            (Ok(c), Ok(l)) => (c, l),
-                            (Err(e), _) | (_, Err(e)) => {
-                                LOGGER::warn(format!("Failed to read socket address, dropping connection: {}", e));
-                                continue;
-                            }
+                let accepted = tokio::select! {
+                    accepted = listener.accept() => accepted,
+                    completed = connections.join_next(), if !connections.is_empty() => {
+                        if let Some(Err(error)) = completed {
+                            LOGGER::error(format!("{scheme} connection task failed: {error}"));
+                        }
+                        continue;
+                    }
+                };
+                match accepted {
+                    Ok((stream, client_addr)) => {
+                        let Ok(local_addr) = stream.local_addr() else {
+                            LOGGER::warn("Failed to read local socket address, dropping connection");
+                            continue;
                         };
+                        let Some(stream) = ClientSocket::try_open(stream, &limits.socket_slots) else {
+                            continue;
+                        };
+                        let hypercfg = hypercfg.capture().unwrap_or_default();
                         let app_service_provider = app_service_provider.clone();
                         let middleware_pipeline = middleware_pipeline.clone();
                         let routing_service = routing_service.clone();
-                        let hypercfg = hypercfg.capture().unwrap_or_default();
+                        let request_slots = limits.request_slots.clone();
+                        let shutdown = shutdown.clone();
                         let stream = prepare_stream(stream);
-                        tokio::spawn(async move {
-                            let stream = match stream.await {
+                        connections.spawn(async move {
+                            let timeout = Duration::from_secs(hypercfg.max_http_requests_per_socket_idle_timeout);
+                            let prepared = if timeout.is_zero() {
+                                stream.await
+                            } else {
+                                tokio::time::timeout(timeout, stream).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+                            };
+                            let stream = match prepared {
                                 Ok(stream) => stream,
                                 Err(error) => {
                                     LOGGER::warn(format!("TLS handshake failed with {client_addr}: {error}"));
                                     return;
                                 }
                             };
-                            if let Err(e) = super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg).await {
+                            if let Err(e) =
+                                super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots, shutdown).await
+                            {
                                 LOGGER::error(format!("Error occurred: {}", e));
                             }
                         });
@@ -67,6 +99,7 @@ where
                             }
                             _ => {
                                 LOGGER::error(format!("Failed to accept {scheme} connection: {error}"));
+                                tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
                             }
                         }
                         continue;

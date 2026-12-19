@@ -1,23 +1,23 @@
-use crate::{services::routing::ResolvedRoute, utils::ReadOnlyInternal};
+use crate::{AspResult, services::routing::{DecodableValue, ResolvedRoute}, utils::ReadOnlyInternal};
 use http::{HeaderMap, Uri};
 use hyper::body::Incoming;
 use std::sync::Arc;
 use ulid::Ulid;
 
-use super::request_body::RequestBody;
+use crate::utils::BufferStream;
+use http_body_util::Limited;
 
 pub struct HttpRequest {
     pub connection_id: Arc<Ulid>,
     pub request_id: ReadOnlyInternal<Ulid>,
     pub http_version: http::Version,
-    pub keep_alive: bool,
     pub method: http::Method,
     pub uri: Uri,
     pub extensions: http::Extensions,
     pub headers: HeaderMap<http::HeaderValue>,
-    /// Request body: live stream or in-memory buffer after `enable_buffering`.
-    /// Reading more than `max_body_size` bytes from the stream fails with `LengthLimitError`.
-    pub body: RequestBody,
+    /// Live request body. [`enable_buffering`](Self::enable_buffering) caches subsequent reads for replay.
+    /// Reading more than `max_body_size` bytes returns an error with `LengthLimitError` in its source chain.
+    pub body: BufferStream<Limited<Incoming>>,
     pub client_socket_addr: std::net::SocketAddr,
     pub local_socket_addr: std::net::SocketAddr,
     pub routing_info: ResolvedRoute,
@@ -27,7 +27,7 @@ impl HttpRequest {
     /// Move the `http::Request<Incoming>` into `HttpRequest`, extracting the necessary fields.
     pub fn from_http(
         http: http::Request<Incoming>,
-        routing_info: ResolvedRoute,
+        route: ResolvedRoute,
         max_body_size: usize,
         client_socket_addr: std::net::SocketAddr,
         local_socket_addr: std::net::SocketAddr,
@@ -40,51 +40,57 @@ impl HttpRequest {
             method: part.method,
             uri: part.uri,
             http_version: part.version,
-            body: RequestBody::from_incoming(body, max_body_size),
+            body: BufferStream::new(Limited::new(body, max_body_size)),
             extensions: part.extensions,
             headers: part.headers,
-            keep_alive: true,
             client_socket_addr,
             local_socket_addr,
-            routing_info,
+            routing_info: route,
         }
     }
 
-    /// Load the entire body into memory so it can be re-read (ASP.NET `Request.EnableBuffering`).
+    /// Cache the body in memory as it is read so it can be re-read (ASP.NET `Request.EnableBuffering`).
     ///
-    /// After this succeeds, [`seek_body`](Self::seek_body)`(0)` resets the read position.
-    pub async fn enable_buffering(&mut self) -> Result<(), String> {
-        self.body.enable_buffering().await.map_err(|e| e.to_string())
+    /// Call [`seek_body`](Self::seek_body) with `0` to replay from the point where caching began.
+    pub fn enable_buffering(&mut self) {
+        self.body.enable_buffering();
     }
 
     /// Set the body read position (only after buffering). Use `0` to read again from the start.
-    pub fn seek_body(&mut self, pos: usize) -> Result<(), String> {
-        self.body.seek(pos).map_err(|e| e.to_string())
+    pub fn seek_body(&mut self, pos: usize) -> AspResult {
+        self.body.seek(std::io::SeekFrom::Start(pos as u64))?;
+        Ok(())
     }
 
-    /// Buffered body bytes when buffering is active; ignores the current seek position.
-    pub fn buffered_body(&self) -> Option<&[u8]> {
-        self.body.as_buffered_slice()
-    }
-
-    /// The attributes of the route this request resolved to, `None` when it resolved to no route (not found, method not allowed).
-    pub fn route_attributes(&self) -> Option<&crate::services::routing::RouteAttribute> {
-        match &self.routing_info.router_info {
-            crate::services::routing::RoutingResult::Found(route) => Some(&route.route_attr),
+    /// The matched endpoint
+    pub fn get_endpoint(&self) -> Option<&crate::services::routing::Endpoint> {
+        match &self.routing_info.route_info {
+            crate::services::routing::RoutingResult::Found(route) => Some(route),
             _ => None,
         }
     }
 
-    /// The value of the route attribute `key` when it was stored as exactly the type `T`, see `RouteAttribute::get`.
-    pub fn route_attribute<T: Send + Sync + Clone + 'static>(&self, key: &str) -> Option<T> {
-        self.route_attributes().and_then(|attributes| attributes.get(key))
+    /// Returns the URI path used for route matching, excluding the query string.
+    pub fn raw_path(&self) -> &str {
+        self.uri.path()
     }
 
-    pub fn path(&self) -> &str {
-        self.uri.path()
+    /// Decodes valid UTF-8 escapes and resolves dot segments in absolute paths.
+    /// Encoded slashes remain escaped, so `/a/../b%20c%2Fd` becomes `/b c%2Fd`.
+    /// The asterisk request target maps to an empty string.
+    pub fn path(&self) -> std::borrow::Cow<'_, str> {
+        super::path::decoded_path(self.raw_path())
     }
 
     pub fn query_string(&self) -> &str {
         self.uri.query().unwrap_or("")
+    }
+
+    pub fn route_values(&self) -> &std::collections::HashMap<String, DecodableValue<String>> {
+        &self.routing_info.route_values
+    }
+
+    pub fn query_values(&self) -> &std::collections::HashMap<String, DecodableValue<String>> {
+        &self.routing_info.query_values
     }
 }

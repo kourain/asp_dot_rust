@@ -5,7 +5,7 @@ use std::sync::{Arc, Barrier};
 use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     controller::{ActionResult, get, results},
-    http_context::HttpContextRef,
+    http_context::HttpContext,
     logging::LOGGER,
     macros::{controller_inject, controller_route},
 };
@@ -15,7 +15,7 @@ api_controller!(pub ParallelController {});
 #[controller_route]
 #[controller_inject]
 impl ParallelController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 

@@ -17,6 +17,27 @@ async fn expired_cache_entries_miss_before_cleanup_and_can_be_refreshed() {
 }
 
 #[tokio::test]
+async fn unrepresentable_expiration_never_expires() {
+    let cache = MemoryCacheService::default();
+    cache.set("set", 1_u32, Some(u64::MAX));
+    assert_eq!(cache.get::<u32>("set"), Some(1));
+    assert_eq!(cache.get_or_update("sync", || 2_u32, Some(u64::MAX)), 2);
+    assert_eq!(cache.get_or_update_async("async", async || 3_u32, Some(u64::MAX)).await, Some(3));
+    cache.release_expired_cache();
+    assert_eq!((cache.get::<u32>("set"), cache.get::<u32>("sync"), cache.get::<u32>("async")), (Some(1), Some(2), Some(3)));
+}
+
+#[test]
+fn sync_factory_can_update_the_same_key() {
+    let cache = MemoryCacheService::default();
+    let result = cache.get_or_update("value", || {
+        cache.set("value", 7_u32, None);
+        5_u32
+    }, None);
+    assert_eq!(result, 7);
+}
+
+#[tokio::test]
 async fn expired_write_during_async_factory_does_not_replace_its_result() {
     let cache = MemoryCacheService::default();
     let result = cache

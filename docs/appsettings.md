@@ -1,6 +1,77 @@
 # App Settings (TOML Configuration)
 
-`ConfigurationService` stores typed configuration entries. Bind a top-level TOML key to a Rust type to load its value from a file, or use `insert()` for a value supplied entirely by application code.
+`ApplicationBuilder::configuration` is a `ConfigurationServiceBuilder`. Use it to register TOML files, bind sections and insert typed values. Building the application transfers those entries to the `ConfigurationService` singleton, where services can read them and observe reloads.
+
+## Web application configuration
+
+`ApplicationBuilder::new()` registers `WebHostConfig` in `builder.configuration`. It holds the application name, run UUID, bind addresses and HTTP/HTTPS ports. The IP and port methods update this entry through `builder.configuration.update::<WebHostConfig>(...)`. After `build()`, inject `CfgRequire<WebHostConfig>` to read the effective settings, including the default bind address and port.
+
+With no explicit addresses or ports, the server listens on `127.0.0.1:8080`. Call `builder.with_ip(...)` or `builder.with_http_port(...)` before `build()` to change the listener. An HTTPS-only configuration does not add a default HTTP port. See [server limits and TLS](./hyper_server.md) and [command-line arguments](./command_line_args.md).
+
+`build()` also reads the listener settings from the command line and from environment variables. Each setting has the same priority as the [environment](#environment), highest first: code, the command-line flag, `ASP_RS_*`, then `ASP_DOT_RUST_*`. An address or port set in code replaces the command-line flag and the variables rather than adding to them.
+
+| Setting | Code | Flag | Variables |
+| ------- | ---- | ---- | --------- |
+| Bind address | `with_ip`, `with_loopback_ip`, `with_any_ip` | `--ip` | `ASP_RS_IP`, `ASP_DOT_RUST_IP` |
+| HTTP port | `with_http_port` | `--http-port` | `ASP_RS_HTTP_PORT`, `ASP_DOT_RUST_HTTP_PORT` |
+| HTTPS port | `with_https_port` | `--https-port` | `ASP_RS_HTTPS_PORT`, `ASP_DOT_RUST_HTTPS_PORT` |
+| TLS certificate | `with_https_port` | `--tls-cert` | `ASP_RS_TLS_CERT`, `ASP_DOT_RUST_TLS_CERT` |
+| TLS private key | `with_https_port` | `--tls-key` | `ASP_RS_TLS_KEY`, `ASP_DOT_RUST_TLS_KEY` |
+
+Without a call to `with_https_port`, the HTTPS port, certificate and key are resolved one by one. For example, `ASP_RS_TLS_CERT` and `ASP_RS_TLS_KEY` can supply the files while `--https-port 8443` supplies the port. The HTTPS settings require the `https` or `full` feature. An invalid address or port in a variable panics during `build()`. An HTTPS port without a certificate or key logs a warning and skips that listener.
+
+The address and port flags and variables accept several values separated by `;` or `,`. Spaces and empty entries are ignored. The server listens on every combination of address and port, and all HTTPS ports share one certificate.
+
+```bash
+ASP_RS_IP="0.0.0.0;::" ASP_RS_HTTP_PORT="8080,8081" my_app
+my_app --ip "127.0.0.1;::1" --http-port 8080
+```
+
+In a variable, an invalid entry or a list with no entries panics during `build()`. An invalid `--http-port` or `--https-port` list is ignored as a whole, as a single invalid port was before, so the variables apply. An invalid `--ip` entry panics.
+
+## Environment
+
+`ApplicationBuilder::new()` reads the `ASP_RS_ENVIRONMENT` and `ASP_DOT_RUST_ENVIRONMENT` variables once. When both are set, `ASP_RS_ENVIRONMENT` wins. As in ASP.NET Core, the default is `Production` when neither is set, so a server that forgets the variable never runs in Development mode. Valid values are `Development`, `Staging` and `Production`. Parsing ignores case and surrounding whitespace. An empty, unknown or non-Unicode value causes a panic during builder creation.
+
+For local development, set the variable before starting the process. For example, in a POSIX shell, run `ASP_RS_ENVIRONMENT=Development cargo run`. In PowerShell, set `$env:ASP_RS_ENVIRONMENT = "Development"` before running `cargo run`.
+
+Five sources select the environment, highest priority first:
+
+1. `builder.with_environment(name)` in code. It parses the name the same way and panics on an invalid one. When it is set, the command-line flags are not read.
+2. The `--environment <name>` command-line flag, once the process arguments are loaded with [`with_args()`](./command_line_args.md).
+3. The `--env <name>` command-line flag.
+4. `ASP_RS_ENVIRONMENT`.
+5. `ASP_DOT_RUST_ENVIRONMENT`.
+
+With none of them set, the environment is `Production`. For example, `cargo run -- --environment Development` overrides the variables, and `with_environment("Staging")` in code overrides both.
+
+Use `builder.environment().is_development()` before building and `app.environment().is_development()` afterward. Both support `is_staging()` and `is_production()` too. The host enables [DI scope and build validation](./dependency_injection.md#scoped-dependencies-in-long-lived-services) by default in every environment.
+
+`builder.environment()` already includes the command-line flag. Read it there rather than from `builder.configuration.get::<Environment>()`, which gets the flag only during `build()`. After `build()`, inject `CfgRequire<Environment>` into a service. To load a separate file for a specific environment, register it explicitly.
+
+```rust
+use asp_dot_rust::{ApplicationBuilder, configuration::Environment};
+
+let mut builder = ApplicationBuilder::new("MyApp");
+if builder.environment() == Environment::Production {
+    builder.configuration.add_toml_file("appsettings.Production.toml", true);
+}
+```
+
+### Reading your own variables
+
+`Environment::get::<T>(suffix)` reads `ASP_RS_{suffix}`, falling back to `ASP_DOT_RUST_{suffix}`, trims it and parses it as `T`. It returns `None` when neither is set. `Environment::gets::<T>(suffix)` parses a list separated by `;` or `,` and returns an empty `Vec` when neither is set. Both panic on a value that does not parse, and `gets` also panics on a variable that is set but has no entries. The framework reads its own settings the same way.
+
+```rust
+use asp_dot_rust::configuration::Environment;
+
+// ASP_RS_WORKER_COUNT=8
+let workers: usize = Environment::get("WORKER_COUNT").unwrap_or(4);
+// ASP_RS_ALLOWED_HOSTS="example.com; api.example.com"
+let hosts: Vec<String> = Environment::gets("ALLOWED_HOSTS");
+```
+
+`Environment` is a static configuration entry. TOML reloads leave it unchanged. The built-in `hyper_server` binding reads only the default `appsettings.toml` unless you [change its file policy](./hyper_server.md#configure-the-listener).
 
 ## Core concepts
 
@@ -10,8 +81,8 @@
 | Entry | `configure::<T>(key)` | Binds the top-level value at `key` to `T`. The entry has no value until a file loads it. |
 | Entry with a policy | `configure_entry::<T>(key, allow_file)` | Same as `configure`, `allow_file` tells which files may update the entry. |
 | Static entry | `insert::<T>(\|cfg\| ...)` | Builds `T` from `T::default()` and the closure, no file changes it. |
-| Load | `load_all_async()` | Reads registered files and applies eligible entries. `Application::run` calls it before it builds the middleware pipeline and opens a port. |
-| Get | `get::<T>() -> CfgReload<T>` | The only way to get a configuration, see below. |
+| Load | `build()` | `ApplicationBuilder::build()` loads files synchronously in registration order. `Application::run()` later builds the middleware pipeline and starts the listeners. |
+| Get | `get::<T>() -> CfgReload<T>` | Returns a handle to the registered entry. |
 
 ## Loading a TOML file and binding a section
 
@@ -40,14 +111,14 @@ builder
     .configure::<RateLimitConfiguration>("rate_limit")
     .configure::<JwtAuthConfiguration>("jwt");
 
-// `Application::run` does this before it opens a port, call it yourself to read a value earlier
-builder.configuration.load_all_async().await;
+let app = builder.build();
+let configuration = app.service_provider.get_service::<asp_dot_rust::services::configuration::ConfigurationService>().await;
 
-let rate_limit = builder.configuration.get::<RateLimitConfiguration>().capture().unwrap();
+let rate_limit = configuration.get::<RateLimitConfiguration>().capture().unwrap();
 assert_eq!(rate_limit.max_requests, 100);
 ```
 
-`ApplicationBuilder::new()` registers the literal path `.\appsettings.toml` for watching. On Windows this resolves relative to the working directory. On other platforms, pass a native path such as `"appsettings.toml"` explicitly. Adding the same resolved path again updates its watch flag. File and entry registration can happen in either order before `load_all_async()`.
+`ApplicationBuilder::new()` registers `appsettings.toml` in the working directory for watching, on every platform. Adding the same resolved path again updates its watch flag. File and entry registration can happen in either order before `build()`.
 
 Any type that implements `serde::de::DeserializeOwned + Send + Sync + 'static` can be bound.
 
@@ -90,42 +161,42 @@ impl RateLimiterService {
 // let max = self.live.capture().unwrap().max_requests;
 ```
 
-`Application::run` loads the configuration files before building the middleware pipeline. `CfgOption<T>` captures the entry's current value when injected. If the section loads later, `CfgReload<T>` picks up the value on the next capture.
+`ApplicationBuilder::build()` loads the configuration files before returning the application. `CfgOption<T>` captures the entry's current value when injected. If the section loads later, `CfgReload<T>` picks up the value on the next capture.
 
 ## Hot reload
 
-Every `add_toml_file(path, true)` file is watched by `ConfigurationWatcherBackgroundService`, which `ApplicationBuilder::build()` adds to the application. When a file changes it is read again and every entry that is allowed to follow it is updated.
+`ConfigurationWatcherBackgroundService` watches files registered with `add_toml_file(path, true)`. It reads only the changed files in each batch, in registration order.
+
+**The last registered file that successfully supplied a section takes priority.** This applies at startup and on reload. For example, if you register `base.toml` followed by `local.toml` and both supply `[mail]`, changing `base.toml` alone leaves the local mail settings in place. If `local.toml` later loses that section or contains an invalid value, the service keeps the last valid local settings and their priority.
 
 - The folder of each file is watched, so a file replaced by an editor (write a temp file, then rename) or created later is still seen. Events are collected for 2 seconds before the reload.
-- A file added with `watch_file_change = false` is read by `load_all_async()` only.
+- A file added with `watch_file_change = false` is read by `build()` only.
 - `configure_entry::<T>(key, policy)` controls which files can supply the value. `AllowedAll` accepts every registered file, `AllowedFileNames(vec!["appsettings.toml"])` matches a path suffix, `AllowedFullPaths(Vec<PathBuf>)` matches exact paths, and `AllowedRegexPattern(regex)` tests the full path.
-- `NotAllowed` permits matching keys from files during the **first** `load_all_async()` call. It skips subsequent manual loads and watcher updates for that entry.
-- A section that is not in the file keeps the current value. A file that cannot be read or parsed, or a section that does not match `T`, is logged and the current values are kept.
-- `load_all_async()` applies files in registration order. The last successfully applied value wins. The watcher processes only changed files. If several change in the same batch, their processing order is unspecified.
+- `NotAllowed` permits matching keys from files when the builder is consumed. Watcher updates skip that entry.
 - An entry made by `insert::<T>()` is never changed by a file.
 
 ## Missing files and sections
 
-- A file that does not exist is skipped (it is read when it is created later), nothing panics. A file that is not valid TOML is logged and skipped.
+- A missing or invalid file is logged and skipped. If the parent directory is watched, creating or fixing the file can trigger a reload.
 - A missing or invalid section preserves the current value. An entry created with `configure()` starts empty. One created with `configure_default_entry()` starts with `T::default()`.
 - A deserialization failure logs `Failed to parse [<key>] as <type name>`. Use `capture().has_value()` to check an entry that may be empty.
 
 ## Known limitations
 
-- Lookup uses one literal top-level key. Its value can be a scalar, array or table that deserializes into `T`. A key such as `"Section:SubSection"` is looked up literally. Environment variables do not participate in loading.
+- Lookup uses one literal top-level key. Its value can be a scalar, array or table that deserializes into `T`. A key such as `"Section:SubSection"` is looked up literally. Environment variables do not override TOML keys.
 
 ## API summary
 
 | Method | On | Description |
 | ------ | -- | ----------- |
-| `add_toml_file(path, watch_file_change)` | `ConfigurationService` | Add a TOML file, nothing is read. |
-| `configure::<T>(key)` | `ConfigurationService` | Bind `key` to `T`, updated from any file. |
-| `configure_entry::<T>(key, allow_file)` | `ConfigurationService` | Same as `configure`, with a `CfgEntryAllowReloadFile` policy. |
-| `configure_default_entry::<T>(key, policy)` | `ConfigurationService` | Bind a key with an initial `T::default()` and a file policy. |
-| `insert::<T>(custom)` | `ConfigurationService` | Replace the entry with a static value made from `T::default()` and `custom`. |
-| `update::<T>(custom)` | `ConfigurationService` | Modify a clone of the current value (or its default) and publish it to existing handles. If the type is absent, insert a static entry. |
-| `contains::<T>()` | `ConfigurationService` | Check whether `T` is registered, it may still have no value. |
-| `get::<T>()` | `ConfigurationService` | Returns the `CfgReload<T>` handle. Panics if `T` is unregistered. |
-| `load_all_async()` | `ConfigurationService` | Load eligible values from registered files in order. |
+| `add_toml_file(path, watch_file_change)` | `ConfigurationServiceBuilder` | Add a TOML file, nothing is read. |
+| `configure::<T>(key)` | `ConfigurationServiceBuilder` | Bind `key` to `T`, updated from any file. |
+| `configure_entry::<T>(key, allow_file)` | `ConfigurationServiceBuilder` | Same as `configure`, with a `CfgEntryAllowReloadFile` policy. |
+| `configure_default_entry::<T>(key, policy)` | `ConfigurationServiceBuilder` | Bind a key with an initial `T::default()` and a file policy. |
+| `insert::<T>(custom)` | `ConfigurationServiceBuilder` | Replace the entry with a static value made from `T::default()` and `custom`. |
+| `update::<T>(custom)` | `ConfigurationServiceBuilder` | Modify a clone of the current value or its default. If the type is absent, insert a static entry. Callbacks must be `Send + Sync + 'static`. File-backed entries reapply them in registration order after each successful load or reload. |
+| `contains::<T>()` | Builder and service | Check whether `T` is registered. It may still have no value. |
+| `get::<T>()` | Builder and service | Returns the `CfgReload<T>` handle. Panics if `T` is unregistered. |
+| `build()` | `ConfigurationServiceBuilder` | Load eligible values from registered files in order. |
 | `capture()` | `CfgReload<T>` | The `CfgOption<T>` value now. |
 | `has_value()` / `unwrap()` / `unwrap_or_default()` | `CfgOption<T>` | Check / get the `CfgRequire<T>`, panics without a value / get it or `T::default()`. |

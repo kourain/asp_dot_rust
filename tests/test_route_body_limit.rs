@@ -6,8 +6,8 @@ use std::time::Duration;
 use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     configuration::HyperConfig,
-    controller::{ActionResult, attr, max_body_size, post, results, route},
-    http_context::HttpContextRef,
+    controller::{ActionResult, FromForm, attr, max_body_size, post, results, route},
+    http_context::HttpContext,
     logging::LOGGER,
     macros::{controller_inject, controller_route},
 };
@@ -23,7 +23,7 @@ api_controller!(pub LimitController {});
 #[controller_route]
 #[controller_inject]
 impl LimitController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 
@@ -31,13 +31,68 @@ impl LimitController {
     async fn read_all(&mut self) -> &'static str {
         let body = &mut self.http_context.request.body;
         while let Some(frame) = body.frame().await {
-            if frame.is_err() {
+            if let Err(error) = frame {
+                let source = std::error::Error::source(&error).unwrap();
+                assert!(source.is::<http_body_util::LengthLimitError>(), "{source}");
                 return "limit";
             }
         }
         "ok"
     }
 
+    #[post("/replay")]
+    #[max_body_size(600)]
+    pub async fn replay(&mut self) -> impl ActionResult {
+        let request = &mut self.http_context.request;
+        request.enable_buffering();
+        let body = &mut request.body;
+        assert_eq!(body.len_buffered(), Some(0));
+        let prefix = body.read_exact(300).await.unwrap();
+        assert_eq!(body.len_buffered(), Some(300));
+        body.seek(std::io::SeekFrom::Start(0)).unwrap();
+        let mut replay = [0; 600];
+        assert_eq!(body.read(&mut replay).await.unwrap(), 300);
+        assert_eq!(&replay[..300], prefix.as_slice());
+        if request.headers.contains_key("x-prefix-only") {
+            return results::ok("prefix".to_owned());
+        }
+        let tail = body.read_to_end().await.unwrap();
+        assert_eq!(tail, vec![b'b'; 300]);
+        assert_eq!(body.len_buffered(), Some(600));
+        assert!(body.read_exact(0).await.unwrap().is_empty());
+        let eof = body.read_exact(1).await.unwrap_err();
+        assert_eq!(std::error::Error::source(&eof).unwrap().downcast_ref::<std::io::Error>().unwrap().kind(), std::io::ErrorKind::UnexpectedEof);
+        results::ok("complete".to_owned())
+    }
+    #[post("/late-buffer")]
+    pub async fn late_buffer(&mut self) -> impl ActionResult {
+        use std::io::SeekFrom;
+        let body = &mut self.http_context.request.body;
+        assert!(body.can_read());
+        assert!(!body.can_write());
+        assert!(body.length().is_err());
+        assert!(!body.can_seek());
+        assert!(body.position().is_err());
+        let mut first = [0; 1];
+        assert_eq!(body.read(&mut first).await.unwrap(), 1);
+        assert_eq!(&first, b"a");
+        assert!(body.seek(std::io::SeekFrom::Start(0)).is_err());
+        body.enable_buffering();
+        assert_eq!(body.position().unwrap(), 0);
+        assert!(body.seek(SeekFrom::End(0)).is_err());
+        assert_eq!(body.read_to_end().await.unwrap(), b"bc");
+        assert!(body.is_buffered());
+        assert_eq!(body.length().unwrap(), 2);
+        assert_eq!(body.seek(SeekFrom::End(-1)).unwrap(), 1);
+        body.enable_buffering();
+        assert_eq!(body.read_to_end().await.unwrap(), b"c");
+        body.seek(std::io::SeekFrom::Start(10)).unwrap();
+        assert!(body.read_to_end().await.unwrap().is_empty());
+        assert_eq!(body.position().unwrap(), 10);
+        assert_eq!(body.seek(SeekFrom::Current(-10)).unwrap(), 0);
+        assert_eq!(body.read_to_end().await.unwrap(), b"bc");
+        results::ok("ok")
+    }
     #[post("/small")]
     #[max_body_size(10)]
     pub async fn small(&self) -> impl ActionResult {
@@ -68,6 +123,12 @@ impl LimitController {
         results::ok("multi")
     }
 
+    #[post("/bind_small")]
+    #[max_body_size(10)]
+    pub fn bind_small(&self, value: FromForm<String>) -> impl ActionResult {
+        results::ok(value.0)
+    }
+
     #[post("/read_small")]
     #[max_body_size(10)]
     pub async fn read_small(&mut self) -> impl ActionResult {
@@ -79,15 +140,33 @@ impl LimitController {
         results::ok(self.read_all().await)
     }
 
+    #[post("/retry")]
+    pub async fn retry(&mut self) -> impl ActionResult {
+        self.http_context.response.write_async("started").await.unwrap();
+        let body = &mut self.http_context.request.body;
+        while tokio::time::timeout(Duration::from_millis(300), body.frame()).await.is_err() {}
+        results::ok("")
+    }
+
+    #[post("/pause")]
+    pub async fn pause(&mut self) -> impl ActionResult {
+        let body = &mut self.http_context.request.body;
+        body.enable_buffering();
+        assert_eq!(body.read_exact(1).await.unwrap(), b"a");
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        body.seek(std::io::SeekFrom::Start(0)).unwrap();
+        results::ok(String::from_utf8(body.read_to_end().await.unwrap()).unwrap())
+    }
+
     #[post("/value_small")]
     #[max_body_size(10)]
     pub async fn value_small(&self) -> impl ActionResult {
-        results::ok(self.http_context.request.path().to_owned())
+        results::ok(self.http_context.request.path().into_owned())
     }
 
     #[post("/value_default")]
     pub async fn value_default(&self) -> impl ActionResult {
-        results::ok(self.http_context.request.path().to_owned())
+        results::ok(self.http_context.request.path().into_owned())
     }
 }
 
@@ -101,7 +180,7 @@ mod controller_level {
     #[max_body_size(20)]
     #[controller_inject]
     impl LevelController {
-        fn new(http_context: HttpContextRef) -> Self {
+        fn new(http_context: HttpContext) -> Self {
             Self { http_context }
         }
 
@@ -126,12 +205,24 @@ mod controller_level {
         // the limit is a route attribute like any other
         #[post("/as_attribute")]
         pub async fn as_attribute(&self) -> impl ActionResult {
-            results::ok(format!("{:?}", self.http_context.request.route_attribute::<usize>("max_body_size")))
+            results::ok(format!("{:?}", self.http_context.get_endpoint().and_then(|endpoint| endpoint.metadata.get::<usize>("max_body_size"))))
         }
     }
 }
 
 async fn start_server() -> u16 {
+    start_configured_server(|_| {}).await
+}
+
+async fn start_server_with_timeout(seconds: u64) -> u16 {
+    start_configured_server(|config| {
+        config.request_body_read_timeout = seconds;
+        config.max_concurrent_requests = 1;
+    })
+    .await
+}
+
+async fn start_configured_server(configure: impl Fn(&mut HyperConfig)) -> u16 {
     LOGGER::disable();
     let port = {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -141,6 +232,7 @@ async fn start_server() -> u16 {
     builder.with_loopback_ip().with_http_port(port);
     builder.configuration.insert(|config: &mut HyperConfig| {
         config.max_request_body_size = DEFAULT_LIMIT;
+        configure(config);
     });
     builder.add_controllers();
     tokio::spawn(builder.build().run());
@@ -151,6 +243,83 @@ async fn start_server() -> u16 {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("server did not start on port {port}");
+}
+
+#[tokio::test]
+async fn slow_chunked_form_times_out_even_with_progress_and_releases_the_slot() {
+    let port = start_server_with_timeout(1).await;
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    socket
+        .write_all(b"POST /bind_small HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nv\r\n")
+        .await
+        .unwrap();
+    let mut response = Vec::new();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            tokio::select! {
+                result = socket.read_buf(&mut response) => {
+                    if result.unwrap() == 0 {
+                        break;
+                    }
+                }
+                _ = tokio::time::sleep(Duration::from_millis(300)) => {
+                    socket.write_all(b"1\r\na\r\n").await.unwrap();
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let response = String::from_utf8(response).unwrap().to_ascii_lowercase();
+    assert!(response.starts_with("http/1.1 408"), "{response}");
+    assert!(response.contains("connection: close"));
+    assert_eq!(post_sized(port, "/read_default", 4).await, (200, "ok".into()));
+}
+
+#[tokio::test]
+async fn cancelled_reads_share_the_budget_and_timeout_breaks_an_active_response() {
+    let port = start_server_with_timeout(1).await;
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    socket.write_all(b"POST /retry HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n").await.unwrap();
+    let mut response = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(4), socket.read_to_end(&mut response)).await.unwrap();
+    let response = String::from_utf8(response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    assert!(response.contains("started"));
+    assert!(!response.ends_with("0\r\n\r\n"));
+    assert_eq!(post_sized(port, "/read_default", 1).await.0, 200);
+}
+
+#[tokio::test]
+async fn application_processing_and_buffer_replay_do_not_consume_the_read_timeout() {
+    let port = start_server_with_timeout(1).await;
+    assert_eq!(send(port, "POST", "/pause", "Content-Length: 2", "ab").await, (200, "ab".into()));
+}
+
+#[tokio::test]
+async fn http2_stalled_upload_times_out_and_the_connection_accepts_another_request() {
+    use http_body_util::{BodyExt, channel::Channel};
+    use hyper_util::rt::{TokioExecutor, TokioIo};
+
+    let port = start_server_with_timeout(1).await;
+    let socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let (mut client, connection) = hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(socket)).await.unwrap();
+    let driver = tokio::spawn(connection);
+    let request = || http::Request::post(format!("http://127.0.0.1:{port}/read_default"));
+    let (upload, body) = Channel::<hyper::body::Bytes, std::io::Error>::new(1);
+    let stalled = request().header("content-length", "4").body(body).unwrap();
+    let response = tokio::time::timeout(Duration::from_secs(4), client.send_request(stalled)).await.unwrap().unwrap();
+    assert_eq!(response.status(), 408);
+    assert!(!response.headers().contains_key("connection"));
+    response.into_body().collect().await.unwrap();
+    drop(upload);
+
+    let (finished, body) = Channel::new(1);
+    drop(finished);
+    let response = client.send_request(request().body(body).unwrap()).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "ok");
+    driver.abort();
 }
 
 /// Sends a request and returns (status, body of the response).
@@ -226,6 +395,7 @@ async fn unknown_route_uses_the_default_limit() {
 async fn chunked_body_is_cut_at_the_limit_of_the_route() {
     let port = start_server().await;
     assert_eq!(post_chunked(port, "/read_small", 10).await, (200, "ok".into()));
+    assert_eq!(post_chunked(port, "/bind_small", 11).await.0, 413);
     assert_eq!(post_chunked(port, "/read_small", 50).await, (200, "limit".into()));
     // the same body is under the default limit of a route without its own
     assert_eq!(post_chunked(port, "/read_default", 50).await, (200, "ok".into()));
@@ -252,4 +422,15 @@ async fn max_body_size_attribute_is_the_same_as_the_short_form() {
     let port = start_server().await;
     assert_eq!(post_sized(port, "/level/by_attr", 7).await, (200, "by_attr".into()));
     assert_eq!(post_sized(port, "/level/by_attr", 8).await.0, 413);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn buffered_prefix_can_be_replayed_before_client_finishes_uploading() {
+    let port = start_server().await;
+    assert_eq!(send(port, "POST", "/late-buffer", "Content-Length: 3", "abc").await, (200, "ok".into()));
+    let prefix = "a".repeat(300);
+    let partial = send(port, "POST", "/replay", "Content-Length: 600\r\nX-Prefix-Only: yes", &prefix).await;
+    assert_eq!(partial, (200, "prefix".into()));
+    let full = prefix + &"b".repeat(300);
+    assert_eq!(send(port, "POST", "/replay", "Content-Length: 600", &full).await, (200, "complete".into()));
 }

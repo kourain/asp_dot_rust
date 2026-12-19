@@ -45,10 +45,12 @@ use asp_dot_rust::logging::{LOGGER, LogLevel};
 
 LOGGER::with_level(LogLevel::Debug);
 LOGGER::with_format("[{level}] {timestamp} {message}".to_string()); // current default
-LOGGER::with_time_format("%Y-%m-%dT%H:%M:%S%.3f".to_string());
+LOGGER::with_time_format("%Y-%m-%dT%H:%M:%S%.3f");
 LOGGER::with_color_output(false); // e.g. when writing to a file/non-TTY
 ```
 
+- `LogInfo.timestamp` is a UTC instant of type `asp_dot_rust::third_party::time::UtcDateTime`. Use `entry.timestamp.unix_timestamp()` for Unix seconds.
+- The default timestamp format is `%Y-%m-%d %H:%M:%S`. The console accepts `time`'s strftime directives plus `%.3f` for a decimal point and three millisecond digits. The example above prints `2026-10-04T12:00:00.123`. An invalid or unsupported directive leaves the previous format in effect.
 - `with_format` only recognizes three placeholders: `{level}`, `{timestamp}`,
   `{message}`. Anything else in the string (including `{requestid}` /
   `{connectionid}`, which existed in an earlier version) is treated as
@@ -68,11 +70,16 @@ repeatedly; logging resumes correctly after a prior `disable()`.
 
 ## Built-in request logging
 
-Requests that finish the middleware pipeline produce an Info access log with the remote address, method, HTTP version, response status, URI and elapsed time. A framework header-size or declared body-length rejection (431 or 413) logs a warning and returns before reaching this pipeline.
+Requests that finish the middleware pipeline produce an Info access log with the remote address, method, HTTP version, response status, URI and elapsed time. A framework header-size or declared body-length rejection (431 or 413) logs a warning and returns before reaching this pipeline. A 503 from the [concurrent request limit](./hyper_server.md) also bypasses the pipeline and its access log.
 
 ```txt
 [INF] 2026-10-04 12:00:00 127.0.0.1:51514 GET HTTP/1.1 200 OK /users/42 in 1.230 ms
 ```
+
+An unhandled `AspError` produces an error log with the request identifiers. Set
+`RUST_LIB_BACKTRACE=1` before starting the process to include the backtrace
+captured when the `AspError` was created. With `?` converting a different
+error type, this is the conversion point. Backtraces stay in the server log.
 
 With `panic = "unwind"`, the server catches a handler or middleware panic
 and logs an error with the request identifiers, source location, and backtrace.
@@ -87,18 +94,18 @@ Backtrace:
 
 The server captures the backtrace at the panic site without requiring
 `RUST_BACKTRACE`. A panic outside a request goes to the previous panic hook.
-The request log omits the panic hook and standard
-future polling frames. It keeps source locations for the remaining frames
-and cuts off the backtrace at `HandleError::run` when that frame is available.
+Both `AspError` and panic logs omit backtrace capture, error conversion,
+panic hook and standard future polling frames. They number the remaining
+frames from zero, preserve source locations and middleware calls, and stop
+at `HandleError::run` when that frame is available.
 
 With `panic = "abort"`, Rust runs the process's existing panic hook before
 terminating the process. The server leaves that hook in place.
 
 `HttpContext::request.request_id` (`Ulid`, one per request) and
 `.connection_id` (`Ulid`, shared by every request on the same keep-alive
-connection) are available if you want to log them yourself from a
-middleware or handler — currently the built-in access-log line above does
-**not** include them, only the panic line does.
+connection) are available to middleware and handlers. The built-in error and
+panic logs include both identifiers.
 
 ## Writing your own log sink
 
@@ -127,7 +134,7 @@ tokio::spawn(async move {
 
 `enable_default_logger()` turns the built-in console sink back on.
 
-## Known limitations (What not work)
+## Known limitations
 
 - No structured logging — every entry is a single formatted `String`;
   there is no key/value or JSON output mode.
@@ -146,7 +153,7 @@ tokio::spawn(async move {
 | `LOGGER::log(level, message)` | Same, with an explicit `LogLevel`. |
 | `LOGGER::with_level(level)` | Set the minimum level for the console sink. |
 | `LOGGER::with_format(format)` | Set the output format string (`{level}`, `{timestamp}`, `{message}`). |
-| `LOGGER::with_time_format(format)` | Set the `chrono` strftime format used for `{timestamp}`. |
+| `LOGGER::with_time_format(format)` | Set the UTC timestamp format for the console. [Supported syntax](#configuring-output) |
 | `LOGGER::with_color_output(bool)` | Enable/disable ANSI-colored level tags. |
 | `LOGGER::enable()` / `disable()` | Resume/stop sending log messages process-wide. |
 | `LOGGER::enable_default_logger()` / `disable_default_logger()` | Turn the built-in console sink on/off without affecting `LOGGER::log`/`enable`/`disable`. |

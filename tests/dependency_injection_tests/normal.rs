@@ -15,6 +15,38 @@ async fn singleton_returns_the_same_instance_on_every_call() {
 }
 
 #[tokio::test]
+async fn overriding_an_inherited_singleton_warns_and_keeps_the_parent_instance() {
+    use asp_dot_rust::logging::{LOGGER, LogCommand, LogLevel};
+    use asp_dot_rust::services::service_provider::ServiceProviderScope;
+
+    let mut logs = LOGGER::spawn_log_receiver();
+    let mut root = ServiceProviderScope::default();
+    root.add_singleton::<CounterService>();
+    let mut child = root.create_scope();
+    let inherited = child.get_service::<CounterService>().await;
+    child.add_singleton::<CounterService>();
+
+    let mut warnings = 0;
+    while let Ok(command) = logs.try_recv() {
+        if let LogCommand::Log(info) = command
+            && info.level == LogLevel::Warn
+            && info.message.contains(std::any::type_name::<CounterService>())
+            && info.message.contains("inherited singleton")
+        {
+            warnings += 1;
+        }
+    }
+    assert_eq!(warnings, 1);
+
+    let parent = root.get_service::<CounterService>().await;
+    let local = child.get_service::<CounterService>().await;
+    let descendant = child.create_scope().get_service::<CounterService>().await;
+    assert!(Arc::ptr_eq(&parent, &inherited));
+    assert!(!Arc::ptr_eq(&parent, &local));
+    assert!(Arc::ptr_eq(&local, &descendant));
+}
+
+#[tokio::test]
 async fn transient_returns_a_new_instance_on_every_call() {
     let mut builder = ApplicationBuilder::new("TestTransient");
     builder.service.add_transient::<CounterService>();

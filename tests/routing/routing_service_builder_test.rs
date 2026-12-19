@@ -1,20 +1,20 @@
 use asp_dot_rust::{
     controller::{ActionResult, ActionRoute, Controller, RoutingError},
     dependency_injection::DependencyInjectableController,
-    http_context::HttpContextRef,
+    http_context::HttpContext,
     services::routing::RoutingServiceBuilder,
 };
 
 struct ControllerA;
 #[async_trait::async_trait]
 impl DependencyInjectableController for ControllerA {
-    async fn inject(_http_context: HttpContextRef) -> Self {
+    async fn inject(_http_context: HttpContext) -> Self {
         ControllerA
     }
 }
 #[async_trait::async_trait]
 impl Controller for ControllerA {
-    async fn routing(&mut self, _method_name: &'static str) -> Result<Box<dyn ActionResult + '_>, RoutingError> {
+    async fn routing(&mut self, _method_name: &'static str) -> Result<Option<Box<dyn ActionResult>>, RoutingError> {
         Err(RoutingError::ActionNotFound)
     }
 }
@@ -22,13 +22,13 @@ impl Controller for ControllerA {
 struct ControllerB;
 #[async_trait::async_trait]
 impl DependencyInjectableController for ControllerB {
-    async fn inject(_http_context: HttpContextRef) -> Self {
+    async fn inject(_http_context: HttpContext) -> Self {
         ControllerB
     }
 }
 #[async_trait::async_trait]
 impl Controller for ControllerB {
-    async fn routing(&mut self, _method_name: &'static str) -> Result<Box<dyn ActionResult + '_>, RoutingError> {
+    async fn routing(&mut self, _method_name: &'static str) -> Result<Option<Box<dyn ActionResult>>, RoutingError> {
         Err(RoutingError::ActionNotFound)
     }
 }
@@ -88,13 +88,13 @@ fn static_and_parameter_routes_keep_their_own_methods_in_either_order() {
         builder.register_controller::<ControllerA>("user", routes);
         let (service, _) = builder.build();
         assert!(matches!(
-            service.resolve(&"/user/new".parse().unwrap(), &http::Method::GET).router_info,
+            service.resolve(&"/user/new".parse().unwrap(), &http::Method::GET).route_info,
             RoutingResult::MethodNotAllowed(_)
         ));
         let by_id = service.resolve(&"/user/42".parse().unwrap(), &http::Method::GET);
-        assert_eq!(by_id.path_params.get("id").map(Result::as_deref), Some(Ok("42")));
-        assert!(matches!(by_id.router_info, RoutingResult::Found(_)));
-        assert!(matches!(service.resolve(&"/user/new".parse().unwrap(), &http::Method::POST).router_info, RoutingResult::Found(_)));
+        assert_eq!(by_id.route_values.get("id").map(|v| (v.value.as_str(), v.is_decoded)), Some(("42", true)));
+        assert!(matches!(by_id.route_info, RoutingResult::Found(_)));
+        assert!(matches!(service.resolve(&"/user/new".parse().unwrap(), &http::Method::POST).route_info, RoutingResult::Found(_)));
     }
 }
 
@@ -164,7 +164,7 @@ fn resolved_route_has_its_attributes_stored_as_their_own_type() {
     );
     let (service, _) = builder.build();
     let uri: http::Uri = "/home".parse().unwrap();
-    let RoutingResult::Found(route) = service.resolve(&uri, &http::Method::GET).router_info else {
+    let RoutingResult::Found(route) = service.resolve(&uri, &http::Method::GET).route_info else {
         panic!("the route must be found");
     };
     assert_eq!(route.attributes().get::<u8>("level"), Some(5));

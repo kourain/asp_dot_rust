@@ -1,10 +1,14 @@
 #[cfg(feature = "controller")]
-use crate::{controller::{BindError, RoutingError}, http_context::{HttpContextRef, content_type_media}, logging::LOGGER, utils::ShareMutPtr};
+use crate::{
+    controller::{BindError, RoutingError},
+    http_context::content_type_media,
+};
 #[cfg(feature = "controller")]
-use http::{HeaderMap, Method};
+use http::Method;
 use http::{StatusCode, header::ALLOW};
 
 use crate::{
+    AspResult,
     dependency_injection::DependencyInjectableMiddleware,
     http_context::{HttpContext, HttpHeaderExt, HttpResponse},
     middleware::{Middleware, MiddlewareNext},
@@ -31,52 +35,32 @@ impl DependencyInjectableMiddleware for RoutingMiddleware {
 
 #[async_trait::async_trait]
 impl Middleware for RoutingMiddleware {
-    async fn inject_invoke_async(&self, http_context: &mut HttpContext) {
-        match &http_context.request.routing_info.router_info {
+    async fn inject_invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
+        match &http_context.request.routing_info.route_info {
             Found(route) => {
                 let route = route.clone();
                 match &route.activator {
-                    crate::services::routing::RouteActivator::ApplicationRoute(handler) => {
+                    crate::services::routing::EndpointActivator::ApplicationRoute(handler) => {
                         handler(http_context).await;
                     }
                     #[cfg(feature = "controller")]
-                    crate::services::routing::RouteActivator::Controller(activator_async) => {
+                    crate::services::routing::EndpointActivator::Controller(activator_async) => {
                         let is_query = http_context.request.method == Method::QUERY;
                         if is_query && content_type_media(&http_context.request.headers).is_none() {
                             set_status_response(&mut http_context.response, StatusCode::BAD_REQUEST);
-                            return;
+                            return Ok(());
                         }
 
                         let action_name = route.action_name;
-                        let state = http_context.is_shareable.clone();
-                        let ctx_ref = HttpContextRef(ShareMutPtr::new(http_context, state));
-                        let mut controller = activator_async(ctx_ref).await;
-                        match controller.routing(action_name).await {
-                            Ok(result) => {
-                                if http_context.response.has_finished() {
-                                    return;
-                                }
-                                if !http_context.response.has_started() {
-                                    let status_code = result.status_code();
-                                    let mut headers = HeaderMap::new();
-                                    result.write_header(&mut headers);
-                                    let response = &mut http_context.response;
-                                    response.status_code = status_code;
-                                    response.headers.extend(headers);
-                                }
-                                let response = &mut http_context.response;
-                                response.body.clear();
-                                let written = result.write_body_async(&http_context.request.headers, response).await;
-                                drop(result);
-                                if let Err(error) = written {
-                                    LOGGER::debug(format!("Action result body not fully written: {error}"));
-                                    if response.has_started() {
-                                        response.abort();
-                                    } else {
-                                        set_status_response(response, StatusCode::INTERNAL_SERVER_ERROR);
-                                    }
-                                }
-                                response.set_buffered_content_length();
+                        let result = {
+                            let mut controller = activator_async(http_context.transfer_to_controller()).await;
+                            controller.routing(action_name).await
+                        };
+                        match result {
+                            Ok(None) => return Ok(()),
+                            Ok(Some(result)) => {
+                                let context: &mut crate::http_context::HttpContextValue = http_context;
+                                crate::controller::write_result(&context.request.headers, &mut context.response, result).await;
                             }
                             Err(RoutingError::Bind(error)) => {
                                 let response = &mut http_context.response;
@@ -89,16 +73,19 @@ impl Middleware for RoutingMiddleware {
                                 response.headers.set_content_length(response.body.len());
                             }
                             Err(RoutingError::ActionNotFound) => set_status_response(&mut http_context.response, StatusCode::NOT_FOUND),
+                            Err(RoutingError::Action(error)) => return Err(error),
                         }
                     }
                 };
             }
             MethodNotAllowed(allowed_methods) => {
+                let allow = allowed_methods.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(", ");
                 let response = &mut http_context.response;
                 set_status_response(response, StatusCode::METHOD_NOT_ALLOWED);
-                response.headers.insert_str(ALLOW, allowed_methods.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(", "));
+                response.headers.insert_str(ALLOW, allow);
             }
             NotFound => set_status_response(&mut http_context.response, StatusCode::NOT_FOUND),
         }
+        Ok(())
     }
 }

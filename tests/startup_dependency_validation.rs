@@ -8,10 +8,11 @@ use std::{
 
 use asp_dot_rust::{
     Application, ApplicationBuilder, api_controller,
+    configuration::HostBuilder,
     controller::{ActionResult, get, results::ok},
     dependency_injection::{Cfg, CfgOption, CfgReload, CfgRequire, DependencyInjectableService, Serv},
     hosted_service::BackGroundService,
-    http_context::{HttpContext, HttpContextRef},
+    http_context::HttpContext,
     macros::{DependencyInjectableService, controller_inject, controller_route, inject, middleware},
     middleware::{Middleware, MiddlewareNext},
     services::routing::RoutingService,
@@ -52,7 +53,7 @@ mod request_controller {
     #[controller_inject]
     impl RegistrationController {
         fn new(
-            http_context: HttpContextRef,
+            http_context: HttpContext,
             _: Serv<ResolutionProbe>,
             _: Serv<MissingService>,
             _: CfgOption<OptionalRequestConfiguration>,
@@ -97,7 +98,7 @@ api_controller!(DependencyController {});
 #[controller_route]
 #[controller_inject]
 impl DependencyController {
-    fn new(http_context: HttpContextRef, _: Serv<IntermediateService>) -> Self {
+    fn new(http_context: HttpContext, _: Serv<IntermediateService>) -> Self {
         Self { http_context }
     }
 
@@ -130,7 +131,7 @@ impl RequestMiddleware {
         _: CfgReload<ReloadableRequestConfiguration>,
         _: Cfg<AliasRequestConfiguration>,
     ) {
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await.unwrap();
     }
 }
 
@@ -185,7 +186,7 @@ impl OptionalConfigurationMiddleware {
     }
 
     async fn invoke_async(&self, ctx: &mut HttpContext) {
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await.unwrap();
     }
 }
 
@@ -200,7 +201,7 @@ impl ReloadableConfigurationMiddleware {
     }
 
     async fn invoke_async(&self, ctx: &mut HttpContext) {
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await.unwrap();
     }
 }
 
@@ -215,7 +216,7 @@ impl ConfigurationMiddleware {
     }
 
     async fn invoke_async(&self, ctx: &mut HttpContext) {
-        self.next.next_async(ctx).await;
+        self.next.next_async(ctx).await.unwrap();
     }
 }
 
@@ -247,6 +248,7 @@ async fn startup_error(app: Application) -> String {
 async fn every_service_configuration_wrapper_requires_registration_at_startup() {
     async fn check<S: DependencyInjectableService>() {
         let mut builder = ApplicationBuilder::new("unregistered_service_configuration");
+        builder.configuration.update::<HostBuilder>(|host| host.service_provider.validate_on_build = false);
         builder.service.add_singleton::<S>();
         let error = startup_error(builder.build()).await;
         let expected = format!("configuration {} is not registered", type_name::<StartupConfiguration>());
@@ -262,6 +264,7 @@ async fn every_service_configuration_wrapper_requires_registration_at_startup() 
 #[tokio::test]
 async fn registered_service_reports_the_full_path_to_a_missing_service() {
     let mut builder = ApplicationBuilder::new("controller_dependency");
+    builder.configuration.update::<HostBuilder>(|host| host.service_provider.validate_on_build = false);
     builder.add_controllers();
     builder.service.add_singleton::<IntermediateService>();
     let error = startup_error(builder.build()).await;
@@ -415,6 +418,7 @@ struct SingletonHolder {
 #[should_panic(expected = "Captive dependency")]
 async fn cycle_check_rejects_scoped_dependency_through_previously_visited_transient() {
     let mut builder = ApplicationBuilder::new("captive_graph");
+    builder.validate_scopes(true);
     builder.service.add_scoped::<MissingService>();
     builder.service.add_transient::<IntermediateService>();
     builder.service.add_singleton::<SingletonHolder>();
@@ -422,26 +426,30 @@ async fn cycle_check_rejects_scoped_dependency_through_previously_visited_transi
 }
 
 #[tokio::test]
-async fn startup_rejects_singleton_with_scoped_dependency_before_serving_requests() {
+async fn startup_skips_singleton_lifetime_checks_when_build_validation_is_disabled() {
     let mut builder = ApplicationBuilder::new("captive_resolution");
+    builder.configuration.update::<HostBuilder>(|host| host.service_provider.validate_on_build = false);
     builder.service.add_scoped::<MissingService>();
     builder.service.add_singleton::<IntermediateService>();
-    let error = startup_error(builder.build()).await;
-    assert!(error.contains("Captive dependency") && error.contains("IntermediateService") && error.contains("MissingService"), "{error}");
-}
-
-#[tokio::test]
-async fn hosted_service_cannot_capture_scoped_dependency() {
-    let mut builder = ApplicationBuilder::new("captive_hosted_service");
-    builder.service.add_scoped::<MissingService>();
+    // Reaching the hosted worker's root lookup proves startup passed the singleton registration.
     builder.add_hosted_service::<HostedWorker>();
     let error = startup_error(builder.build()).await;
     assert!(error.contains("from the root provider") && error.contains("MissingService"), "{error}");
 }
 
 #[tokio::test]
-async fn middleware_constructor_cannot_capture_scoped_dependency() {
+async fn hosted_service_cannot_capture_scoped_dependency() {
+    let mut builder = ApplicationBuilder::new("captive_hosted_service");
+    builder.validate_scopes(true);
+    builder.service.add_scoped::<MissingService>();
+    builder.add_hosted_service::<HostedWorker>();
+    let error = startup_error(builder.build()).await;
+    assert!(error.contains("from the root provider") && error.contains("MissingService"), "{error}");
+}
+
+fn app_with_scoped_middleware_dependency(validate_scopes: bool) -> ApplicationBuilder {
     let mut builder = ApplicationBuilder::new("captive_middleware");
+    builder.validate_scopes(validate_scopes);
     builder.service.add_scoped::<ConstructorService>();
     builder.service.add_scoped::<ResolutionProbe>();
     builder.service.add_scoped::<MissingService>();
@@ -449,10 +457,42 @@ async fn middleware_constructor_cannot_capture_scoped_dependency() {
     builder.configuration.insert::<RequiredRequestConfiguration>(|_| {});
     builder.configuration.insert::<ReloadableRequestConfiguration>(|_| {});
     builder.configuration.insert::<AliasRequestConfiguration>(|_| {});
-    let mut app = builder.build();
+    builder
+}
+
+#[tokio::test]
+async fn middleware_constructor_cannot_capture_scoped_dependency() {
+    let mut app = app_with_scoped_middleware_dependency(true).build();
     app.use_middleware::<RequestMiddleware>();
     let error = startup_error(app).await;
     assert!(error.contains(&format!("{} -> {}", type_name::<RequestMiddleware>(), type_name::<ConstructorService>())), "{error}");
+}
+
+#[tokio::test]
+async fn disabling_validation_allows_scoped_dependencies_in_long_lived_constructors() {
+    static STARTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+    #[derive(DependencyInjectableService)]
+    struct Worker {
+        _dependency: Serv<MissingService>,
+    }
+
+    #[async_trait::async_trait]
+    impl BackGroundService for Worker {
+        async fn invoke_async(&mut self) {
+            STARTED.notify_one();
+        }
+    }
+
+    let mut builder = app_with_scoped_middleware_dependency(false);
+    builder.service.add_singleton::<IntermediateService>();
+    builder.with_http_port(0).add_hosted_service::<Worker>();
+    let mut app = builder.build();
+    app.use_middleware::<RequestMiddleware>();
+    tokio::select! {
+        () = app.run() => panic!("application stopped before the worker started"),
+        result = tokio::time::timeout(Duration::from_secs(5), STARTED.notified()) => result.unwrap(),
+    }
 }
 
 struct ManualA;
@@ -503,6 +543,7 @@ fn handwritten_services_report_cycles_from_trait_metadata() {
 #[should_panic(expected = "Captive dependency")]
 fn handwritten_service_metadata_is_used_for_lifetime_validation() {
     let mut builder = ApplicationBuilder::new("manual_lifetime");
+    builder.validate_scopes(true);
     // Use a leaf registration for B so this graph has a lifetime error but no cycle.
     builder.service.add_scoped_as::<ManualB, MissingService>(|_| std::sync::Arc::new(ManualB));
     builder.service.add_singleton::<ManualA>();

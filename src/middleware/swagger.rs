@@ -3,6 +3,7 @@ use crate::{
     dependency_injection::Serv,
     http_context::{HttpContext, HttpHeaderExt},
     macros::middleware,
+    AspResult,
     middleware::MiddlewareNext,
     services::openapi::{OpenApiDocument, OpenApiService},
 };
@@ -22,12 +23,21 @@ impl SwaggerMiddleware {
         Self { next, open_api_service }
     }
 
-    pub async fn invoke_async(&self, http_context: &mut HttpContext) {
-        match http_context.request.path() {
-            "/swagger/v1/swagger.json" | "/swagger/v1/swagger.json/" => self.serve_json(http_context),
-            "/swagger" | "/swagger/" | "/swagger/index.html" => Self::serve_ui(http_context),
-            _ => self.next.next_async(http_context).await,
+    pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
+        {
+            match http_context.request.path().as_ref() {
+                "/swagger/v1/swagger.json" | "/swagger/v1/swagger.json/" => {
+                    self.serve_json(http_context);
+                    return Ok(());
+                }
+                "/swagger" | "/swagger/" | "/swagger/index.html" => {
+                    Self::serve_ui(http_context);
+                    return Ok(());
+                }
+                _ => {}
+            };
         }
+        self.next.next_async(http_context).await
     }
 
     fn serve_json(&self, http_context: &mut HttpContext) {

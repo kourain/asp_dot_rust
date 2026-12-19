@@ -6,14 +6,14 @@ Action methods may take binder parameters. The `#[controller_route]` macro resol
 
 | Binder | Source | Missing / parse fail |
 | --- | --- | --- |
-| `FromRoute<T>` | `path_params` | HTTP 404 |
-| `FromQuery<T>` | `query_params` | HTTP 422 |
-| `FromOptionQuery<T>` | `query_params` | Alias of `FromQuery<Option<T>>`. Missing gives `None`. A supplied value that does not parse is HTTP 422, with or without `#[validate(...)]`. |
-| `FromBody<T>` | one field of the JSON / XML body | HTTP 422 for a missing or invalid field, 400 for read failures. See the `QUERY` exceptions below. |
-| `FromOptionBody<T>` | one field of the JSON / XML body | Alias of `FromBody<Option<T>>`. Missing or `null` gives `None`. |
+| `FromRoute<T>` | `request.route_values()` | HTTP 404 |
+| `FromQuery<T>` | `request.query_values()` | HTTP 422 |
+| `FromOptionQuery<T>` | `request.query_values()` | Alias of `FromQuery<Option<T>>`. Missing gives `None`. A supplied value that does not parse is HTTP 422, with or without `#[validate(...)]`. |
+| `FromBody<T>` | one field of the JSON / XML body | HTTP 422 for a missing or invalid field, 408 for a read timeout, 413 for a body over the limit, 400 for other read failures. See the `QUERY` exceptions below. |
+| `FromOptionBody<T>` | one field of the JSON / XML body | Alias of `FromBody<Option<T>>`. Missing or `null` gives `None`, and so does an empty body. |
 | `FromForm<T>` | one field of the form body | Same as `FromBody<T>`. |
 | `FromOptionForm<T>` | one field of the form body | Alias of `FromForm<Option<T>>`. Missing gives `None`. A supplied value that does not parse is HTTP 422. |
-| `Body<T>` | the whole body | HTTP 422 for invalid data, 400 for read failures. |
+| `Body<T>` | the whole body | HTTP 422 for invalid data, 408 for a read timeout, 413 for a body over the limit, 400 for other read failures. |
 | `Form<T>` | the whole form body | Same as `Body<T>`. |
 
 `FromRoute`, `FromQuery`, `FromForm`, `FromBody` and their `FromOption...` aliases bind **one value** and the argument name is its key. `Body` and `Form` bind the **whole** body into a DTO (or raw text).
@@ -154,7 +154,7 @@ asp_dot_rust::api_controller!(UsersController {});
 #[controller_route("users")]
 #[controller_inject]
 impl UsersController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 
@@ -186,21 +186,32 @@ impl UsersController {
 
 ## Errors
 
-The router writes the `BindError` message as `text/plain`. Route parameter errors return 404, body read failures return 400, and invalid query, body or form values normally return 422. For a matched HTTP `QUERY` action, the router returns 400 before binding if the media type is missing or empty. An unsupported media type reported by a binder on `QUERY` returns 415.
+The router writes the `BindError` message as `text/plain`. Route parameter errors return 404. Invalid query, body or form values normally return 422.
+
+When a body or form binder reads past the [request body limit](./routing.md#request-body-limit-per-route), it returns `BindError::PayloadTooLarge` (413). This includes chunked uploads without a declared length. Exceeding the [body read timeout](./hyper_server.md#upload-timeouts) returns `BindError::RequestTimeout` (408). Other read failures, such as a dropped connection, map to `BindError::BodyRead` (400).
+
+For a matched HTTP `QUERY` action, the router returns 400 before binding if the media type is missing or empty. An unsupported media type reported by a binder on `QUERY` returns 415.
 
 ## Body buffering (multiple reads)
 
-`hyper` delivers the body as a one-shot stream. ASP.RS can buffer it in memory, like ASP.NET `HttpRequest.EnableBuffering`:
+Use `request.body.read_exact(n).await` to read a fixed-size prefix. It reads across HTTP frames until it has exactly `n` bytes. If the body ends early, it returns an `io::Error` with kind `UnexpectedEof`. A size of zero returns an empty vector immediately.
+
+This works with buffering disabled. For example, if the first frame contains 100 bytes and the second contains 500, `read_exact(300)` consumes 100 bytes from the first and 200 from the second. The remaining 300 bytes are available to the next byte or frame read.
+
+Enable buffering before reading if you need to read the same bytes again.
 
 ```rust
-self.http_context.request.enable_buffering().await.unwrap();
+self.http_context.request.enable_buffering();
 let first = self.http_context.request.body.read_to_end().await.unwrap();
 self.http_context.request.seek_body(0).unwrap();
 let second = self.http_context.request.body.read_to_end().await.unwrap();
 assert_eq!(first, second);
 ```
 
-- `enable_buffering` loads the stream into memory (no-op if already buffered).
-- `seek_body(0)` resets the read position.
+- `enable_buffering()` starts caching at the current position. Calling it again preserves the cache and cursor. Bytes consumed before the first call cannot be replayed.
+- `body.read(&mut dst).await` returns the number of bytes copied. After a rewind it returns cached bytes first. Loop to fill a larger destination. A zero count for a nonempty destination indicates EOF.
+- `seek_body(0)` resets the read position. Before EOF, seeking beyond the cached prefix or relative to the end returns an error. After EOF, seeking beyond the end is allowed and reads return zero bytes.
 - The body binders (`FromBody`, `FromForm`, `Body`, `Form`) buffer the body on first use, read it from the start and rewind it to `0` afterwards. Several binders can read the same body and the action can still read it itself, no manual `seek_body(0)` is needed.
-- `request.body` is `RequestBody` (`Stream` or `Buffered`), not raw `Limited<Incoming>`.
+- `request.body.buffered()` exposes the cached bytes. `as_buffered_slice()` returns `None` until buffering is enabled. If a read fails while buffering, replay returns the cached prefix and then the same underlying error.
+
+For standalone streams, wrap the source with `asp_dot_rust::utils::BufferStream::new(source)`. A Tokio `TcpStream` uses `AsyncReadExt` for reads. A Hyper `Incoming` supports byte reads and HTTP frame reads. Call `enable_buffering()` before the first read you want to replay. Both then support `seek(std::io::SeekFrom::Start(0))` and expose the cached prefix through `buffered()`.

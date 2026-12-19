@@ -5,16 +5,18 @@
 mod action_result_body;
 
 use std::{
+    backtrace::BacktraceStatus,
     io,
-    sync::atomic::{AtomicBool, AtomicUsize, Ordering},
+    process::Command,
+    sync::atomic::{AtomicUsize, Ordering},
     time::{Duration, Instant},
 };
 
 use asp_dot_rust::{
-    Application, ApplicationBuilder, api_controller,
+    Application, ApplicationBuilder, AspError, AspResult, HttpErrorResponse, api_controller,
     configuration::CompressionConfiguration,
     controller::{ActionResult, FromQuery, FromRoute, get, results, route},
-    http_context::{HttpContext, HttpContextRef, HttpHeaderExt, HttpResponse},
+    http_context::{HttpContext, HttpHeaderExt, HttpResponse},
     logging::{LOGGER, LogCommand, LogLevel},
     macros::{controller_inject, controller_route},
     middleware::{Middleware, MiddlewareNext},
@@ -32,7 +34,7 @@ use tokio::{
 // Controller under test
 // ---------------------------------------------------------------------------
 
-static DISCONNECT_SEEN: AtomicBool = AtomicBool::new(false);
+static DISCONNECT_TOKEN: std::sync::OnceLock<asp_dot_rust::http_context::CancellationToken> = std::sync::OnceLock::new();
 static PRODUCED_CHUNKS: AtomicUsize = AtomicUsize::new(0);
 static NEXT_RESULT_CHUNK: Semaphore = Semaphore::const_new(0);
 
@@ -92,7 +94,7 @@ api_controller!(pub StreamController {});
 #[controller_route]
 #[controller_inject]
 impl StreamController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 
@@ -170,6 +172,17 @@ impl StreamController {
         results::NoContent()
     }
 
+    #[get("/complete/unit")]
+    pub fn index(&self) {}
+
+    #[get("/complete/manual/{id}")]
+    pub fn manual_response(&mut self, id: FromRoute<u32>) -> () {
+        let response = &mut self.http_context.response;
+        response.status_code = http::StatusCode::CREATED;
+        response.headers.insert_str("X-Test", "manual");
+        response.body = format!("created {}", *id).into_bytes();
+    }
+
     #[get("/complete/status/{status}")]
     pub fn complete_status(&self, status: FromRoute<u16>) -> Box<dyn ActionResult> {
         let location = "/complete/text";
@@ -200,21 +213,19 @@ impl StreamController {
     // ----- streamed responses -----
 
     #[get("/stream/chunks")]
-    pub async fn stream_chunks(&mut self) -> impl ActionResult {
+    pub async fn stream_chunks(&mut self) {
         self.http_context.response.headers.insert_str("Content-Type", "text/plain");
         for part in ["one\n", "two\n", "three\n"] {
             self.http_context.response.write_async(part).await.unwrap();
             tokio::time::sleep(Duration::from_millis(300)).await;
         }
-        results::ok("")
     }
 
     #[get("/stream/status")]
-    pub async fn stream_status(&mut self) -> impl ActionResult {
+    pub async fn stream_status(&mut self) -> () {
         self.http_context.response.status_code = http::StatusCode::CREATED;
         self.http_context.response.headers.insert_str("X-Test", "yes");
         self.http_context.response.write_bytes_async("created".to_string()).await.unwrap();
-        results::ok("")
     }
 
     #[get("/stream/mixed")]
@@ -257,6 +268,12 @@ impl StreamController {
         results::ok("")
     }
 
+    #[get("/stream/request-error-backtrace")]
+    #[inline(never)]
+    async fn request_error_backtrace_origin(&self) -> AspResult {
+        Err(io::Error::other("test controller error for backtrace").into())
+    }
+
     #[get("/stream/abort")]
     pub async fn stream_abort(&mut self) -> impl ActionResult {
         self.http_context.response.write_async("partial").await.unwrap();
@@ -268,14 +285,14 @@ impl StreamController {
     #[get("/stream/abort_before")]
     pub async fn stream_abort_before(&mut self) -> impl ActionResult {
         self.http_context.abort();
-        results::ok("still complete")
+        results::ok("discarded")
     }
 
     #[get("/stream/disconnect")]
     pub async fn stream_disconnect(&mut self) -> impl ActionResult {
+        DISCONNECT_TOKEN.set(self.http_context.request_aborted.clone()).unwrap();
         loop {
             if self.http_context.response.write_async([b'x'; 1024]).await.is_err() {
-                DISCONNECT_SEEN.store(true, Ordering::SeqCst);
                 break;
             }
             tokio::time::sleep(Duration::from_millis(20)).await;
@@ -307,6 +324,7 @@ impl StreamController {
     pub async fn stream_panic_json(&mut self) -> impl ActionResult {
         self.http_context.response.headers.insert_str("Content-Type", "application/json");
         if std::hint::black_box(true) {
+            self.http_context.response.headers.insert_str("Content-Encoding", "gzip");
             panic!("test panic after a header");
         }
         results::ok("")
@@ -467,7 +485,7 @@ async fn negotiates_the_model_from_accept() {
     let (head, body) = conn.get("/complete/collection/items", &[("Accept", "application/xml")]).await;
     assert_eq!(head.header("content-type"), Some("application/xml"));
     assert_eq!(body, b"<response><value><name>A&amp;B</name></value></response>");
-    for headers in [vec![], vec![("Accept", "*/*")], vec![("Content-Type", "application/xml")]] {
+    for headers in [vec![], vec![("Accept", "*/*")], vec![("Accept", "")], vec![("Accept", " , ")], vec![("Content-Type", "application/xml")]] {
         let (head, body) = conn.get("/complete/model", &headers).await;
         assert_eq!(head.status, 201);
         assert_eq!(head.header("location"), Some("/items/1"));
@@ -522,7 +540,7 @@ async fn byte_collections_are_negotiated_until_wrapped_in_raw() {
     assert_eq!(body, [0, 255]);
     let (head, body) = conn.get("/complete/collection/missing", &[("Accept", "application/xml")]).await;
     assert_eq!(head.status, 404);
-    assert_eq!(head.header("content-type"), Some("text/plain"));
+    assert_eq!(head.header("content-type"), Some("text/plain; charset=utf-8"));
     assert_eq!(body, b"unknown collection");
 }
 
@@ -613,6 +631,19 @@ async fn complete_responses_keep_the_connection_alive() {
     assert_eq!(head.status, 404);
     let (head, body) = conn.get("/complete/text", &[]).await;
     assert_eq!((head.status, body.as_slice()), (200, TEXT_BODY.as_bytes()));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn unit_actions_preserve_the_default_and_manually_written_responses() {
+    let mut conn = Conn::connect(start_server(|_| {}).await).await;
+    let (head, body) = conn.get("/complete/unit", &[]).await;
+    assert_eq!(head.status, 204);
+    assert!(body.is_empty());
+
+    let (head, body) = conn.get("/complete/manual/42", &[]).await;
+    assert_eq!(head.status, 201);
+    assert_eq!(head.header("x-test"), Some("manual"));
+    assert_eq!(body, b"created 42");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -729,7 +760,7 @@ async fn headers_can_be_sent_before_the_body() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn writer_gets_an_error_when_the_client_disconnects() {
+async fn request_aborted_is_signalled_when_the_client_disconnects() {
     let port = start_server(|_| {}).await;
     let mut conn = Conn::connect(port).await;
     conn.send("GET", "/stream/disconnect", &[]).await;
@@ -737,13 +768,7 @@ async fn writer_gets_an_error_when_the_client_disconnects() {
     assert_eq!(head.status, 200);
     assert!(conn.read_chunk().await.unwrap().is_some());
     drop(conn);
-    for _ in 0..100 {
-        if DISCONNECT_SEEN.load(Ordering::SeqCst) {
-            return;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    panic!("write_async never returned an error after the client disconnected");
+    tokio::time::timeout(Duration::from_secs(5), DISCONNECT_TOKEN.get().unwrap().cancelled()).await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -799,11 +824,110 @@ async fn abort_after_the_first_write_breaks_the_stream() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn abort_before_the_first_write_does_nothing() {
-    let port = start_server(|_| {}).await;
-    let (head, body) = Conn::connect(port).await.get("/stream/abort_before", &[]).await;
+async fn middleware_error_after_the_first_write_breaks_the_stream() {
+    static CLIENT_RECEIVED_CHUNK: tokio::sync::Notify = tokio::sync::Notify::const_new();
+
+    asp_dot_rust::middleware!(FailDuringStream, |ctx, _next| -> AspResult {
+        ctx.response.write_async(b"partial").await?;
+        CLIENT_RECEIVED_CHUNK.notified().await;
+        let response = HttpErrorResponse::new(http::StatusCode::SERVICE_UNAVAILABLE, b"replacement".to_vec());
+        Err(AspError::new("middleware failed during streaming").with_response(response))
+    });
+
+    let port = start_server(|app| {
+        app.use_middleware::<FailDuringStream>();
+    })
+    .await;
+    let mut conn = Conn::connect(port).await;
+    conn.send("GET", "/complete/text", &[]).await;
+    let head = conn.read_head().await;
     assert_eq!(head.status, 200);
-    assert_eq!(body, b"still complete");
+    assert_eq!(conn.read_chunk().await.unwrap().unwrap(), b"partial");
+    CLIENT_RECEIVED_CHUNK.notify_one();
+    assert!(conn.read_chunk().await.is_err(), "the stream ended as if it was complete");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn abort_before_the_first_write_closes_the_request_without_headers() {
+    let port = start_server(|_| {}).await;
+    let mut conn = Conn::connect(port).await;
+    conn.send("GET", "/stream/abort_before", &[]).await;
+    assert!(tokio::time::timeout(Duration::from_secs(2), conn.read_line()).await.unwrap().is_err());
+}
+
+#[tokio::test]
+async fn asp_error_backtrace_is_captured_and_logged_at_the_origin() {
+    const CHILD: &str = "ASP_TEST_ERROR_BACKTRACE_CHILD";
+    const LOG_MESSAGE: &str = "Unhandled request error: test controller error for backtrace";
+    const BACKTRACE_LABEL: &str = "\nBacktrace:\n";
+
+    let Ok(setting) = std::env::var(CHILD) else {
+        // Rust caches the capture setting, so test each value in a fresh process.
+        for setting in ["1", "0"] {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "asp_error_backtrace_is_captured_and_logged_at_the_origin", "--nocapture"])
+                .env(CHILD, setting)
+                .env("RUST_LIB_BACKTRACE", setting)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "RUST_LIB_BACKTRACE={setting}\n{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        }
+        return;
+    };
+
+    let capture_enabled = setting == "1";
+    LOGGER::disable_default_logger();
+    let mut logs = LOGGER::spawn_log_receiver();
+    let port = start_server(|app| {
+        app.use_compression();
+        app.Use(async move |ctx, next| -> AspResult {
+            let error = next(ctx).await.expect_err("expected the controller to return an AspError");
+            let expected_status = if capture_enabled { BacktraceStatus::Captured } else { BacktraceStatus::Disabled };
+            assert_eq!(error.backtrace().status(), expected_status);
+            assert!(std::error::Error::source(&error).unwrap().is::<io::Error>());
+            Err(error)
+        });
+    })
+    .await;
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (head, body) = Conn::connect(port).await.get("/stream/request-error-backtrace", &[]).await;
+        assert_eq!(head.status, 500);
+        assert_eq!(body, b"Internal Server Error");
+
+        loop {
+            if let LogCommand::Log(log) = logs.recv().await.unwrap()
+                && log.message.contains(LOG_MESSAGE)
+            {
+                assert_eq!(log.level, LogLevel::Error);
+                if capture_enabled {
+                    let (_, backtrace) = log.message.split_once(BACKTRACE_LABEL).expect("expected a backtrace in the log");
+                    assert_request_backtrace(backtrace, "request_error_backtrace_origin");
+                } else {
+                    assert!(!log.message.contains(BACKTRACE_LABEL));
+                }
+                break;
+            }
+        }
+    })
+    .await
+    .expect("request error was not logged");
+}
+
+fn assert_request_backtrace(backtrace: &str, origin: &str) {
+    assert!(!backtrace.trim().is_empty());
+    if cfg!(debug_assertions) {
+        let first_frame = backtrace.lines().next().unwrap();
+        assert!(first_frame.trim_start().starts_with("0: ") && first_frame.contains(origin), "{backtrace}");
+        assert!(backtrace.contains("::middleware::compression::"), "{backtrace}");
+        assert!(backtrace.contains("::middleware::auto_route::"), "{backtrace}");
+        assert!(!backtrace.contains("install_request_panic_hook"), "{backtrace}");
+        assert!(!backtrace.contains("core::panicking::"), "{backtrace}");
+        assert!(!backtrace.contains("core::future::future::"), "{backtrace}");
+        assert!(!backtrace.lines().any(|line| line.contains("::handle_error::") && line.contains("::run::")), "{backtrace}");
+        assert!(!backtrace.contains("hyper::"), "{backtrace}");
+        assert!(!backtrace.contains("tokio::runtime"), "{backtrace}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -833,7 +957,7 @@ async fn panic_before_any_write_returns_500() {
         let mut panic_log = None;
         loop {
             if let LogCommand::Log(log) = logs.recv().await.unwrap() {
-                println!("[{}] {} {}", &log.level.as_str()[..3], log.timestamp.format("%Y-%m-%d %H:%M:%S"), log.message);
+                println!("[{}] {} {}", &log.level.as_str()[..3], log.timestamp, log.message);
                 if log.message.contains("test panic before any write") {
                     panic_log = Some(log);
                 } else if log.message.starts_with(&followup_access_log) && log.message.split_ascii_whitespace().any(|part| part == "/complete/text") {
@@ -854,19 +978,7 @@ async fn panic_before_any_write_returns_500() {
     assert!(request_id.parse::<ulid::Ulid>().is_ok(), "{request_id}");
     assert!(origin.starts_with(file!()), "{origin}");
     assert!(origin.contains(" (thread "), "{origin}");
-    assert!(!backtrace.trim().is_empty(), "{panic_log:?}");
-    if cfg!(debug_assertions) {
-        let first_frame = backtrace.lines().next().unwrap();
-        assert!(first_frame.trim_start().starts_with("0: ") && first_frame.contains("stream_panic_before"), "{backtrace}");
-        assert!(backtrace.contains("::middleware::compression::"), "{backtrace}");
-        assert!(backtrace.contains("::middleware::auto_route::"), "{backtrace}");
-        assert!(!backtrace.contains("install_request_panic_hook"), "{backtrace}");
-        assert!(!backtrace.contains("core::panicking::"), "{backtrace}");
-        assert!(!backtrace.contains("core::future::future::"), "{backtrace}");
-        assert!(!backtrace.lines().any(|line| line.contains("::handle_error::") && line.contains("::run::")), "{backtrace}");
-        assert!(!backtrace.contains("hyper::"), "{backtrace}");
-        assert!(!backtrace.contains("tokio::runtime"), "{backtrace}");
-    }
+    assert_request_backtrace(backtrace, "stream_panic_before");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -882,7 +994,7 @@ async fn panic_while_creating_a_middleware_future_returns_500() {
 
     #[async_trait::async_trait]
     impl Middleware for PanicBeforeFuture {
-        async fn inject_invoke_async(&self, _: &mut HttpContext) {
+        async fn inject_invoke_async(&self, _: &mut HttpContext) -> AspResult {
             panic!("test panic before creating a middleware future");
         }
     }
@@ -900,6 +1012,7 @@ async fn panic_while_creating_a_middleware_future_returns_500() {
 async fn panic_response_does_not_keep_the_content_type_of_the_handler() {
     let port = start_server(|_| {}).await;
     let (head, body) = Conn::connect(port).await.get("/stream/panic_json", &[]).await;
+    assert!(head.header("content-encoding").is_none());
     assert_eq!(head.status, 500);
     assert_eq!(head.header("content-type"), Some("text/plain; charset=utf-8"));
     assert_eq!(body, b"Internal Server Error");

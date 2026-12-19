@@ -1,8 +1,8 @@
 use asp_dot_rust::{
     Application, ApplicationBuilder, api_controller,
-    configuration::{RequestTimeoutConfiguration, WebSocketOptions},
+    configuration::WebSocketOptions,
     controller::{ActionResult, results, route},
-    http_context::{HttpContextRef, WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSocketAcceptContext, WebSocketManager, WebSocketMessage},
+    http_context::{HttpContext, WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSocketAcceptContext, WebSocketManager, WebSocketMessage},
     macros::controller,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -34,7 +34,7 @@ api_controller!(pub SocketController {});
 
 #[controller]
 impl SocketController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
 
@@ -51,6 +51,17 @@ impl SocketController {
             Err(_) => return results::bad_request(()),
         };
         socket.close_async(None).await.unwrap();
+        results::ok(())
+    }
+
+    #[route(["GET"], "/slow-reader")]
+    async fn slow_reader(&mut self) -> impl ActionResult {
+        let mut socket = self.http_context.web_sockets().accept_web_socket_async().await.unwrap();
+        sleep(Duration::from_millis(600)).await;
+        for _ in 0..2 {
+            let message = socket.receive_async().await.unwrap().unwrap();
+            socket.send_async(message).await.unwrap();
+        }
         results::ok(())
     }
 
@@ -76,7 +87,7 @@ async fn server(configure: impl FnOnce(&mut ApplicationBuilder), register: impl 
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let mut builder = ApplicationBuilder::new("WebSocketTest");
     builder.with_loopback_ip().with_http_port(port).add_controllers();
-    builder.configuration.insert::<RequestTimeoutConfiguration>(|cfg| cfg.timeout_seconds = 1);
+    builder.configuration.insert::<asp_dot_rust::configuration::HyperConfig>(|cfg| cfg.action_timeout = 1);
     configure(&mut builder);
     let mut app = builder.build();
     app.use_request_timeout();
@@ -149,7 +160,7 @@ async fn handshake_uses_the_headers_at_the_websocket_middleware() {
         |app| {
             app.Use(async |ctx, next| {
                 ctx.request.headers.remove(header::SEC_WEBSOCKET_VERSION);
-                next(ctx).await;
+                next(ctx).await
             })
             .use_web_sockets()
         },
@@ -268,6 +279,34 @@ async fn keep_alive_requires_the_matching_pong_only_when_a_timeout_is_configured
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn slow_handler_can_resume_after_the_pong_timeout() {
+    let port = server(|builder| {
+        builder.configuration.add_web_sockets(|options| {
+            options.keep_alive_interval = Duration::from_millis(50);
+            options.keep_alive_timeout = Some(Duration::from_millis(150));
+        });
+    }, Application::use_web_sockets).await;
+    let req = format!("ws://127.0.0.1:{port}/slow-reader").into_client_request().unwrap();
+    let (mut socket, _) = handshake(port, req).await.unwrap();
+    for text in ["first", "second"] {
+        socket.send(WebSocketMessage::text(text)).await.unwrap();
+    }
+    timeout(Duration::from_secs(5), async {
+        for expected in ["first", "second"] {
+            loop {
+                let message = socket.next().await.unwrap().unwrap();
+                if message.is_ping() {
+                    socket.flush().await.unwrap();
+                    continue;
+                }
+                assert_eq!(message, WebSocketMessage::text(expected));
+                break;
+            }
+        }
+    }).await.unwrap();
 }
 
 #[tokio::test]

@@ -2,7 +2,7 @@ use crate::logging::LogLevel;
 
 #[derive(Clone, Debug)]
 pub struct LogInfo {
-    pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub timestamp: time::UtcDateTime,
     pub level: LogLevel,
     pub message: String,
 }

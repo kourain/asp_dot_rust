@@ -17,8 +17,12 @@ pub enum BindError {
     MissingField(String),
     /// A form field could not be parsed into the target type.
     ParseField { name: String, value: String },
-    /// Request body could not be read (limit exceeded, I/O, or connection closed).
+    /// Request body could not be read due to I/O failure or a closed connection.
     BodyRead(String),
+    /// The client took too long to send the request body.
+    RequestTimeout,
+    /// Reading the request body exceeded its configured size limit.
+    PayloadTooLarge,
     /// `Content-Type` is missing or not supported for this binder.
     UnsupportedMediaType(String),
     /// Body bytes could not be decoded as UTF-8.
@@ -31,7 +35,7 @@ pub enum BindError {
 
 impl BindError {
     /// HTTP status suggested for this bind failure.
-    /// Route params → 404; query / body / form → 422; body read → 400.
+    /// Route params → 404, invalid values → 422, body reads → 400, 408 or 413.
     pub fn status_code(&self) -> StatusCode {
         match self {
             Self::MissingRouteParam(_) | Self::ParseRouteParam { .. } => StatusCode::NOT_FOUND,
@@ -43,6 +47,8 @@ impl BindError {
             | Self::InvalidUtf8
             | Self::Deserialize(_)
             | Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+            Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
             Self::BodyRead(_) => StatusCode::BAD_REQUEST,
         }
     }
@@ -61,6 +67,8 @@ impl fmt::Display for BindError {
             }
             Self::MissingField(name) => write!(f, "missing field `{name}` in the request body"),
             Self::ParseField { name, value } => write!(f, "cannot parse form field `{name}` from `{value}`"),
+            Self::PayloadTooLarge => f.write_str("request body exceeds configured limit"),
+            Self::RequestTimeout => f.write_str("request body read timed out"),
             Self::BodyRead(msg) => write!(f, "failed to read request body: {msg}"),
             Self::UnsupportedMediaType(ct) => write!(f, "unsupported Content-Type: {ct}"),
             Self::InvalidUtf8 => write!(f, "request body is not valid UTF-8"),

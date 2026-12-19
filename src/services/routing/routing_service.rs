@@ -1,4 +1,4 @@
-use crate::services::routing::{RouteType, RoutingResult, query_string::parse_query_string, routing_result::ResolvedRoute};
+use crate::services::routing::{DecodableValue, RouteType, RoutingResult, query_string::parse_query_string, routing_result::ResolvedRoute};
 use crate::macros::DependencyInjectableService;
 use matchit::Router;
 use std::collections::HashSet;
@@ -12,31 +12,31 @@ pub struct RoutingService {
 impl RoutingService {
     pub fn resolve(&self, uri: &http::Uri, _method: &http::Method) -> ResolvedRoute {
         let query_params = uri.query().map(parse_query_string).unwrap_or_default();
-        let mut resolved = ResolvedRoute { query_params, ..Default::default() };
+        let mut resolved = ResolvedRoute { query_values: query_params, ..Default::default() };
         let Ok(matched) = self._router.at(Self::normalize_path(uri.path())) else {
             return resolved;
         };
         let route = match matched.value {
-            RouteType::Any(route) => route,
+            RouteType::MappedEnpoint(route) => route,
             #[cfg(feature = "controller")]
-            RouteType::ByMethod(methods) => {
+            RouteType::ControllerEndpoint(methods) => {
                 let route = match *_method {
                     http::Method::HEAD => methods.get(_method).or_else(|| methods.get(&http::Method::GET)),
                     _ => methods.get(_method),
                 };
                 let Some(route) = route else {
-                    resolved.router_info = RoutingResult::MethodNotAllowed(methods.keys().cloned().collect());
+                    resolved.route_info = RoutingResult::MethodNotAllowed(methods.keys().cloned().collect());
                     return resolved;
                 };
                 route
             }
         };
 
-        resolved.router_info = RoutingResult::Found(route.clone());
+        resolved.route_info = RoutingResult::Found(route.clone());
         // Decode after matching so an encoded slash stays inside its path segment.
         for (name, raw) in matched.params.iter() {
-            let value = urlencoding::decode(raw).map(|value| value.into_owned()).map_err(|_| raw.to_owned());
-            resolved.path_params.insert(name.to_owned(), value);
+            let decoded = urlencoding::decode(raw).ok().map(std::borrow::Cow::into_owned);
+            resolved.route_values.insert(name.to_owned(), DecodableValue::from_decoded(raw, decoded));
         }
         resolved
     }
@@ -50,8 +50,8 @@ impl RoutingService {
     pub fn get_allowed_methods(&self, path: &str) -> Option<HashSet<http::Method>> {
         match self._router.at(Self::normalize_path(path)).map(|matched| matched.value) {
             #[cfg(feature = "controller")]
-            Ok(RouteType::ByMethod(methods)) => Some(methods.keys().cloned().collect()),
-            Ok(RouteType::Any(_)) => Some(HashSet::new()),
+            Ok(RouteType::ControllerEndpoint(methods)) => Some(methods.keys().cloned().collect()),
+            Ok(RouteType::MappedEnpoint(_)) => Some(HashSet::new()),
             Err(_) => None,
         }
     }

@@ -3,7 +3,7 @@ use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     controller::{ActionResult, get, results},
     dependency_injection::{CfgOption, CfgReload, CfgRequire, Serv},
-    http_context::{HttpContext, HttpContextRef},
+    http_context::HttpContext,
     logging::LOGGER,
     macros::{DependencyInjectableController, DependencyInjectableMiddleware, controller, middleware},
     middleware::MiddlewareNext,
@@ -45,7 +45,7 @@ impl DerivedMiddleware {
         assert!(startup_methods.as_ref().unwrap().contains(&http::Method::GET));
         assert_eq!(startup_methods, routing.get_allowed_methods("/ok"));
         assert_eq!(self.requests.fetch_add(1, SeqCst), DERIVED_REQUESTS.fetch_add(1, SeqCst));
-        self.continuation.next_async(http_context).await;
+        self.continuation.next_async(http_context).await.unwrap();
     }
 }
 
@@ -65,7 +65,7 @@ impl DiMiddleware {
         assert_eq!(self.startup.get_allowed_methods("/ok"), request.get_allowed_methods("/ok"));
         assert!(config.capture().unwrap().enabled);
         REQUESTS.fetch_add(1, SeqCst);
-        self.next.next_async(http_context).await;
+        self.next.next_async(http_context).await.unwrap();
     }
 }
 
@@ -74,13 +74,13 @@ api_controller!(pub DiController {
 });
 #[controller]
 impl DiController {
-    fn new(http_context: HttpContextRef, routing: Serv<RoutingService>, config: CfgOption<DiSettings>) -> Self {
+    fn new(http_context: HttpContext, routing: Serv<RoutingService>, config: CfgOption<DiSettings>) -> Self {
         assert!(config.unwrap().enabled);
         Self { http_context, routing }
     }
     #[get("/ok")]
     pub async fn ok(&mut self) -> impl ActionResult {
-        assert!(self.routing.get_allowed_methods(self.http_context.request.path()).unwrap().contains(&http::Method::GET));
+        assert!(self.routing.get_allowed_methods(self.http_context.request.raw_path()).unwrap().contains(&http::Method::GET));
         results::ok("ok")
     }
 }
@@ -106,7 +106,7 @@ mod derived_controller {
         async fn get(&self) -> impl ActionResult {
             assert!(self.settings.enabled);
             assert!(!self.marker);
-            assert!(self.routing.get_allowed_methods(self.http_context.request.path()).unwrap().contains(&http::Method::GET));
+            assert!(self.routing.get_allowed_methods(self.http_context.request.raw_path()).unwrap().contains(&http::Method::GET));
             ok("derived")
         }
     }
@@ -125,7 +125,7 @@ fn request(port: u16, path: &str) -> String {
 async fn startup_and_request_dependencies_are_injected() {
     LOGGER::disable();
     let port = 18936;
-    let mut builder = ApplicationBuilder::new("draft_di");
+    let mut builder = ApplicationBuilder::new("middleware_di");
     builder.with_loopback_ip().with_http_port(port);
     builder.configuration.insert::<DiSettings>(|config| config.enabled = true);
     builder.add_controllers();

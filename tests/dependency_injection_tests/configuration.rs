@@ -1,7 +1,6 @@
 use asp_dot_rust::{
     ApplicationBuilder,
     dependency_injection::{CfgOption, CfgReload, CfgRequire},
-    services::configuration::ConfigurationService,
 };
 use asp_dot_rust_macros::{DependencyInjectableService, inject};
 use serde::Deserialize;
@@ -79,25 +78,15 @@ async fn inject_attribute_injects_every_configuration_wrapper() {
 }
 
 #[tokio::test]
-async fn a_configuration_loaded_after_the_service_was_built_reaches_only_the_reload_handle() {
+async fn configuration_is_available_to_injected_wrappers_immediately_after_build() {
     let mut builder = ApplicationBuilder::new("TestDiConfigLoadedLate");
     builder.configuration.add_toml_file("tests/fixtures/app_settings.toml", false).configure::<DiSettings>("app_setting");
     builder.service.add_scoped::<OptionalConfigService>();
     builder.service.add_singleton::<ReloadOnlyService>();
     let app = builder.build();
 
-    // resolved before `reload_all_async`: the snapshot has no value, the handle follows the load
-    let before = app.service_provider.create_scope().get_service::<OptionalConfigService>().await;
     let handle_service = app.service_provider.get_service::<ReloadOnlyService>().await;
-    assert!(!before.option.has_value());
-    assert!(!handle_service.reload.capture().has_value());
-
-    app.service_provider.get_service::<ConfigurationService>().await.load_all_async().await;
-
-    assert!(!before.option.has_value(), "a snapshot never changes");
     assert_eq!(handle_service.reload.capture().unwrap().max_connections, 128);
-
-    // a service built after the load sees the value
     let after = app.service_provider.create_scope().get_service::<OptionalConfigService>().await;
     assert_eq!(after.option.clone().unwrap().app_name, "asp_dot_rust demo");
 }

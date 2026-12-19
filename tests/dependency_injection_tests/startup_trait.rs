@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use asp_dot_rust::{Application, ApplicationBuilder};
+use asp_dot_rust::{Application, ApplicationBuilder, configuration::HostBuilder};
 
 use crate::dependency_injection_tests::services::*;
 
@@ -10,7 +10,7 @@ mod controller {
         api_controller,
         controller::{ActionResult, get, results::ok},
         dependency_injection::Serv,
-        http_context::HttpContextRef,
+        http_context::HttpContext,
         macros::{controller_inject, controller_route},
     };
 
@@ -19,7 +19,7 @@ mod controller {
     #[controller_route]
     #[controller_inject]
     impl NotifierController {
-        fn new(http_context: HttpContextRef, #[di(key = "email")] _: Serv<dyn Notifier>) -> Self {
+        fn new(http_context: HttpContext, #[di(key = "email")] _: Serv<dyn Notifier>) -> Self {
             Self { http_context }
         }
 
@@ -55,6 +55,7 @@ async fn startup_error(app: Application) -> String {
 #[tokio::test]
 async fn startup_reports_the_path_to_an_unbound_trait() {
     let mut builder = ApplicationBuilder::new("StartupUnboundTrait");
+    builder.configuration.update::<HostBuilder>(|host| host.service_provider.validate_on_build = false);
     builder.service.add_singleton::<GreeterConsumer>();
 
     let error = startup_error(builder.build()).await;
@@ -65,6 +66,7 @@ async fn startup_reports_the_path_to_an_unbound_trait() {
 #[tokio::test]
 async fn startup_reports_the_key_of_an_unbound_keyed_trait() {
     let mut builder = ApplicationBuilder::new("StartupUnboundKeyedTrait");
+    builder.configuration.update::<HostBuilder>(|host| host.service_provider.validate_on_build = false);
     builder.service.add_singleton::<NotifierConsumer>();
     builder.service.add_singleton_as::<dyn Notifier, EmailNotifier>(|service| service);
 

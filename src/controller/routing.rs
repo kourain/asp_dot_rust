@@ -1,21 +1,49 @@
 use std::collections::HashMap;
 
-use crate::controller::BindError;
-use crate::services::routing::RouteAttributeMap;
+use crate::{
+    AspError, AspResult,
+    controller::{ActionResult, BindError, results},
+    services::routing::RouteAttributeMap,
+};
 
 #[deprecated(note = "Routing will be removed, use Controller instead")]
 pub use crate::controller::Controller as Routing;
 
-/// A failure to dispatch an action or bind its arguments.
+/// A failure to dispatch an action, bind its arguments, or run it.
 #[derive(Debug)]
 pub enum RoutingError {
     ActionNotFound,
     Bind(BindError),
+    Action(AspError),
 }
 
 impl From<BindError> for RoutingError {
     fn from(error: BindError) -> Self {
         Self::Bind(error)
+    }
+}
+
+/// Converts a controller action's return value to the dispatch result.
+#[doc(hidden)]
+pub trait IntoActionResult<'a> {
+    fn into_action_result(self) -> Result<Box<dyn ActionResult + 'a>, RoutingError>;
+}
+
+impl<'a, T: Into<Box<dyn ActionResult + 'a>>> IntoActionResult<'a> for T {
+    fn into_action_result(self) -> Result<Box<dyn ActionResult + 'a>, RoutingError> {
+        Ok(self.into())
+    }
+}
+
+impl<'a, T: Into<Box<dyn ActionResult + 'a>>> IntoActionResult<'a> for AspResult<T> {
+    fn into_action_result(self) -> Result<Box<dyn ActionResult + 'a>, RoutingError> {
+        self.map(Into::into).map_err(RoutingError::Action)
+    }
+}
+
+impl<'a> IntoActionResult<'a> for AspResult {
+    fn into_action_result(self) -> Result<Box<dyn ActionResult + 'a>, RoutingError> {
+        self.map(|()| results::no_content().into()).map_err(RoutingError::Action)
     }
 }
 
@@ -38,7 +66,7 @@ impl ActionRoute {
     }
 
     /// Sets an attribute of this route, an attribute with the same key is replaced.
-    /// The value is stored as its own type, `RouteAttribute::get::<T>` reads it back with exactly that type.
+    /// Read the value with `EndpointMetadata::get::<T>` using its exact stored type.
     pub fn with_attribute<V: std::any::Any + Send + Sync + 'static>(mut self, key: &'static str, value: V) -> Self {
         self.route_attribute_map.insert(key, Box::new(value));
         self

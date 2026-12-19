@@ -1,38 +1,87 @@
 # ASP.RS
 
-Hard code a minimal framework, style base on ASP.NET (C#)
+ASP.RS is a Rust web framework inspired by ASP.NET Core. It runs on Tokio and Hyper and supports async handlers, controllers, middleware and dependency injection.
 
 ## Quick Start
 
-### 1. Create a application
+### 1. Create a project
 
-## MVC
+Use a Rust 2024 project and add the framework and Tokio.
 
-### 1. Controller
+```sh
+cargo new hello
+cd hello
+cargo add asp_dot_rust@0.3.2
+cargo add tokio@1 --features macros,rt-multi-thread
+```
 
-Minimal Controller with routing, matched by a `matchit`-based radix tree
-router with dynamic path parameters (`/{id}`) and per-method dispatch.
+### 2. Add two endpoints
 
-See [`docs/routing.md`](docs/routing.md) for the full guide, including path
-parameters, query string parsing, and `404`/`405` resolution.
+Replace `src/main.rs` with the following code. The default `controller` feature enables the greeting action. The health check uses a mapped handler that accepts any HTTP method.
 
-You can also register an async handler with `app.map`, wrap requests with `app.Use`, or accept a WebSocket connection. [Mapped handlers](docs/routing.md#mapping-a-handler-directly) · [Inline middleware](docs/middleware.md#register-an-inline-handler) · [WebSockets](docs/web_sockets.md)
+```rust
+use asp_dot_rust::{
+    ApplicationBuilder, api_controller, prelude::*,
+    third_party::{async_trait, http::StatusCode},
+};
 
-### 2. Model
+api_controller!(pub HelloController {});
 
-Not available yet
+#[controller_route("hello")]
+#[controller_inject]
+impl HelloController {
+    fn new(http_context: HttpContext) -> Self {
+        Self { http_context }
+    }
 
-### 3. View
+    #[get("/{name}")]
+    pub async fn greet(&self, name: FromRoute<String>) -> impl ActionResult {
+        results::ok(format!("Hello, {}!", *name))
+    }
+}
 
-Not available yet
+#[tokio::main]
+async fn main() {
+    let mut builder = ApplicationBuilder::new("hello");
+    builder.add_controllers();
+    let mut app = builder.build();
 
-## Dependency Injection
+    app.map("/health", async |ctx| {
+        ctx.response.status_code = StatusCode::OK;
+        ctx.response.body = b"ok".to_vec();
+    });
 
-ASP.RS includes a lightweight, `TypeId`-based dependency injection container inspired by ASP.NET Core's `IServiceCollection`.
+    app.run().await;
+}
+```
 
-Use `add_singleton`, `add_scoped`, and `add_transient` to register services. `Application::run()` validates declared constructor dependencies before serving requests.
+### 3. Configure and run
 
-See [`docs/dependency_injection.md`](docs/dependency_injection.md) for the full guide, including configuration injection, controller injection, and known limitations.
+Create `appsettings.toml` next to `Cargo.toml`. This example limits the number of concurrent requests. Omitted settings keep their defaults.
+
+```toml
+[hyper_server]
+max_concurrent_requests = 100
+```
+
+Run `cargo run` from the project directory. The default listener is `127.0.0.1:8080`. Try both endpoints in another terminal.
+
+```sh
+curl http://127.0.0.1:8080/health
+# ok
+curl http://127.0.0.1:8080/hello/Rust
+# Hello, Rust!
+```
+
+Stop the server with Ctrl+C. To use another port, call `builder.with_http_port(3000)` before `builder.build()`.
+
+## Guides
+
+- [Routing](docs/routing.md), [model binding](docs/model_binding.md) and [Swagger](docs/swagger.md)
+- [Middleware](docs/middleware.md), [dependency injection](docs/dependency_injection.md) and [logging](docs/logging.md)
+- [Configuration and environment](docs/appsettings.md), [command-line arguments](docs/command_line_args.md) and [server limits and TLS](docs/hyper_server.md)
+- [Streaming responses](docs/stream_response.md), [compression](docs/compression.md) and [WebSockets](docs/web_sockets.md)
+- [Upgrading to 0.3.2](changelog.md#032-breaking-change) and [macro changes](asp_dot_rust_macros/changelog.md#031)
 
 ## License
 

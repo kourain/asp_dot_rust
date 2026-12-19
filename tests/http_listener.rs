@@ -1,3 +1,5 @@
+#[path = "http_listener/controller_guard.rs"]
+mod controller_guard;
 #[path = "http_listener/body_fields.rs"]
 mod body_fields;
 #[path = "http_listener/static_files.rs"]
@@ -6,9 +8,9 @@ mod static_files;
 mod wrapper_types;
 
 use asp_dot_rust::{
-    Application, ApplicationBuilder, api_controller,
+    Application, ApplicationBuilder, AspError, AspResult, HttpErrorResponse, api_controller,
     controller::{ControllerActionFieldValidate, ActionResult, Body, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromQuery, FromRoute, Validate, ValidationError, get, post, query, results, route},
-    http_context::{HttpContextRef, HttpHeaderExt},
+    http_context::{HttpContext, HttpHeaderExt},
     logging::LOGGER,
     macros::{controller_inject, controller_route},
 };
@@ -16,7 +18,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
-use asp_dot_rust::configuration::{CorsConfiguration, HyperConfig, RequestTimeoutConfiguration};
+use asp_dot_rust::configuration::{CorsConfiguration, HyperConfig};
 
 api_controller!(pub ListenerController {});
 
@@ -52,15 +54,49 @@ impl Validate for LimitedSearch {
     }
 }
 
+struct ReservationService;
+
+impl ReservationService {
+    fn reserve(&self) -> AspResult {
+        let mut response = HttpErrorResponse::new(http::StatusCode::TOO_MANY_REQUESTS, br#"{"error":"queue_full"}"#.to_vec());
+        response.headers.insert_str("content-type", "application/json");
+        response.headers.insert_str("retry-after", "30");
+        Err(AspError::new("private reservation queue details").with_response(response))
+    }
+}
+
 #[controller_route]
 #[controller_inject]
 impl ListenerController {
-    fn new(http_context: HttpContextRef) -> Self {
+    fn new(http_context: HttpContext) -> Self {
         Self { http_context }
     }
     #[get("/listener")]
     pub async fn listener(&self) -> impl ActionResult {
         results::ok("listening")
+    }
+    #[get("/fallible-controller/{id}")]
+    async fn fallible_controller(&self, id: FromRoute<u32>) -> AspResult<impl ActionResult> {
+        if *id == 0 {
+            Err(std::io::Error::other("private controller error"))?;
+        }
+        Ok(results::created(format!("item {id}", id = *id)))
+    }
+    #[get("/fallible-controller-boxed")]
+    fn fallible_controller_boxed(&self) -> AspResult<Box<dyn ActionResult + '_>> {
+        Ok(results::ok(self.http_context.request.raw_path()).into())
+    }
+    #[get("/fallible-controller-empty")]
+    async fn fallible_controller_empty(&self) -> AspResult {
+        Ok(())
+    }
+    #[post("/reservation")]
+    async fn reserve(&mut self) -> AspResult {
+        self.http_context.response.headers.insert_str("content-encoding", "gzip");
+        self.http_context.response.headers.insert_str("content-length", "999");
+        self.http_context.response.headers.insert_str("x-request-marker", "preserved");
+        ReservationService.reserve()?;
+        Ok(())
     }
     #[post("/upload")]
     pub async fn upload(&self) -> impl ActionResult {
@@ -188,14 +224,14 @@ impl ListenerController {
     }
 }
 
-asp_dot_rust::middleware!(pub RuntimeMiddleware, |ctx, next| {
+asp_dot_rust::middleware!(pub RuntimeMiddleware, |ctx, next| -> AspResult {
     ctx.response.headers.insert_str("X-Runtime-Middleware", "active");
-    next.next_async(ctx).await;
+    next.next_async(ctx).await
 });
 
-asp_dot_rust::middleware!(pub VaryByLanguage, |ctx, next| {
+asp_dot_rust::middleware!(pub VaryByLanguage, |ctx, next| -> AspResult {
     ctx.response.headers.insert_str("Vary", "Accept-Language");
-    next.next_async(ctx).await;
+    next.next_async(ctx).await
 });
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -215,9 +251,11 @@ async fn cors_preserves_vary_and_routes_ordinary_options() {
     )
     .await;
 
-    for (headers, expected_status) in [("", 405), ("Origin: https://example.test\r\n", 405), ("Origin: https://other.test\r\n", 403)] {
+    // A disallowed origin gets no CORS headers, but the request still reaches routing.
+    for (headers, allow_origin) in [("", None), ("Origin: https://example.test\r\n", Some("https://example.test")), ("Origin: https://other.test\r\n", None)] {
         let response = raw_request(port, "OPTIONS", "/listener", headers).await;
-        assert_eq!(status_of(&response), expected_status, "{response}");
+        assert_eq!(status_of(&response), 405, "{response}");
+        assert_eq!(header_of(&response, "access-control-allow-origin").as_deref(), allow_origin, "{response}");
         let vary: Vec<_> = response
             .lines()
             .filter_map(|line| line.split_once(':'))
@@ -230,16 +268,19 @@ async fn cors_preserves_vary_and_routes_ordinary_options() {
         let response = raw_request(port, "OPTIONS", path, "Origin: https://example.test\r\nAccess-Control-Request-Method: GET\r\n").await;
         assert_eq!(status_of(&response), 204);
         assert_eq!(header_of(&response, "access-control-allow-methods").as_deref(), Some(methods));
+        assert_eq!(header_of(&response, "access-control-max-age").as_deref(), Some("86400"));
     }
+    // The preflight is answered, but without CORS headers the browser rejects the origin.
+    let response = raw_request(port, "OPTIONS", "/any-method", "Origin: https://other.test\r\nAccess-Control-Request-Method: GET\r\n").await;
+    assert_eq!(status_of(&response), 204, "{response}");
+    for name in ["access-control-allow-origin", "access-control-allow-methods", "access-control-max-age"] {
+        assert!(header_of(&response, name).is_none(), "{name}: {response}");
+    }
+    // A same-origin request still sends Origin and must reach its handler.
+    let response = raw_request(port, "POST", "/any-method", "Origin: https://other.test\r\nContent-Length: 0\r\n").await;
+    assert_eq!(status_of(&response), 204, "{response}");
+    assert!(header_of(&response, "access-control-allow-origin").is_none(), "{response}");
 }
-
-asp_dot_rust::middleware!(pub StalledResponse, |ctx, _next| {
-    ctx.response.headers.insert_str("Content-Encoding", "gzip");
-    ctx.response.headers.insert_str("Content-Type", "application/json");
-    ctx.response.headers.insert_str("ETag", "\"original\"");
-    ctx.response.headers.insert_str("Content-Length", "999");
-    std::future::pending::<()>().await;
-});
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn timeout_sends_headers_for_its_own_body() {
@@ -247,20 +288,49 @@ async fn timeout_sends_headers_for_its_own_body() {
     start(
         port,
         |builder| {
-            builder.configuration.insert(|cfg: &mut RequestTimeoutConfiguration| cfg.timeout_seconds = 0);
+            builder.configuration.insert(|cfg: &mut HyperConfig| cfg.action_timeout = 1);
         },
         |app| {
-            app.use_request_timeout().use_middleware::<StalledResponse>();
+            app.use_request_timeout();
+            app.map("/stalled", async |ctx| {
+                ctx.response.headers.insert_str("Content-Encoding", "gzip");
+                ctx.response.headers.insert_str("Content-Type", "application/json");
+                ctx.response.headers.insert_str("ETag", "\"original\"");
+                ctx.response.headers.insert_str("Content-Length", "999");
+                std::future::pending::<()>().await;
+            });
         },
     )
     .await;
-    let response = raw_request(port, "GET", "/listener", "").await;
+    let response = raw_request(port, "GET", "/stalled", "").await;
     assert_eq!(status_of(&response), 408, "{response}");
     assert_eq!(body_of(&response), "Request Timeout");
     assert_eq!(header_of(&response, "content-type").as_deref(), Some("text/plain; charset=utf-8"));
     assert_eq!(header_of(&response, "content-length").as_deref(), Some("15"));
     assert!(header_of(&response, "content-encoding").is_none());
     assert!(header_of(&response, "etag").is_none());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn action_timeout_needs_the_request_timeout_middleware() {
+    let port = 18723;
+    start(
+        port,
+        |builder| {
+            builder.configuration.insert(|cfg: &mut HyperConfig| cfg.action_timeout = 1);
+        },
+        |app| {
+            app.map("/slow", async |ctx| {
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                ctx.response.status_code = http::StatusCode::OK;
+                ctx.response.body = b"finished".to_vec();
+            });
+        },
+    )
+    .await;
+    let response = raw_request(port, "GET", "/slow", "").await;
+    assert_eq!(status_of(&response), 200, "{response}");
+    assert_eq!(body_of(&response), "finished");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -337,10 +407,121 @@ async fn startup_fails_loudly_when_a_port_is_taken() {
     let mut builder = ApplicationBuilder::new("Taken");
     builder.with_loopback_ip().with_http_port(18704);
     builder.add_controllers();
-    let result = tokio::spawn(builder.build().run()).await;
+    let mut run = tokio::spawn(builder.build().run());
+    let result = tokio::time::timeout(Duration::from_secs(5), &mut run).await;
+    run.abort();
     drop(taken);
-    let error = result.expect_err("run() should have panicked");
-    assert!(error.is_panic());
+    let error = result.expect("the bind error should stop the app").expect_err("run() should have panicked");
+    let message = error.into_panic().downcast::<String>().expect("expected a hosted-service error");
+    assert!(message.contains("hosted_service::web_application_host_service::WebApplicationHostService:"), "{message}");
+}
+
+#[tokio::test]
+async fn hosted_service_failure_stops_workers_and_http() {
+    use asp_dot_rust::{
+        dependency_injection::Serv,
+        hosted_service::BackGroundService,
+        macros::inject,
+        services::service_provider::ServiceType,
+    };
+    use std::{future::pending, io};
+    use tokio::sync::Notify;
+
+    #[derive(Default)]
+    struct Signals {
+        fail: Notify,
+        started: Notify,
+        stopped: Notify,
+    }
+
+    #[inject]
+    impl Signals {
+        fn new() -> Self {
+            Self::default()
+        }
+    }
+
+    struct FailingWorker(Serv<Signals>);
+
+    #[inject]
+    impl FailingWorker {
+        fn new(signals: Serv<Signals>) -> Self {
+            Self(signals)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl BackGroundService for FailingWorker {
+        async fn invoke_async(&mut self) {
+            self.0.fail.notified().await;
+            panic!("worker failed");
+        }
+    }
+
+    struct PendingWorker(Serv<Signals>);
+
+    #[inject]
+    impl PendingWorker {
+        fn new(signals: Serv<Signals>) -> Self {
+            Self(signals)
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl BackGroundService for PendingWorker {
+        async fn invoke_async(&mut self) {
+            self.0.started.notify_one();
+            pending().await
+        }
+    }
+
+    impl Drop for PendingWorker {
+        fn drop(&mut self) {
+            self.0.stopped.notify_one();
+        }
+    }
+
+    let port = 18977;
+    let address = ("127.0.0.1", port);
+    let signals = Arc::new(Signals::default());
+    let mut builder = ApplicationBuilder::new("hosted-service-failure");
+    builder.service.add_instance(signals.clone(), ServiceType::Singleton);
+    builder.with_loopback_ip().with_http_port(port).add_hosted_service::<FailingWorker>().add_hosted_service::<PendingWorker>();
+    let mut app = builder.build();
+    // the request never completes, so the accepted connection stays open until the host stops
+    let accepted = Arc::new(Notify::new());
+    let request_seen = accepted.clone();
+    app.Use(async move |_, _| {
+        request_seen.notify_one();
+        pending::<()>().await;
+    });
+    let mut run = tokio::spawn(app.run());
+
+    let result = tokio::time::timeout(Duration::from_secs(5), async {
+        signals.started.notified().await;
+        let mut socket = loop {
+            if let Ok(socket) = TcpStream::connect(address).await {
+                break socket;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        };
+        socket.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        accepted.notified().await;
+        signals.fail.notify_one();
+        let error = (&mut run).await.expect_err("the failed worker should stop the app");
+        let message = error.into_panic().downcast::<&str>().expect("expected the original panic payload");
+        assert_eq!(*message, "worker failed");
+        signals.stopped.notified().await;
+        assert!(TcpStream::connect(address).await.is_err(), "the HTTP listener is still open");
+        match socket.read(&mut [0]).await {
+            Ok(0) => {}
+            Err(error) if error.kind() == io::ErrorKind::ConnectionReset => {}
+            result => panic!("the accepted HTTP connection was not closed: {result:?}"),
+        }
+    })
+    .await;
+    run.abort();
+    result.expect("the hosted services and HTTP listener should stop together");
 }
 
 fn limits(max_headers: usize, max_body: usize) -> impl FnOnce(&mut ApplicationBuilder) {
@@ -719,7 +900,7 @@ async fn inline_middleware_wraps_and_can_short_circuit() {
     let port = 18769;
     start(port, |_| {}, |app| {
         app.Use(async |ctx, next| {
-            next(ctx).await;
+            next(ctx).await.unwrap();
             ctx.response.headers.insert_str("x-outer", "returned");
         });
         let body = String::from("handled");
@@ -727,9 +908,9 @@ async fn inline_middleware_wraps_and_can_short_circuit() {
             if ctx.request.path() == "/inline" {
                 ctx.response.status_code = http::StatusCode::OK;
                 ctx.response.body = body.as_bytes().to_vec();
-                return;
+                return Ok(());
             }
-            next(ctx).await;
+            next(ctx).await
         });
     }).await;
 
@@ -738,4 +919,89 @@ async fn inline_middleware_wraps_and_can_short_circuit() {
         assert_eq!(body_of(&response), expected);
         assert_eq!(header_of(&response, "x-outer").as_deref(), Some("returned"));
     }
+}
+
+asp_dot_rust::middleware!(FallibleMiddleware, |ctx, next| -> AspResult {
+    if ctx.request.path().starts_with("/middleware-error") {
+        ctx.response.headers.insert_str("content-encoding", "gzip");
+        ctx.response.body = b"unfinished response".to_vec();
+        Err(std::io::Error::other("private error details"))?;
+    }
+    next.next_async(ctx).await
+});
+
+asp_dot_rust::middleware!(CatchMiddlewareError, |ctx, next| -> AspResult {
+    if ctx.request.path() == "/middleware-error-caught" {
+        let error = next.next_async(ctx).await.expect_err("expected middleware error");
+        let source = std::error::Error::source(&error).and_then(|source| source.downcast_ref::<std::io::Error>());
+        assert_eq!(source.map(std::io::Error::kind), Some(std::io::ErrorKind::Other));
+        ctx.response.headers.remove(http::header::CONTENT_ENCODING);
+        ctx.response.status_code = http::StatusCode::BAD_GATEWAY;
+        ctx.response.body = b"Recovered".to_vec();
+        return Ok(());
+    }
+    next.next_async(ctx).await
+});
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fallible_middleware_handles_ok_and_err() {
+    let port = 18770;
+    start(port, |_| {}, |app| {
+        app.Use(async |ctx, next| next(ctx).await);
+        app.use_middleware::<CatchMiddlewareError>();
+        app.use_middleware::<FallibleMiddleware>();
+    })
+    .await;
+
+    let success = raw_request(port, "GET", "/listener", "").await;
+    assert_eq!(status_of(&success), 200);
+    assert_eq!(body_of(&success), "listening");
+
+    let failure = raw_request(port, "GET", "/middleware-error", "").await;
+    assert_eq!(status_of(&failure), 500);
+    assert_eq!(body_of(&failure), "Internal Server Error");
+    assert_eq!(header_of(&failure, "content-type"), None);
+    assert_eq!(header_of(&failure, "content-encoding"), None);
+
+    let caught = raw_request(port, "GET", "/middleware-error-caught", "").await;
+    assert_eq!(status_of(&caught), 502);
+    assert_eq!(body_of(&caught), "Recovered");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn controller_actions_accept_asp_result() {
+    let port = 18771;
+    start(port, |_| {}, |_| {}).await;
+
+    for (path, status, body) in [
+        ("/listener", 200, "listening"),
+        ("/fallible-controller/1", 201, "item 1"),
+        ("/fallible-controller/0", 500, "Internal Server Error"),
+        ("/fallible-controller-boxed", 200, "/fallible-controller-boxed"),
+        ("/fallible-controller-empty", 204, ""),
+    ] {
+        let response = raw_request(port, "GET", path, "").await;
+        assert_eq!(status_of(&response), status, "{path}: {response}");
+        assert_eq!(body_of(&response), body, "{path}");
+    }
+
+    let binding_error = raw_request(port, "GET", "/fallible-controller/invalid", "").await;
+    assert_eq!(status_of(&binding_error), 404, "{binding_error}");
+    assert!(body_of(&binding_error).contains("cannot parse route parameter `id`"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn service_error_sets_the_http_response() {
+    let port = 18772;
+    start(port, |_| {}, |_| {}).await;
+
+    let response = raw_request(port, "POST", "/reservation", "").await;
+    let expected_body = r#"{"error":"queue_full"}"#;
+    assert_eq!(status_of(&response), 429, "{response}");
+    assert_eq!(body_of(&response), expected_body);
+    assert_eq!(header_of(&response, "content-type").as_deref(), Some("application/json"));
+    assert_eq!(header_of(&response, "retry-after").as_deref(), Some("30"));
+    assert_eq!(header_of(&response, "x-request-marker").as_deref(), Some("preserved"));
+    assert_eq!(header_of(&response, "content-encoding"), None);
+    assert_eq!(header_of(&response, "content-length"), Some(expected_body.len().to_string()));
 }

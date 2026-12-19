@@ -43,6 +43,7 @@ The middleware captures its settings when the pipeline is built. Missing TOML fi
 ## Behavior
 
 - Compression skips a response whose headers have already been sent, an empty body, a body below `min_size`, and responses with status 1xx, 204, 304 or 206.
+- [Static file middleware](./middleware.md#static-file-ranges) buffers full GET responses up to 64 KiB. Larger files and single-range responses stream directly and bypass compression.
 - It also skips responses with `Content-Encoding` or `Content-Range`, or whose first `Cache-Control` value contains `no-transform` (case-insensitive substring match).
 - Excluded content types use case-insensitive prefix matching for `image/` (except `image/svg+xml`), `audio/`, `video/`, `text/event-stream` and `application/grpc`.
 - On a compressed response: `Content-Encoding` is set, `Content-Length` is replaced,
