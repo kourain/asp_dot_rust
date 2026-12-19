@@ -251,9 +251,11 @@ async fn cors_preserves_vary_and_routes_ordinary_options() {
     )
     .await;
 
-    for (headers, expected_status) in [("", 405), ("Origin: https://example.test\r\n", 405), ("Origin: https://other.test\r\n", 403)] {
+    // A disallowed origin gets no CORS headers, but the request still reaches routing.
+    for (headers, allow_origin) in [("", None), ("Origin: https://example.test\r\n", Some("https://example.test")), ("Origin: https://other.test\r\n", None)] {
         let response = raw_request(port, "OPTIONS", "/listener", headers).await;
-        assert_eq!(status_of(&response), expected_status, "{response}");
+        assert_eq!(status_of(&response), 405, "{response}");
+        assert_eq!(header_of(&response, "access-control-allow-origin").as_deref(), allow_origin, "{response}");
         let vary: Vec<_> = response
             .lines()
             .filter_map(|line| line.split_once(':'))
@@ -266,7 +268,18 @@ async fn cors_preserves_vary_and_routes_ordinary_options() {
         let response = raw_request(port, "OPTIONS", path, "Origin: https://example.test\r\nAccess-Control-Request-Method: GET\r\n").await;
         assert_eq!(status_of(&response), 204);
         assert_eq!(header_of(&response, "access-control-allow-methods").as_deref(), Some(methods));
+        assert_eq!(header_of(&response, "access-control-max-age").as_deref(), Some("86400"));
     }
+    // The preflight is answered, but without CORS headers the browser rejects the origin.
+    let response = raw_request(port, "OPTIONS", "/any-method", "Origin: https://other.test\r\nAccess-Control-Request-Method: GET\r\n").await;
+    assert_eq!(status_of(&response), 204, "{response}");
+    for name in ["access-control-allow-origin", "access-control-allow-methods", "access-control-max-age"] {
+        assert!(header_of(&response, name).is_none(), "{name}: {response}");
+    }
+    // A same-origin request still sends Origin and must reach its handler.
+    let response = raw_request(port, "POST", "/any-method", "Origin: https://other.test\r\nContent-Length: 0\r\n").await;
+    assert_eq!(status_of(&response), 204, "{response}");
+    assert!(header_of(&response, "access-control-allow-origin").is_none(), "{response}");
 }
 
 asp_dot_rust::middleware!(pub StalledResponse, |ctx, _next| {
