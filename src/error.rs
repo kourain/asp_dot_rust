@@ -7,6 +7,9 @@ use std::{
 
 use http::{HeaderMap, StatusCode};
 
+#[cfg(feature = "controller")]
+use crate::controller::{ActionResult, results::RouteResult};
+
 pub(crate) const SOURCE_FILE: &str = file!();
 
 /// A result with the framework's shared error type.
@@ -18,7 +21,34 @@ pub struct AspError {
     source: Box<dyn Error + Send + Sync>,
     backtrace: Backtrace,
     response: Option<Box<HttpErrorResponse>>,
+    #[cfg(feature = "controller")]
+    result: Option<ErrorActionResult>,
 }
+
+#[cfg(feature = "controller")]
+struct ErrorActionResult(Box<dyn ActionResult>);
+
+#[cfg(feature = "controller")]
+impl fmt::Debug for ErrorActionResult {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_tuple("ActionResult").field(&self.0.status_code()).finish()
+    }
+}
+
+/// The source of an error created from an action result.
+#[cfg(feature = "controller")]
+#[derive(Debug)]
+struct ActionResultError(StatusCode);
+
+#[cfg(feature = "controller")]
+impl Display for ActionResultError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "action result {}", self.0)
+    }
+}
+
+#[cfg(feature = "controller")]
+impl Error for ActionResultError {}
 
 /// The public HTTP response attached to an [AspError].
 #[derive(Debug)]
@@ -44,7 +74,13 @@ impl AspError {
     /// Wraps an error or a message.
     #[track_caller]
     pub fn new(error: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
-        Self { source: error.into(), backtrace: Backtrace::capture(), response: None }
+        Self {
+            source: error.into(),
+            backtrace: Backtrace::capture(),
+            response: None,
+            #[cfg(feature = "controller")]
+            result: None,
+        }
     }
 
     /// Returns the backtrace captured when this error was created. Set
@@ -76,6 +112,44 @@ impl AspError {
 
     pub(crate) fn into_response(self) -> Option<HttpErrorResponse> {
         self.response.map(|response| *response)
+    }
+}
+
+#[cfg(feature = "controller")]
+impl AspError {
+    /// Creates an error that is written as `result`, with content negotiation, instead of being
+    /// reported as an unhandled error. Use it for an expected outcome such as 404 or 409.
+    /// No backtrace is captured.
+    pub fn from_result(result: impl ActionResult + 'static) -> Self {
+        Self {
+            source: Box::new(ActionResultError(result.status_code())),
+            backtrace: Backtrace::disabled(),
+            response: None,
+            result: Some(ErrorActionResult(Box::new(result))),
+        }
+    }
+
+    /// Attaches the action result to write if this error reaches the router or the HTTP listener
+    /// before the response has started. It takes precedence over [AspError::with_response].
+    #[must_use]
+    pub fn with_result(mut self, result: impl ActionResult + 'static) -> Self {
+        self.result = Some(ErrorActionResult(Box::new(result)));
+        self
+    }
+
+    pub fn action_result(&self) -> Option<&dyn ActionResult> {
+        self.result.as_ref().map(|result| result.0.as_ref())
+    }
+
+    pub(crate) fn take_action_result(&mut self) -> Option<Box<dyn ActionResult>> {
+        self.result.take().map(|result| result.0)
+    }
+}
+
+#[cfg(feature = "controller")]
+impl<T: Send + Sync + 'static> From<RouteResult<T>> for AspError {
+    fn from(result: RouteResult<T>) -> Self {
+        Self::from_result(result)
     }
 }
 

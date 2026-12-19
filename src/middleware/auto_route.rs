@@ -79,7 +79,15 @@ impl Middleware for RoutingMiddleware {
                                 response.headers.set_content_length(response.body.len());
                             }
                             Err(RoutingError::ActionNotFound) => set_status_response(&mut http_context.response, StatusCode::NOT_FOUND),
-                            Err(RoutingError::Action(error)) => return Err(error),
+                            Err(RoutingError::Action(mut error)) => {
+                                let context: &mut crate::http_context::HttpContextValue = http_context;
+                                match error.take_action_result() {
+                                    Some(result) if !context.response.has_started() => {
+                                        crate::controller::write_result(&context.request.headers, &mut context.response, result).await;
+                                    }
+                                    _ => return Err(error),
+                                }
+                            }
                         }
                     }
                 };

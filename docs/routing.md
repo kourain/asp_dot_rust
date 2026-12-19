@@ -185,6 +185,34 @@ fn reject_reservation() -> AspResult {
 }
 ```
 
+An `AspError` can also carry an action result. `?` converts a `RouteResult` into such an error, and `AspError::from_result(result)` wraps any `ActionResult`. The router writes the result, with content negotiation, instead of propagating the error. An error that reaches the HTTP listener from middleware is written the same way. The listener does not log it as an unhandled error. `error.with_result(result)` attaches a result to an error that keeps its source. The result takes precedence over `with_response`. `error.action_result()` returns the attached result. If the response has already started, the error propagates and the listener aborts the stream.
+
+```rust
+use asp_dot_rust::prelude::*;
+
+#[derive(serde::Serialize)]
+struct Problem {
+    error: &'static str,
+}
+
+fn reserve(id: u32) -> AspResult<u32> {
+    if id == 7 {
+        return Err(AspError::from_result(results::conflict(Problem { error: "reserved" })));
+    }
+    Ok(id)
+}
+
+// Inside a controller impl.
+#[get("/items/{id}")]
+async fn find(&self, id: FromRoute<u32>) -> AspResult<impl ActionResult> {
+    let item = self.repository.find(*id).ok_or_else(|| results::not_found("item not found"))?;
+    let id = reserve(*id)?;
+    Ok(results::ok(format!("{item} reserved as {id}")))
+}
+```
+
+A middleware can return `Err(results::unauthorized("token required"))?` to answer 401 without a custom response.
+
 ```rust
 use asp_dot_rust::controller::{ActionResult, results};
 
