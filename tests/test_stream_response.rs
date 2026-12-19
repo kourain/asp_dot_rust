@@ -485,7 +485,7 @@ async fn negotiates_the_model_from_accept() {
     let (head, body) = conn.get("/complete/collection/items", &[("Accept", "application/xml")]).await;
     assert_eq!(head.header("content-type"), Some("application/xml"));
     assert_eq!(body, b"<response><value><name>A&amp;B</name></value></response>");
-    for headers in [vec![], vec![("Accept", "*/*")], vec![("Content-Type", "application/xml")]] {
+    for headers in [vec![], vec![("Accept", "*/*")], vec![("Accept", "")], vec![("Accept", " , ")], vec![("Content-Type", "application/xml")]] {
         let (head, body) = conn.get("/complete/model", &headers).await;
         assert_eq!(head.status, 201);
         assert_eq!(head.header("location"), Some("/items/1"));
@@ -540,7 +540,7 @@ async fn byte_collections_are_negotiated_until_wrapped_in_raw() {
     assert_eq!(body, [0, 255]);
     let (head, body) = conn.get("/complete/collection/missing", &[("Accept", "application/xml")]).await;
     assert_eq!(head.status, 404);
-    assert_eq!(head.header("content-type"), Some("text/plain"));
+    assert_eq!(head.header("content-type"), Some("text/plain; charset=utf-8"));
     assert_eq!(body, b"unknown collection");
 }
 

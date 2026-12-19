@@ -74,7 +74,7 @@ async fn from_body_binds_single_fields_of_json_and_xml() {
         (json, r#"{"name":"a","age":"x","age":2,"tags":[]}"#, "field `age`"),
         (json, r#"{"name":"a","age":1}"#, "tags"),
         (json, r#"["name"]"#, "object"),
-        (json, "", "EOF"),
+        (json, "", "missing field `name`"),
         (json, r#"{"name":"a","age":1,"tags":[]} x"#, "trailing characters"),
         (xml, "<user><age>1</age></user>", "name"),
         ("text/plain", r#"{"name":"a"}"#, "text/plain"),
@@ -136,6 +136,9 @@ async fn option_aliases_bind_missing_fields_as_none_and_still_reject_bad_values(
 
     let json = "application/json";
     for (media, body, expected) in [
+        (json, "", "None None"),
+        (json, " \n", "None None"),
+        ("application/xml", "", "None None"),
         (json, "{}", "None None"),
         (json, r#"{"a":3,"b":"z"}"#, r#"Some(3) Some("z")"#),
         (json, r#"{"a":null,"b":null}"#, "None None"),

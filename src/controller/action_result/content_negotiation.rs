@@ -69,12 +69,14 @@ fn parse_range(item: &str) -> Option<(&str, u16)> {
 }
 
 fn select(headers: &HeaderMap) -> Option<Format> {
-    if !headers.contains_key(ACCEPT) {
+    let mut ranges = headers.get_all(ACCEPT).iter().filter_map(|value| value.to_str().ok()).flat_map(media_ranges).filter(|range| !range.trim().is_empty()).peekable();
+    // Like ASP.NET Core, an absent or empty Accept header accepts any representation.
+    if ranges.peek().is_none() {
         return Some(Format::Json);
     }
     let formats = [Format::Json, Format::Xml];
     let mut matches = [None; 2];
-    for (range, weight) in headers.get_all(ACCEPT).iter().filter_map(|value| value.to_str().ok()).flat_map(media_ranges).filter_map(parse_range) {
+    for (range, weight) in ranges.filter_map(parse_range) {
         for (format, best) in formats.iter().zip(&mut matches) {
             let specificity = if range.eq_ignore_ascii_case(format.media_type()) {
                 2

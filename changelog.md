@@ -29,6 +29,9 @@
 - CORS middleware no longer returns 403 for a disallowed `Origin`. As in ASP.NET Core, the request continues without CORS headers, so the browser blocks cross-origin reads while same-origin requests that send `Origin` still work. A disallowed preflight gets 204 without CORS headers. Invalid `allowed_headers` or `exposed_headers` entries now panic when the pipeline is built instead of on each request.
 - Request panic reports filter additional Rust runtime and framework frames from backtraces.
 - [Body and form binders](docs/model_binding.md#errors) return HTTP 413 when an upload exceeds the body limit during reading, including chunked uploads. Read timeouts return 408 and other read failures return 400.
+- `FromOptionBody<T>` binds `None` when the JSON or XML body is empty, instead of returning 422. A required `FromBody<T>` field reports it as missing.
+- String action results send `Content-Type: text/plain; charset=utf-8`.
+- An empty `Accept` header accepts any representation, as in ASP.NET Core, instead of returning 406.
 - [TOML reloads](docs/appsettings.md#hot-reload) preserve registration order. Editing a lower-priority file no longer overrides a section supplied by a later file.
 - `MemoryCacheService::get_or_update` runs the factory outside the cache lock, so the factory can access the cache. Concurrent misses can run several factories. An unexpired value inserted in the meantime takes precedence.
 - `MemoryCacheService` no longer panics when an expiration in seconds, such as `u64::MAX`, overflows `Instant`. Such an entry never expires.
