@@ -54,9 +54,9 @@ impl Application {
     ) -> ServiceProviderScope {
         let configuration = service_provider.get_service::<ConfigurationService>().await;
         let controllers = std::mem::take(&mut routing_builder.dependencies);
-        let (routing_sv, open_api_sv) = routing_builder.build();
-        service_provider.store_instance(Arc::new(routing_sv));
-        service_provider.store_instace_if_exist(Arc::new(open_api_sv));
+        #[cfg(feature = "openapi")]
+        service_provider.store_instace_if_exist(Arc::new(routing_builder.take_open_api_service()));
+        service_provider.store_instance(Arc::new(routing_builder.build()));
         service_provider.validate_startup_dependencies(&configuration, controllers.into_iter(), middleware_builder.declared_dependencies());
         drop(configuration);
         service_provider

@@ -72,6 +72,7 @@ impl ListenerController {
         Self { http_context }
     }
     #[get("/listener")]
+    #[asp_dot_rust::controller::produces(503, String)]
     pub async fn listener(&self) -> impl ActionResult {
         results::ok("listening")
     }
@@ -601,11 +602,14 @@ async fn query_routes_bind_body_and_are_discoverable() {
     start(
         port,
         |builder| {
+            #[cfg(feature = "openapi")]
             builder.add_swagger_gen();
             builder.configuration.insert(|_: &mut CorsConfiguration| {});
         },
         |app| {
-            app.use_cors().use_swagger();
+            app.use_cors();
+            #[cfg(feature = "openapi")]
+            app.use_swagger();
         },
     )
     .await;
@@ -637,6 +641,12 @@ async fn query_routes_bind_body_and_are_discoverable() {
     assert_eq!(status_of(&preflight), 204, "{preflight}");
     assert_eq!(header_of(&preflight, "access-control-allow-methods").as_deref(), Some(method));
 
+    #[cfg(feature = "openapi")]
+    assert_query_routes_are_documented(port).await;
+}
+
+#[cfg(feature = "openapi")]
+async fn assert_query_routes_are_documented(port: u16) {
     let swagger = raw_request(port, "GET", "/swagger/v1/swagger.json", "").await;
     assert_eq!(status_of(&swagger), 200, "{swagger}");
     let slash = raw_request(port, "GET", "/swagger/v1/swagger.json/", "").await;
@@ -656,6 +666,15 @@ async fn query_routes_bind_body_and_are_discoverable() {
     assert!(alias.is_object());
     assert_ne!(search["operationId"], alias["operationId"]);
     assert!(document["paths"]["/listener"]["get"].is_object());
+    let unavailable = &document["paths"]["/listener"]["get"]["responses"]["503"];
+    assert_eq!(unavailable["description"], "Service Unavailable");
+    assert_eq!(unavailable["content"]["text/plain"]["schema"]["type"], "string", "{unavailable}");
+    // SearchFilter has no JsonSchema impl, so its body is documented with an empty schema.
+    let body = &search["requestBody"];
+    assert_eq!(body["required"], true, "{search}");
+    assert_eq!(body["content"]["application/json"]["schema"], serde_json::json!({}), "{search}");
+    assert_eq!(body["content"]["application/xml"]["schema"], serde_json::json!({}), "{search}");
+    assert_eq!(document["paths"]["/listener"]["get"]["responses"]["200"]["description"], "OK");
     assert!(document["paths"]["/search"].get("additionalOperations").is_none());
 }
 

@@ -101,7 +101,7 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | `use_static_files()` | GET serves a full file or one byte range. HEAD returns the full file headers without a body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
 | `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. | Enable `basic_auth`. |
 | `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Enable `jwt_auth` and supply `JwtAuthConfiguration`. |
-| `use_swagger()` | Serves the UI and generated API document. | Call `builder.add_swagger_gen()` before `build()` to register `OpenApiService`. [Swagger endpoints](./swagger.md#endpoints) |
+| `use_swagger()` | Serves the UI and generated API document. Needs the `openapi` feature. | Call `builder.add_swagger_gen()` before `build()` to register `OpenApiService`. [Swagger endpoints](./swagger.md#endpoints) |
 
 ### CORS with credentials
 

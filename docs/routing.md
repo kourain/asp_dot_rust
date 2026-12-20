@@ -119,7 +119,7 @@ app.map("/health", async |ctx| {
 });
 ```
 
-A mapped handler and a controller action cannot share the same route pattern. Only controller actions contribute operations to the generated OpenAPI document.
+A mapped handler and a controller action cannot share the same route pattern. Only controller actions contribute operations to the OpenAPI document generated with the `openapi` feature.
 
 ## HTTP QUERY
 

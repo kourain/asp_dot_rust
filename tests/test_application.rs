@@ -17,7 +17,7 @@ fn health_route_follows_action_cfg() {
     for registration in inventory::iter::<ControllerBootstrapRegistration> {
         (registration.bootstrap)(&mut builder);
     }
-    let (router, _) = builder.build();
+    let router = builder.build();
     assert_eq!(router.get_allowed_methods("/"), Some(HashSet::from([http::Method::GET])));
     let expected = if cfg!(debug_assertions) {
         None
