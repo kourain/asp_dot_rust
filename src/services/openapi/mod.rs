@@ -1,7 +1,7 @@
 mod document;
 mod open_api_service;
 
-pub use document::{OpenApiDocument, OpenApiInfo, OpenApiOperation, OpenApiParameter, OpenApiPathItem, OpenApiResponse, RegisteredOperation};
+pub use document::{OpenApiComponents, OpenApiDocument, OpenApiInfo, OpenApiMediaType, OpenApiOperation, OpenApiParameter, OpenApiPathItem, OpenApiRequestBody, OpenApiResponse, RegisteredOperation};
 pub use open_api_service::OpenApiService;
 
 use crate::ApplicationBuilder;

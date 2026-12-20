@@ -3,6 +3,7 @@ pub mod configuration;
 #[cfg(feature = "http_client")]
 pub mod http_client;
 pub mod memory_cache;
+#[cfg(feature = "openapi")]
 pub mod openapi;
 pub mod routing;
 pub mod service_provider;

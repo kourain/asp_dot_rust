@@ -1,9 +1,6 @@
-use crate::{
-    services::{
-        openapi::{OpenApiService, RegisteredOperation},
-        routing::{Endpoint, EndpointActivator, EndpointMetadata, RouteType, RoutingService, SendEndpointCall, routing_service::encode_non_ascii},
-    },
-};
+use crate::services::routing::{Endpoint, EndpointActivator, EndpointMetadata, RouteType, RoutingService, SendEndpointCall, routing_service::encode_non_ascii};
+#[cfg(feature = "openapi")]
+use crate::services::openapi::{OpenApiService, RegisteredOperation};
 #[cfg(feature = "controller")]
 use crate::{controller::{ActionRoute, Controller}, services::routing::ControllerActivator};
 use matchit::Router;
@@ -21,6 +18,7 @@ pub struct RoutingServiceBuilder {
     pub(crate) _registered_controllers: HashSet<TypeId>,
     pub(crate) dependencies: HashMap<&'static str, fn() -> Vec<crate::dependency_injection::DependencyEdge>>,
     /// Flat list of operations for OpenAPI generation.
+    #[cfg(feature = "openapi")]
     _operations: Vec<RegisteredOperation>,
 }
 
@@ -80,7 +78,7 @@ impl RoutingServiceBuilder {
 
     #[cfg(feature = "controller")]
     #[track_caller]
-    pub fn add_controller_route<T>(&mut self, root_route: &str, action: ActionRoute)
+    pub fn add_controller_route<T>(&mut self, root_route: &str, mut action: ActionRoute)
     where
         T: Controller,
     {
@@ -94,7 +92,7 @@ impl RoutingServiceBuilder {
             controller_name,
             controller_type_name: std::any::type_name::<T>(),
             action_name,
-            metadata: EndpointMetadata::new(action.route_attribute_map),
+            metadata: EndpointMetadata::new(std::mem::take(&mut action.route_attribute_map)),
             activator: EndpointActivator::Controller(activator_async),
         });
 
@@ -109,7 +107,7 @@ impl RoutingServiceBuilder {
                 panic!("Cannot register controller route {route}: an Application::map endpoint already handles");
             }
         };
-        for method in action.method {
+        for method in std::mem::take(&mut action.method) {
             let http_method = match http::Method::from_str(&method.to_uppercase()) {
                 Ok(method) => method,
                 Err(error) => panic!("Invalid HTTP method {method} for route {route} at {}::{action_name}: {error}", std::any::type_name::<T>()),
@@ -121,18 +119,26 @@ impl RoutingServiceBuilder {
                 );
             }
             method_map.insert(http_method.clone(), route_info.clone());
+            #[cfg(feature = "openapi")]
             self._operations.push(RegisteredOperation {
                 path: route.clone(),
                 method: http_method,
                 controller_name,
                 action_name,
+                doc: action.doc.clone(),
             });
         }
         if let Err(error) = self._router.insert(pattern.as_ref(), RouteType::ControllerEndpoint(method_map)) {
             panic!("Failed to insert route {route} at {}::{action_name}: {error}", std::any::type_name::<T>());
         }
     }
-    pub fn build(self) -> (RoutingService, OpenApiService) {
-        (RoutingService { _router: self._router }, OpenApiService { _operations: self._operations })
+    /// Moves the operations registered so far into the service that serves the OpenAPI document.
+    #[cfg(feature = "openapi")]
+    pub fn take_open_api_service(&mut self) -> OpenApiService {
+        OpenApiService { _operations: std::mem::take(&mut self._operations) }
+    }
+
+    pub fn build(self) -> RoutingService {
+        RoutingService { _router: self._router }
     }
 }

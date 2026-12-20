@@ -24,7 +24,7 @@ pub mod prelude {
     #[cfg(feature = "controller")]
     pub use crate::controller::{
         ActionResult, BindError, Body, ControllerActionFieldValidate, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromQuery, FromRoute, Validate, ValidationError,
-        action_timeout, bind, controller_inject, controller_route, delete, get, head, options, patch, post, put, query, results, results::RouteResult, validate,
+        action_timeout, bind, controller_inject, controller_route, delete, get, head, options, patch, post, produces, put, query, results, results::RouteResult, validate,
     };
     #[cfg(feature = "controller")]
     pub use crate::controller::{InvalidModelStateResponseFactory, ModelState};
@@ -56,6 +56,8 @@ pub mod third_party {
     #[cfg(feature = "controller")]
     pub use quick_xml;
     pub use regex;
+    #[cfg(feature = "openapi")]
+    pub use schemars;
     pub use serde;
     pub use serde_json;
     #[cfg(feature = "controller")]
