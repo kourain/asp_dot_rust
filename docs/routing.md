@@ -15,7 +15,7 @@ used by `axum` and `hyper`'s own examples. `add_controllers()` invokes the regis
 
 ## Declaring routes on a controller
 
-When upgrading to `asp_dot_rust` 0.3.2, check that `Cargo.lock` selects [`asp_dot_rust_macros` 0.3.1](../asp_dot_rust_macros/changelog.md#031) or a compatible newer release. If it still selects 0.3.0, run `cargo update -p asp_dot_rust_macros` before switching constructors to `HttpContext`.
+When upgrading to `asp_dot_rust` 0.3.3, check that `Cargo.lock` selects [`asp_dot_rust_macros` 0.3.2](../asp_dot_rust_macros/changelog.md#032) or a compatible newer release, which generates the OpenAPI calls the framework expects. If it still selects an older release, run `cargo update -p asp_dot_rust_macros`. Macros 0.3.1 and later accept `HttpContext` in controller constructors.
 
 Controller constructors receive an owned `HttpContext` handle. Existing
 constructors can still use the deprecated `HttpContextRef` alias. When passing
