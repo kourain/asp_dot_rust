@@ -1,5 +1,14 @@
 # Change log
 
+## 0.3.3
+
+### 0.3.3 Change
+
+| Old | New | Note |
+| --- | --- | --- |
+| Every `AspError` reaching the HTTP listener was logged as `Unhandled request error` at error level | An error with a response from `with_error_response` is handled when the response has not started: the listener sends its response and does not log it | An error without an attached response, or one raised after the response started, is still logged as unhandled. [Logging](docs/logging.md) |
+| `AspError::with_response(response)` | `AspError::with_error_response(response)` | `with_response` is a deprecated alias and will be removed. |
+
 ## 0.3.2
 
 ### 0.3.2 New

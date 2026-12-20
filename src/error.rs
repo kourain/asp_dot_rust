@@ -40,6 +40,7 @@ impl Default for HttpErrorResponse {
 
 impl AspError {
     /// Wraps an error or a message.
+    #[track_caller]
     pub fn new(error: impl Into<Box<dyn Error + Send + Sync>>) -> Self {
         Self { source: error.into(), backtrace: Backtrace::capture(), response: None }
     }
@@ -53,7 +54,16 @@ impl AspError {
     /// Attaches the response to send if this error reaches the HTTP listener
     /// before the response has started.
     #[must_use]
-    pub fn with_response(mut self, response: HttpErrorResponse) -> Self {
+    #[track_caller]
+    #[deprecated(since = "0.3.3", note = "Use `with_error_response` instead.")]
+    pub fn with_response(self, response: HttpErrorResponse) -> Self {
+        self.with_error_response(response)
+    }
+
+    /// Attaches the response to send if this error reaches the HTTP listener
+    /// before the response has started.
+    #[track_caller]
+    pub fn with_error_response(mut self, response: HttpErrorResponse) -> Self {
         self.response = Some(Box::new(response));
         self
     }
