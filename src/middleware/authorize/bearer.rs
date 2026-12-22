@@ -50,6 +50,9 @@ fn parse_jwt(http_context: &HttpContext, config: &JwtAuthConfiguration) -> Resul
     let mut validation = Validation::new(Algorithm::HS256);
     validation.set_issuer(&[config.token_issuer.as_str()]);
     validation.set_audience(&[config.token_audience.as_str()]);
+    // jsonwebtoken compares iss and aud only when the token has them, so require both.
+    validation.set_required_spec_claims(&["exp", "iss", "aud"]);
+    validation.validate_nbf = true;
 
     let key = DecodingKey::from_secret(config.secret_key.as_bytes()).ok().ok_or(())?;
     let data = decode::<JsonValue>(token, &key, &validation).map_err(|_| ())?;

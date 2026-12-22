@@ -126,6 +126,10 @@ A full GET returns 200. Files up to 64 KiB are buffered for response compression
 
 The middleware checks the [decoded path](./routing.md#request-paths) and serves only regular files whose canonical path is inside the configured directory. Unmatched requests continue down the pipeline.
 
+### Bearer tokens
+
+The token must carry `exp`, `iss` and `aud`, and the last two must match the configured issuer and audience. A token whose `nbf` is in the future is rejected.
+
 ## Limits
 
 - A middleware is a singleton, take request scoped services in the parameters of `invoke_async`, not in `new`.

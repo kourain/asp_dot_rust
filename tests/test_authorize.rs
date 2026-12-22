@@ -109,19 +109,36 @@ async fn jwt_auth_stores_user() {
     let (status, _) = http_get(port, "/whoami", None);
     assert_eq!(status, 401);
 
-    let claims = json!({
+    let now = time::UtcDateTime::now();
+    let valid = json!({
         "sub": "bob",
         "iss": "test-issuer",
         "aud": "test-audience",
-        "exp": (time::UtcDateTime::now() + time::SignedDuration::hours(1)).unix_timestamp(),
+        "nbf": (now - time::SignedDuration::hours(1)).unix_timestamp(),
+        "exp": (now + time::SignedDuration::hours(1)).unix_timestamp(),
     });
-    let token = encode(
-        &Header::default(),
-        &claims,
-        &EncodingKey::from_secret(b"test-secret-key-32-chars-minimum!").unwrap(),
-    )
-    .unwrap();
-    let (status, body) = http_get(port, "/whoami", Some(&format!("Bearer {token}")));
+    let bearer = |claims: &serde_json::Value| {
+        let key = EncodingKey::from_secret(b"test-secret-key-32-chars-minimum!").unwrap();
+        format!("Bearer {}", encode(&Header::default(), claims, &key).unwrap())
+    };
+    let (status, body) = http_get(port, "/whoami", Some(&bearer(&valid)));
     assert_eq!(status, 200);
     assert_eq!(body, "Bearer:bob");
+
+    for (claim, value) in [
+        ("iss", None),
+        ("aud", None),
+        ("exp", None),
+        ("iss", Some(json!("other-issuer"))),
+        ("aud", Some(json!("other-audience"))),
+        ("nbf", Some(json!((now + time::SignedDuration::minutes(30)).unix_timestamp()))),
+    ] {
+        let mut claims = valid.clone();
+        match &value {
+            Some(value) => claims[claim] = value.clone(),
+            None => _ = claims.as_object_mut().unwrap().remove(claim),
+        }
+        let (status, _) = http_get(port, "/whoami", Some(&bearer(&claims)));
+        assert_eq!(status, 401, "{claim}: {value:?}");
+    }
 }
