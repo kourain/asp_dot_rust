@@ -4,6 +4,7 @@
 
 - The OpenAPI document describes the request of each controller action from its signature: `FromRoute<T>` path parameters and `FromQuery<T>` query parameters with their schemas and required flags, `Body<T>` as a JSON or XML request body, `Form<T>` as a form body, and `FromBody<T>` or `FromForm<T>` fields as the properties of one object body. `#[bind(name)]` and `#[bind(default)]` are honored. A type without `schemars::JsonSchema` is documented as any value. [Swagger](../docs/swagger.md#parameters-and-request-bodies)
 - `#[produces(status, Type)]` and `#[produces(status)]` document the responses of a controller action. Below `#[controller_route]` they apply to every action, and an action replaces a status it declares again. Body types derive `schemars::JsonSchema`, are described in `components.schemas` and referenced with `$ref`. [Swagger](../docs/swagger.md#response-types)
+- The OpenAPI document uses the application name as `info.title` and `1.0.0` as `info.version`. It used to show `API` and the version of this framework.
 
 ## Breaking Change
 

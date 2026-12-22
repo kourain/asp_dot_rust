@@ -226,6 +226,11 @@ async fn produces_documents_statuses_and_body_schemas() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn info_describes_the_application_instead_of_the_framework() {
+    assert_eq!(document().await["info"], json!({ "title": "openapi", "version": "1.0.0" }));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn route_and_query_parameters_are_typed() {
     let operation = operation(document().await, "/params/{id}/{slug}", "get");
     let names: Vec<_> = operation["parameters"].as_array().unwrap().iter().map(|parameter| parameter["name"].as_str().unwrap()).collect();
