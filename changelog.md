@@ -8,6 +8,7 @@
 - `#[controller]` and `#[controller_route]` no longer need `async_trait` in scope. Remove `use asp_dot_rust::third_party::async_trait` where only these macros used it.
 - A route with non-ASCII characters, such as `/café`, matches the percent-encoded path sent by clients. It used to return 404. Registering both spellings of one path is now a duplicate route and panics at startup.
 - `tokio_when_all!` compiles. It takes one or more futures that return `Result` and stops at the first error. The caller no longer needs its own `tokio` dependency.
+- `LOGGER::set_logger_capacity(0)` no longer makes the first log call panic. The capacity is raised to 1.
 
 ### 0.3.3 Change
 

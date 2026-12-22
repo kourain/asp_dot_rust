@@ -162,4 +162,4 @@ tokio::spawn(async move {
 | `LOGGER::enable_default_logger()` / `disable_default_logger()` | Turn the built-in console sink on/off without affecting `LOGGER::log`/`enable`/`disable`. |
 | `LOGGER::spawn_log_receiver()` | Get a `LogReceiver` (`broadcast::Receiver<LogCommand>`) to build a custom sink. |
 | `LOGGER::is_running()` | Check whether log publishing is enabled process-wide. |
-| `LOGGER::set_logger_capacity(n)` | Set the broadcast channel capacity before the first logger call creates it. The default is 4096. |
+| `LOGGER::set_logger_capacity(n)` | Set the broadcast channel capacity before the first logger call creates it. The default is 4096. Zero is raised to 1. |
