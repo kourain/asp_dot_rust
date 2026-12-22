@@ -99,7 +99,7 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | `use_rate_limit()` | Counts requests per client socket IP and returns 429 when the limit is exceeded. | Requires a populated `RateLimitConfiguration`. |
 | `use_request_timeout()` | Applies the [action timeout](./hyper_server.md#action-timeouts) to the middleware registered after it and the endpoint. On timeout it returns 408 or aborts a response that has already started. | Set `HyperConfig.action_timeout` or `#[action_timeout(seconds)]`. Zero disables the limit. |
 | `use_static_files()` | GET serves a full file or one byte range. HEAD returns the full file headers without a body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
-| `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. | Enable `basic_auth`. |
+| `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. Missing or malformed credentials get 401 with a `WWW-Authenticate: Basic` challenge. | Enable `basic_auth`. |
 | `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Enable `jwt_auth` and supply `JwtAuthConfiguration`. |
 | `use_swagger()` | Serves the UI and generated API document. | Call `builder.add_swagger_gen()` before `build()` to register `OpenApiService`. [Swagger endpoints](./swagger.md#endpoints) |
 
@@ -128,7 +128,7 @@ The middleware checks the [decoded path](./routing.md#request-paths) and serves 
 
 ### Bearer tokens
 
-The token must carry `exp`, `iss` and `aud`, and the last two must match the configured issuer and audience. A token whose `nbf` is in the future is rejected.
+The token must carry `exp`, `iss` and `aud`, and the last two must match the configured issuer and audience. A token whose `nbf` is in the future is rejected. A 401 carries `WWW-Authenticate: Bearer`, with `error="invalid_token"` when a token was sent.
 
 ## Limits
 

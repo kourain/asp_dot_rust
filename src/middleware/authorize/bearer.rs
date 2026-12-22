@@ -16,6 +16,8 @@ pub struct JwtAuthorizeMiddleware {
 }
 
 const BEARER_SCHEME: &str = "Bearer";
+const CHALLENGE: &str = "Bearer";
+const INVALID_TOKEN_CHALLENGE: &str = r#"Bearer error="invalid_token""#;
 
 #[middleware]
 impl JwtAuthorizeMiddleware {
@@ -27,8 +29,8 @@ impl JwtAuthorizeMiddleware {
         {
             match parse_jwt(http_context, &self.jwt_config) {
                 Ok(user) => http_context.set_item(USER_CONTEXT_KEY, user),
-                Err(()) => {
-                    write_unauthorized(http_context);
+                Err(challenge) => {
+                    write_unauthorized(http_context, challenge);
                     return Ok(());
                 }
             };
@@ -38,13 +40,14 @@ impl JwtAuthorizeMiddleware {
 }
 
 /// Validate `Authorization: Bearer <jwt>` with `JwtAuthConfiguration` and build `AuthUser`.
-fn parse_jwt(http_context: &HttpContext, config: &JwtAuthConfiguration) -> Result<AuthUser, ()> {
-    let auth_header = http_context.request.headers.authorization().ok_or(())?;
+/// The error is the `WWW-Authenticate` challenge, which names an error only when a token was sent.
+fn parse_jwt(http_context: &HttpContext, config: &JwtAuthConfiguration) -> Result<AuthUser, &'static str> {
+    let auth_header = http_context.request.headers.authorization().ok_or(CHALLENGE)?;
     let mut parts = auth_header.splitn(2, char::is_whitespace);
-    let scheme = parts.next().ok_or(())?;
-    let token = parts.next().map(str::trim).filter(|s| !s.is_empty()).ok_or(())?;
+    let scheme = parts.next().ok_or(CHALLENGE)?;
+    let token = parts.next().map(str::trim).filter(|s| !s.is_empty()).ok_or(CHALLENGE)?;
     if !scheme.eq_ignore_ascii_case(BEARER_SCHEME) {
-        return Err(());
+        return Err(CHALLENGE);
     }
 
     let mut validation = Validation::new(Algorithm::HS256);
@@ -54,8 +57,8 @@ fn parse_jwt(http_context: &HttpContext, config: &JwtAuthConfiguration) -> Resul
     validation.set_required_spec_claims(&["exp", "iss", "aud"]);
     validation.validate_nbf = true;
 
-    let key = DecodingKey::from_secret(config.secret_key.as_bytes()).ok().ok_or(())?;
-    let data = decode::<JsonValue>(token, &key, &validation).map_err(|_| ())?;
+    let key = DecodingKey::from_secret(config.secret_key.as_bytes()).map_err(|_| INVALID_TOKEN_CHALLENGE)?;
+    let data = decode::<JsonValue>(token, &key, &validation).map_err(|_| INVALID_TOKEN_CHALLENGE)?;
     let claims = data.claims;
     let name = claims
         .get("sub")
@@ -72,8 +75,9 @@ fn parse_jwt(http_context: &HttpContext, config: &JwtAuthConfiguration) -> Resul
     })
 }
 
-fn write_unauthorized(http_context: &mut HttpContext) {
+fn write_unauthorized(http_context: &mut HttpContext, challenge: &str) {
     http_context.response.status_code = http::StatusCode::UNAUTHORIZED;
+    http_context.response.headers.insert_str(http::header::WWW_AUTHENTICATE, challenge);
     http_context.response.body = http::StatusCode::UNAUTHORIZED.canonical_reason().unwrap_or("Unauthorized").as_bytes().to_vec();
 }
 

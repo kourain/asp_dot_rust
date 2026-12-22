@@ -49,6 +49,11 @@ fn wait_ready(port: u16) {
 }
 
 fn http_get(port: u16, path: &str, auth: Option<&str>) -> (u16, String) {
+    let (status, _, body) = http_get_with_challenge(port, path, auth);
+    (status, body)
+}
+
+fn http_get_with_challenge(port: u16, path: &str, auth: Option<&str>) -> (u16, Option<String>, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let auth_line = auth.map(|a| format!("Authorization: {a}\r\n")).unwrap_or_default();
@@ -63,8 +68,13 @@ fn http_get(port: u16, path: &str, auth: Option<&str>) -> (u16, String) {
         .and_then(|l| l.split_whitespace().nth(1))
         .and_then(|s| s.parse().ok())
         .unwrap_or(0);
+    let challenge = text
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .find(|(name, _)| name.eq_ignore_ascii_case("www-authenticate"))
+        .map(|(_, value)| value.trim().to_string());
     let body = text.split("\r\n\r\n").nth(1).unwrap_or("").trim().to_string();
-    (status, body)
+    (status, challenge, body)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -82,9 +92,16 @@ async fn basic_auth_stores_user() {
     let (status, _) = http_get(port, "/whoami", None);
     assert_eq!(status, 401);
 
+    for authorization in [None, Some("Bearer token"), Some("Basic !!!")] {
+        let (status, challenge, _) = http_get_with_challenge(port, "/whoami", authorization);
+        assert_eq!(status, 401);
+        assert_eq!(challenge.as_deref(), Some(r#"Basic realm="Restricted", charset="UTF-8""#), "{authorization:?}");
+    }
+
     let credentials = BASE64.encode(b"alice:secret");
-    let (status, body) = http_get(port, "/whoami", Some(&format!("Basic {credentials}")));
+    let (status, challenge, body) = http_get_with_challenge(port, "/whoami", Some(&format!("Basic {credentials}")));
     assert_eq!(status, 200);
+    assert!(challenge.is_none());
     assert_eq!(body, "Basic:alice");
 }
 
@@ -108,6 +125,16 @@ async fn jwt_auth_stores_user() {
 
     let (status, _) = http_get(port, "/whoami", None);
     assert_eq!(status, 401);
+
+    for (authorization, expected) in [
+        (None, "Bearer"),
+        (Some("Basic YTpi"), "Bearer"),
+        (Some("Bearer not-a-jwt"), r#"Bearer error="invalid_token""#),
+    ] {
+        let (status, challenge, _) = http_get_with_challenge(port, "/whoami", authorization);
+        assert_eq!(status, 401);
+        assert_eq!(challenge.as_deref(), Some(expected), "{authorization:?}");
+    }
 
     let now = time::UtcDateTime::now();
     let valid = json!({
