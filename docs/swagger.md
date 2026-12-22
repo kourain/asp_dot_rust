@@ -34,6 +34,8 @@ Use GET to retrieve the UI or document. The middleware dispatches on the path al
 
 ## Document content
 
+`info.title` is the name passed to `ApplicationBuilder::new`, and `info.version` is `1.0.0`.
+
 For each registered route the generator emits:
 
 - path (matchit style, e.g. `/home/{id}`)

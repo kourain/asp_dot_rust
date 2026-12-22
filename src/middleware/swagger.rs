@@ -1,6 +1,7 @@
 use crate::{
     Application,
-    dependency_injection::Serv,
+    configuration::WebHostConfig,
+    dependency_injection::{CfgRequire, Serv},
     http_context::{HttpContext, HttpHeaderExt},
     macros::middleware,
     AspResult,
@@ -15,12 +16,16 @@ use crate::{
 pub struct SwaggerMiddleware {
     next: MiddlewareNext,
     open_api_service: Serv<OpenApiService>,
+    web_host: CfgRequire<WebHostConfig>,
 }
+
+/// Default version of the documented API, as in ASP.NET Core. It is not the version of this framework.
+const DOCUMENT_VERSION: &str = "1.0.0";
 
 #[middleware]
 impl SwaggerMiddleware {
-    pub fn new(next: MiddlewareNext, open_api_service: Serv<OpenApiService>) -> Self {
-        Self { next, open_api_service }
+    pub fn new(next: MiddlewareNext, open_api_service: Serv<OpenApiService>, web_host: CfgRequire<WebHostConfig>) -> Self {
+        Self { next, open_api_service, web_host }
     }
 
     pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {
@@ -41,7 +46,7 @@ impl SwaggerMiddleware {
     }
 
     fn serve_json(&self, http_context: &mut HttpContext) {
-        let doc = OpenApiDocument::from_operations("API", env!("CARGO_PKG_VERSION"), &self.open_api_service._operations);
+        let doc = OpenApiDocument::from_operations(self.web_host.app_name.as_str(), DOCUMENT_VERSION, &self.open_api_service._operations);
         match doc.to_json() {
             Ok(json) => {
                 http_context.response.status_code = http::StatusCode::OK;

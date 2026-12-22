@@ -11,6 +11,7 @@
 
 - `Accept: application/json; charset=utf-8` selects JSON instead of returning 406. As in ASP.NET Core, content negotiation ignores the `charset` parameter. An empty parameter, as in `application/json;`, is ignored too.
 - `#[controller]` and `#[controller_route]` no longer need `async_trait` in scope. Remove `use asp_dot_rust::third_party::async_trait` where only these macros used it.
+- The OpenAPI document uses the application name as `info.title` and `1.0.0` as `info.version`. It used to show `API` and the version of this framework.
 - A route with non-ASCII characters, such as `/café`, matches the percent-encoded path sent by clients. It used to return 404. Registering both spellings of one path is now a duplicate route and panics at startup.
 
 ### 0.3.3 Change
