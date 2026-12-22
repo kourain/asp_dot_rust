@@ -34,7 +34,7 @@ fn build_test_service() -> RoutingService {
             ActionRoute::new("file", vec!["get"], "files/{*path}"),
         ],
     );
-    let (service, _) = builder.build();
+    let service = builder.build();
     service
 }
 
@@ -113,7 +113,7 @@ fn explicit_head_takes_priority_over_get_after_path_normalization() {
         ActionRoute::new("index", vec!["get"], "/"),
         ActionRoute::new("headers", vec!["head"], "/"),
     ]);
-    let (service, _) = builder.build();
+    let service = builder.build();
     assert_eq!(service.get_allowed_methods("/"), Some(HashSet::from([http::Method::GET, http::Method::HEAD])));
     for (method, expected) in [(http::Method::HEAD, "headers"), (http::Method::GET, "index")] {
         let resolved = service.resolve(&http::Uri::from_static("/"), &method);

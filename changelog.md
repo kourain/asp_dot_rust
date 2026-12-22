@@ -2,6 +2,11 @@
 
 ## 0.3.3
 
+### 0.3.3 New
+
+- The OpenAPI document describes the request of each controller action from its signature: `FromRoute<T>` path parameters and `FromQuery<T>` query parameters with their schemas and required flags, `Body<T>` as a JSON or XML request body, `Form<T>` as a form body, and `FromBody<T>` or `FromForm<T>` fields as the properties of one object body. `#[bind(name)]` and `#[bind(default)]` are honored. A type without `schemars::JsonSchema` is documented as any value. [Swagger](docs/swagger.md#parameters-and-request-bodies)
+- `#[produces(status, Type)]` and `#[produces(status)]` document the responses of a controller action. Below `#[controller_route]` they apply to every action, and an action replaces a status it declares again. Body types derive `schemars::JsonSchema`, are described in `components.schemas` and referenced with `$ref`. [Swagger](docs/swagger.md#response-types)
+
 ### 0.3.3 Fix
 
 - `use_authorize_bearer()` rejects a JWT without `iss` or `aud`. Such a token used to skip the issuer and audience checks. A token whose `nbf` is in the future is rejected too.
@@ -10,6 +15,7 @@
 - `use_static_files()` matches file extensions case-insensitively, so `LOGO.PNG` is sent as `image/png`. It also recognizes more types, including `mjs`, `webp`, `avif`, `ico`, `xml`, `pdf`, `webm` and `ttf`.
 - `Accept: application/json; charset=utf-8` selects JSON instead of returning 406. As in ASP.NET Core, content negotiation ignores the `charset` parameter. An empty parameter, as in `application/json;`, is ignored too.
 - `#[controller]` and `#[controller_route]` no longer need `async_trait` in scope. Remove `use asp_dot_rust::third_party::async_trait` where only these macros used it.
+- The OpenAPI document uses the application name as `info.title` and `1.0.0` as `info.version`. It used to show `API` and the version of this framework.
 - A route with non-ASCII characters, such as `/café`, matches the percent-encoded path sent by clients. It used to return 404. Registering both spellings of one path is now a duplicate route and panics at startup.
 - `tokio_when_all!` compiles. It takes one or more futures that return `Result` and stops at the first error. The caller no longer needs its own `tokio` dependency.
 - `LOGGER::set_logger_capacity(0)` no longer makes the first log call panic. The capacity is raised to 1.
@@ -20,6 +26,14 @@
 | --- | --- | --- |
 | Every `AspError` reaching the HTTP listener was logged as `Unhandled request error` at error level | An error with a response from `with_error_response` is handled when the response has not started: the listener sends its response and does not log it | An error without an attached response, or one raised after the response started, is still logged as unhandled. [Logging](docs/logging.md) |
 | `AspError::with_response(response)` | `AspError::with_error_response(response)` | `with_response` is a deprecated alias and will be removed. |
+
+### 0.3.3 Breaking Change
+
+| Old | New | Note |
+| --- | --- | --- |
+| Swagger and the OpenAPI document were always compiled | They need the new `openapi` feature, which also enables `controller` and brings `schemars` | Add `features = ["openapi"]` to keep `add_swagger_gen()`, `use_swagger()` and `services::openapi`. Without the feature, routes record no documentation. `full` includes `openapi`. [Swagger](docs/swagger.md#enable) |
+| `RoutingServiceBuilder::build()` returned `(RoutingService, OpenApiService)` | It returns `RoutingService` | With the `openapi` feature, call `take_open_api_service()` before `build()` for the operations. |
+| `OpenApiParameter::schema` was an `OpenApiSchema` with a type name, and every path parameter was a string | `schema` is a JSON schema value, typed from the `FromRoute<T>` binder | A `{name}` segment without a binder is still a string. |
 
 ## 0.3.2
 

@@ -86,7 +86,7 @@ fn static_and_parameter_routes_keep_their_own_methods_in_either_order() {
         }
         let mut builder = RoutingServiceBuilder::default();
         builder.register_controller::<ControllerA>("user", routes);
-        let (service, _) = builder.build();
+        let service = builder.build();
         assert!(matches!(
             service.resolve(&"/user/new".parse().unwrap(), &http::Method::GET).route_info,
             RoutingResult::MethodNotAllowed(_)
@@ -103,7 +103,7 @@ fn identical_parameter_patterns_can_register_different_methods() {
     let mut builder = RoutingServiceBuilder::default();
     builder.register_controller::<ControllerA>("user", vec![ActionRoute::new("get", vec!["get"], "{id}")]);
     builder.register_controller::<ControllerB>("user", vec![ActionRoute::new("update", vec!["put"], "{id}")]);
-    let (service, _) = builder.build();
+    let service = builder.build();
     assert_eq!(service.get_allowed_methods("/user/42"), Some(std::collections::HashSet::from([http::Method::GET, http::Method::PUT])));
 }
 
@@ -112,7 +112,7 @@ fn escaped_braces_can_register_different_methods() {
     let mut builder = RoutingServiceBuilder::default();
     builder.register_controller::<ControllerA>("user", vec![ActionRoute::new("get", vec!["get"], "{{id}}")]);
     builder.register_controller::<ControllerB>("user", vec![ActionRoute::new("create", vec!["post"], "{{id}}")]);
-    let (service, _) = builder.build();
+    let service = builder.build();
     assert_eq!(
         service.get_allowed_methods("/user/{id}"),
         Some(std::collections::HashSet::from([http::Method::GET, http::Method::POST]))
@@ -162,7 +162,7 @@ fn resolved_route_has_its_attributes_stored_as_their_own_type() {
                 .with_attribute("ratio", 0.5f32),
         ],
     );
-    let (service, _) = builder.build();
+    let service = builder.build();
     let uri: http::Uri = "/home".parse().unwrap();
     let RoutingResult::Found(route) = service.resolve(&uri, &http::Method::GET).route_info else {
         panic!("the route must be found");

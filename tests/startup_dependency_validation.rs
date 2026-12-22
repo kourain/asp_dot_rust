@@ -291,6 +291,7 @@ async fn middleware_constructor_dependencies_are_validated() {
     assert!(error.contains(&expected), "{error}");
 }
 
+#[cfg(feature = "openapi")]
 #[tokio::test]
 async fn swagger_without_registration_reports_the_missing_service() {
     let mut app = ApplicationBuilder::new("unregistered_swagger").build();

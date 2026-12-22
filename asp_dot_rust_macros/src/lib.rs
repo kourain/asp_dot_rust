@@ -88,6 +88,19 @@ pub fn attr(_args: TokenStream, item: TokenStream) -> TokenStream {
     controller::attribute::attr(&_args, item, "attr")
 }
 
+/// Documents a response of a controller action in the OpenAPI document.
+///
+/// `#[produces(200, Todo)]` describes a 200 response whose body has the schema of `Todo`, and
+/// `#[produces(204)]` a response without a body. Repeat it for each status. Below
+/// [`controller_route`] it applies to every action, and an action that declares the same status
+/// replaces it. The type implements `schemars::JsonSchema`, usually with `#[derive(JsonSchema)]`.
+/// An action without a success status (2xx or 3xx) also gets `200 OK`. The document needs the
+/// `openapi` feature of `asp_dot_rust`. Without it the attribute compiles and records nothing.
+#[proc_macro_attribute]
+pub fn produces(args: TokenStream, item: TokenStream) -> TokenStream {
+    controller::produces::produces(args, item)
+}
+
 for_each_attr_alias!(define_attr_alias_macros);
 
 /// Marks a controller action for GET requests. For example,

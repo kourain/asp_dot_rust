@@ -9,6 +9,7 @@ pub use middleware_fn::MiddlewareFnNext;
 pub(crate) mod rate_limit;
 pub(crate) mod request_timeout;
 pub(crate) mod static_file;
+#[cfg(feature = "openapi")]
 pub(crate) mod swagger;
 #[cfg(feature = "websocket")]
 pub(crate) mod web_sockets;

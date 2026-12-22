@@ -16,13 +16,14 @@ doctest = false
 [features]
 minimal = []
 default = ["controller"]
-full = ["controller", "basic_auth", "jwt_auth", "https", "websocket"]
+full = ["controller", "basic_auth", "jwt_auth", "https", "websocket", "openapi"]
 
 controller = ["inventory", "quick-xml", "serde_urlencoded"]
 basic_auth = ["base64"]
 jwt_auth = ["jsonwebtoken", "jsonwebtoken/aws_lc_rs", "aws-lc-rs"]
 https = ["rustls", "tokio-rustls"]
 websocket = ["tokio-tungstenite", "base64"]
+openapi = ["controller", "schemars"]
 
 [dependencies]
 arc-swap = "1.9.5"
@@ -65,6 +66,7 @@ regex = "1.13.2"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 quick-xml = { version = "0.43.0", optional = true, features = ["serialize"] }
+schemars = { version = "1.2.3", optional = true }
 rustls = { version = "0.23.49", default-features = false, optional = true, features = ["aws_lc_rs", "std", "tls12"] }
 serde_urlencoded = { version = "0.7.1", optional = true }
 time = { version = "0.3.55", features = ["formatting"] }
@@ -91,6 +93,10 @@ required-features = ["controller", "basic_auth", "jwt_auth"]
 [[test]]
 name = "test_middleware"
 required-features = ["controller"]
+
+[[test]]
+name = "openapi"
+required-features = ["controller", "openapi"]
 
 [[test]]
 name = "oha"
@@ -171,6 +177,10 @@ required-features = ["websocket"]
 [[example]]
 name = "custom_error_status"
 required-features = ["controller"]
+
+[[example]]
+name = "swagger"
+required-features = ["openapi"]
 
 [target.'cfg(all(target_arch = "x86_64", target_os = "windows", target_env = "msvc"))'.dependencies]
 aws-lc-rs = { version = "1.20.0", optional = true, features = ["prebuilt-nasm"] }
