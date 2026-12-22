@@ -17,6 +17,7 @@ impl Default for CorsConfiguration {
                 http::Method::GET,
                 http::Method::POST,
                 http::Method::PUT,
+                http::Method::PATCH,
                 http::Method::DELETE,
                 http::Method::OPTIONS,
                 http::Method::QUERY,

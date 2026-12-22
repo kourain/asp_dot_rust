@@ -2,6 +2,8 @@
 mod controller_guard;
 #[path = "http_listener/body_fields.rs"]
 mod body_fields;
+#[path = "http_listener/cors.rs"]
+mod cors;
 #[path = "http_listener/static_files.rs"]
 mod static_files;
 #[path = "http_listener/wrapper_types.rs"]

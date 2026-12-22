@@ -120,6 +120,8 @@ app.use_cors();
 
 `allow_origin()` replaces the default wildcard with the first explicit origin. Call it again for each additional origin. Calling `allow_any_origin()` restores the wildcard and disables credentials.
 
+`allowed_headers` contains `"*"` by default. A preflight then gets back the headers it asks for, including `Authorization`. Browsers do not treat `"*"` in `exposed_headers` as a wildcard for credentialed requests, so name each header scripts need to read with `expose_header()`.
+
 ### Static file ranges
 
 A full GET returns 200. Files up to 64 KiB are buffered for response compression. Larger files stream in chunks of up to 64 KiB and bypass buffered compression. A satisfiable single byte range such as `Range: bytes=0-99` streams a 206 response with `Content-Range`. A range starting beyond the file returns 416. Malformed ranges, multiple ranges and requests with `If-Range` fall back to a full GET.
