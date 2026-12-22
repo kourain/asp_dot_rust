@@ -115,8 +115,12 @@ impl HandleError {
                 return;
             }
             if let Err(error) = result {
-                let message = format!("Request {}:{}, Unhandled request error: {error}", http_context.request.connection_id, *http_context.request.request_id);
-                LOGGER::error(Self::format_report(message, error.backtrace()));
+                // An error that carries its response was answered on purpose, unless the response has started.
+                let handled = error.response().is_some() && !http_context.response.has_started();
+                if !handled {
+                    let message = format!("Request {}:{}, Unhandled request error: {error}", http_context.request.connection_id, *http_context.request.request_id);
+                    LOGGER::error(Self::format_report(message, error.backtrace()));
+                }
                 if http_context.response.has_started() {
                     http_context.abort();
                 } else {

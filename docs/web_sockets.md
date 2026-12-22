@@ -4,7 +4,7 @@ Only `controller` is enabled by default. Enable `websocket` in `Cargo.toml` to a
 
 ```toml
 [dependencies]
-asp_dot_rust = { version = "0.3.2", features = ["websocket"] }
+asp_dot_rust = { version = "0.3.3", features = ["websocket"] }
 ```
 
 With the feature enabled, Hyper advertises extended CONNECT when it opens an HTTP/2 connection. A request becomes available to `ctx.web_sockets()` only when it reaches the registered WebSocket middleware and passes its handshake and origin checks. Middleware registered earlier can change the headers or end the request before those checks run.

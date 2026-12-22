@@ -76,7 +76,10 @@ Requests that finish the middleware pipeline produce an Info access log with the
 [INF] 2026-10-04 12:00:00 127.0.0.1:51514 GET HTTP/1.1 200 OK /users/42 in 1.230 ms
 ```
 
-An unhandled `AspError` produces an error log with the request identifiers. Set
+An `AspError` that reaches the HTTP listener produces an error log with the request
+identifiers, unless it carries a response from `with_error_response` and the response
+has not started. Such an error is handled: the listener sends that response and
+does not log it. For an unhandled error, set
 `RUST_LIB_BACKTRACE=1` before starting the process to include the backtrace
 captured when the `AspError` was created. With `?` converting a different
 error type, this is the conversion point. Backtraces stay in the server log.

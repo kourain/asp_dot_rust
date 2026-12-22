@@ -35,6 +35,27 @@ impl ForeignController {
     }
 }
 
+/// `async_trait` resolves to an empty module here, so the macros must not depend on the caller's import.
+mod without_async_trait {
+    use super::*;
+
+    mod async_trait {}
+
+    api_controller!(pub NoImportController {});
+
+    #[asp_dot_rust::macros::controller("no-import")]
+    impl NoImportController {
+        fn new(http_context: HttpContext) -> Self {
+            Self { http_context }
+        }
+
+        #[asp_dot_rust::controller::get("/")]
+        pub async fn index(&self) -> impl ActionResult {
+            results::ok("no import")
+        }
+    }
+}
+
 async fn start_server() -> u16 {
     LOGGER::disable();
     let port = {

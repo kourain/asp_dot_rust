@@ -268,6 +268,12 @@ impl StreamController {
         results::ok("")
     }
 
+    #[get("/complete/handled-error")]
+    async fn handled_error(&self) -> AspResult {
+        let response = HttpErrorResponse::new(http::StatusCode::CONFLICT, b"already done".to_vec());
+        Err(AspError::new("handled test error").with_error_response(response))
+    }
+
     #[get("/stream/request-error-backtrace")]
     #[inline(never)]
     async fn request_error_backtrace_origin(&self) -> AspResult {
@@ -485,7 +491,16 @@ async fn negotiates_the_model_from_accept() {
     let (head, body) = conn.get("/complete/collection/items", &[("Accept", "application/xml")]).await;
     assert_eq!(head.header("content-type"), Some("application/xml"));
     assert_eq!(body, b"<response><value><name>A&amp;B</name></value></response>");
-    for headers in [vec![], vec![("Accept", "*/*")], vec![("Accept", "")], vec![("Accept", " , ")], vec![("Content-Type", "application/xml")]] {
+    for headers in [
+        vec![],
+        vec![("Accept", "*/*")],
+        vec![("Accept", "")],
+        vec![("Accept", " , ")],
+        vec![("Accept", "application/json; charset=utf-8")],
+        vec![("Accept", "application/json;")],
+        vec![("Accept", "application/xml;q=0.5, application/json; Charset=\"utf-8\";q=0.9")],
+        vec![("Content-Type", "application/xml")],
+    ] {
         let (head, body) = conn.get("/complete/model", &headers).await;
         assert_eq!(head.status, 201);
         assert_eq!(head.header("location"), Some("/items/1"));
@@ -496,13 +511,14 @@ async fn negotiates_the_model_from_accept() {
     for headers in [
         vec![("Accept", "application/json;q=0.2, application/xml;q=0.9")],
         vec![("Accept", "application/json;q=0"), ("Accept", "application/*")],
+        vec![("Accept", "application/json;charset=utf-8;q=0.2, application/xml;charset=utf-8")],
     ] {
         let (head, body) = conn.get("/complete/model", &headers).await;
         assert_eq!(head.status, 201);
         assert_eq!(head.header("content-type"), Some("application/xml"));
         assert_eq!(body, b"<response><value><name>A&amp;B</name></value></response>");
     }
-    for accept in ["text/html", "application/*;q=0, */*;q=1"] {
+    for accept in ["text/html", "application/*;q=0, */*;q=1", "application/json;version=2", "application/json;charset=utf-8;q=0"] {
         let (head, body) = conn.get("/complete/model", &[("Accept", accept)]).await;
         assert_eq!(head.status, 406);
         assert_eq!(head.header("vary"), Some("Accept"));
@@ -831,9 +847,10 @@ async fn middleware_error_after_the_first_write_breaks_the_stream() {
         ctx.response.write_async(b"partial").await?;
         CLIENT_RECEIVED_CHUNK.notified().await;
         let response = HttpErrorResponse::new(http::StatusCode::SERVICE_UNAVAILABLE, b"replacement".to_vec());
-        Err(AspError::new("middleware failed during streaming").with_response(response))
+        Err(AspError::new("middleware failed during streaming").with_error_response(response))
     });
 
+    let mut logs = LOGGER::spawn_log_receiver();
     let port = start_server(|app| {
         app.use_middleware::<FailDuringStream>();
     })
@@ -845,6 +862,50 @@ async fn middleware_error_after_the_first_write_breaks_the_stream() {
     assert_eq!(conn.read_chunk().await.unwrap().unwrap(), b"partial");
     CLIENT_RECEIVED_CHUNK.notify_one();
     assert!(conn.read_chunk().await.is_err(), "the stream ended as if it was complete");
+
+    // The attached response could not be sent, so the error is still unhandled.
+    let log = wait_for_log(&mut logs, "middleware failed during streaming").await;
+    assert_eq!(log.level, LogLevel::Error);
+    assert!(log.message.contains(", Unhandled request error: middleware failed during streaming"), "{}", log.message);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_error_that_carries_its_response_is_handled_without_a_log() {
+    let mut logs = LOGGER::spawn_log_receiver();
+    let port = start_server(|_| {}).await;
+    let mut conn = Conn::connect(port).await;
+    let client_addr = conn.reader.get_ref().local_addr().unwrap().to_string();
+    let (head, body) = conn.get("/complete/handled-error", &[]).await;
+    assert_eq!(head.status, 409);
+    assert_eq!(body, b"already done");
+
+    // An error log would be sent before the access log of the same request.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let LogCommand::Log(log) = logs.recv().await.unwrap() {
+                assert!(!log.message.contains("handled test error"), "a handled error was logged: {}", log.message);
+                if log.message.starts_with(&client_addr) && log.message.contains("/complete/handled-error") {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .expect("the request was not logged");
+}
+
+async fn wait_for_log(logs: &mut asp_dot_rust::logging::LogReceiver, needle: &str) -> asp_dot_rust::logging::LogInfo {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let LogCommand::Log(log) = logs.recv().await.unwrap()
+                && log.message.contains(needle)
+            {
+                return log;
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no log containing {needle:?}"))
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

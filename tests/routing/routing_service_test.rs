@@ -19,8 +19,12 @@ impl Controller for TestController {
 }
 
 /// `/home` accepts GET and POST, `/home/{id}` and `/home/files/{*path}` accept GET only.
+/// `/café` accepts GET and POST, the routes below it accept GET only.
 fn build_test_service() -> RoutingService {
     let mut builder = RoutingServiceBuilder::default();
+    for (action, method, route) in [("index", "get", ""), ("create", "post", ""), ("by_name", "get", "{tên}/sửa"), ("brace", "get", "{{é}}")] {
+        builder.add_controller_route::<TestController>("café", ActionRoute::new(action, vec![method], route));
+    }
     builder.register_controller::<TestController>(
         "home",
         vec![
@@ -205,4 +209,27 @@ fn query_is_parsed_even_when_the_route_is_not_found_or_the_method_is_not_allowed
     let not_allowed = service.resolve(&"/home?a=1".parse().unwrap(), &http::Method::DELETE);
     assert_eq!(not_allowed.query_values.get("a").map(|v| (v.value.as_str(), v.is_decoded)), Some(("1", true)));
     assert!(not_allowed.route_values.is_empty());
+}
+
+#[test]
+fn non_ascii_routes_match_their_percent_encoded_path() {
+    let service = build_test_service();
+    let resolve = |path: &str| service.resolve(&path.parse().unwrap(), &http::Method::GET);
+    let action = |path: &str| match resolve(path).route_info {
+        RoutingResult::Found(endpoint) => Some(endpoint.action_name),
+        _ => None,
+    };
+    for path in ["/caf%C3%A9", "/caf%c3%a9", "/caf%C3%A9/"] {
+        assert_eq!(action(path), Some("index"), "{path}");
+        assert_eq!(service.get_allowed_methods(path), Some(HashSet::from([http::Method::GET, http::Method::POST])), "{path}");
+    }
+    assert_eq!(service.get_allowed_methods("/café"), service.get_allowed_methods("/caf%C3%A9"));
+    assert_eq!(action("/caf%C3%A9/%7B%C3%A9%7D"), None, "ASCII escapes are not decoded");
+
+    let edit = "/caf%C3%A9/A%2Fb%e1%ba%bf/s%E1%BB%ADa";
+    assert_eq!(action(edit), Some("by_name"));
+    assert_eq!(resolve(edit).route_values.get("tên").map(|v| (v.value.as_str(), v.is_decoded)), Some(("A/bế", true)));
+
+    assert_eq!(action("/home"), Some("index"));
+    assert_eq!(action("/%68ome"), None, "an escaped ASCII character does not match the plain one");
 }

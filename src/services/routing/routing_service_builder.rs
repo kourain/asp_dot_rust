@@ -1,7 +1,7 @@
 use crate::{
     services::{
         openapi::{OpenApiService, RegisteredOperation},
-        routing::{ Endpoint, EndpointActivator, EndpointMetadata, RouteType, RoutingService, SendEndpointCall},
+        routing::{Endpoint, EndpointActivator, EndpointMetadata, RouteType, RoutingService, SendEndpointCall, routing_service::encode_non_ascii},
     },
 };
 #[cfg(feature = "controller")]
@@ -39,7 +39,7 @@ impl RoutingServiceBuilder {
             activator: EndpointActivator::ApplicationRoute(Box::new(move |ctx| Box::pin(handler.clone().call(ctx)))),
         }));
         self._router
-            .insert(path.clone(), endpoint)
+            .insert(encode_non_ascii(&path, true), endpoint)
             .unwrap_or_else(|error| panic!("Failed to insert mapped endpoint {path}: {error}"));
     }
 
@@ -100,11 +100,12 @@ impl RoutingServiceBuilder {
 
         // Remove by the exact pattern: matching a URL here could confuse static
         // routes with parameters or silently merge different parameter names.
-        let mut method_map = match self._router.remove(&route) {
+        let pattern = encode_non_ascii(&route, true);
+        let mut method_map = match self._router.remove(pattern.as_ref()) {
             None => HashMap::new(),
             Some(RouteType::ControllerEndpoint(methods)) => methods,
             Some(endpoint @ RouteType::MappedEnpoint(_)) => {
-                self._router.insert(route.clone(), endpoint).expect("restore existing mapped endpoint");
+                self._router.insert(pattern.as_ref(), endpoint).expect("restore existing mapped endpoint");
                 panic!("Cannot register controller route {route}: an Application::map endpoint already handles");
             }
         };
@@ -127,7 +128,7 @@ impl RoutingServiceBuilder {
                 action_name,
             });
         }
-        if let Err(error) = self._router.insert(route.clone(), RouteType::ControllerEndpoint(method_map)) {
+        if let Err(error) = self._router.insert(pattern.as_ref(), RouteType::ControllerEndpoint(method_map)) {
             panic!("Failed to insert route {route} at {}::{action_name}: {error}", std::any::type_name::<T>());
         }
     }

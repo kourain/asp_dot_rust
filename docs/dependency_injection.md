@@ -202,7 +202,6 @@ parameters:
 
 ```rust
 use asp_dot_rust::prelude::*;
-use asp_dot_rust::third_party::async_trait;
 
 #[controller_route("home")]
 #[controller_inject]

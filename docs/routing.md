@@ -30,7 +30,6 @@ use asp_dot_rust::{
     controller::{ActionResult, FromRoute, get, post, results, route},
     http_context::HttpContext,
     macros::{controller_inject, controller_route},
-    third_party::async_trait,
 };
 
 api_controller!(pub HomeController {
@@ -105,7 +104,7 @@ For `/v1/./old/../A%20B%2FC?x=1`, the request exposes three separate values.
 | `request.path()` | `/v1/A B%2FC` |
 | `request.query_string()` | `x=1` |
 
-Routing and CORS method lookups use the raw path with trailing slashes trimmed. `path()` returns a `Cow<'_, str>`. It decodes valid UTF-8 escapes, preserves `%2F` and `%2f` and resolves `.` and `..` segments on absolute paths, including encoded dots. For `OPTIONS *`, `raw_path()` returns `"*"` and `path()` returns `""`.
+Routing and CORS method lookups use the raw path with trailing slashes trimmed. Non-ASCII characters match their percent-encoded form, so a route declared as `/café` handles `/caf%C3%A9`. An escaped ASCII character does not match the plain one: `/%68ome` is not `/home`. `path()` returns a `Cow<'_, str>`. It decodes valid UTF-8 escapes, preserves `%2F` and `%2f` and resolves `.` and `..` segments on absolute paths, including encoded dots. For `OPTIONS *`, `raw_path()` returns `"*"` and `path()` returns `""`.
 
 After matching `/files/{name}` against `/files/A%2FB`, `request.route_values()["name"].value` is `"A/B"`. Check `is_decoded` before using a value manually, or use a [typed binder](./model_binding.md). `request.query_values()` exposes the parsed query parameters.
 
@@ -156,7 +155,7 @@ fn look_up(found: bool) -> RouteResult<Message> {
 }
 ```
 
-The router serializes the model according to the request's `Accept` header. It offers `application/json` and `application/xml`, honors weights and wildcards, and prefers JSON when both match equally or the header is absent. XML uses a `response` root with a `value` field so sequences and scalars can also form XML documents. Negotiated responses include `Vary: Accept`. An unsupported selection returns 406 with an empty body.
+The router serializes the model according to the request's `Accept` header. It offers `application/json` and `application/xml`, honors weights and wildcards, ignores a `charset` parameter, and prefers JSON when both match equally or the header is absent. XML uses a `response` root with a `value` field so sequences and scalars can also form XML documents. Negotiated responses include `Vary: Accept`. An unsupported selection returns 406 with an empty body.
 
 Pass a `String` or `&str` directly for UTF-8 text. For example, `ok("default")` sends the seven bytes `default` with a default content type of `text/plain`. A model with `#[derive(Serialize)]` can be returned directly or in a collection. Vectors and slices, including `Vec<u8>`, use JSON/XML negotiation. Serde supports fixed arrays directly up to 32 elements. For longer arrays, use `ok(&array[..])` when the data outlives the result, or `ok(Vec::from(array))` to return owned data.
 
@@ -166,7 +165,7 @@ Migrate a former `Ok(bytes)` call to `ok(Raw(bytes))` to preserve the response b
 
 If the response has yet to start, the router applies the status from `status_code()` and the headers from `write_header` first. In `write_body_async(&self, request_headers: &HeaderMap, response: &mut HttpResponse)`, fill `response.body` to buffer bytes or call `response.write_async(chunk).await?` to stream each chunk.
 
-An action can also return `asp_dot_rust::AspResult<impl ActionResult>` or `AspResult<Box<dyn ActionResult>>` to use `?`. The router writes the action result on `Ok`. An `Err(AspError)` propagates through middleware. The HTTP listener logs the error and writes its attached response if the response has yet to start. The default is HTTP 500 with an empty error header map and the body `Internal Server Error`. If the response has already started, the listener aborts the stream. An action returning `AspResult<()>` sends 204 No Content on success if it has yet to start the response.
+An action can also return `asp_dot_rust::AspResult<impl ActionResult>` or `AspResult<Box<dyn ActionResult>>` to use `?`. The router writes the action result on `Ok`. An `Err(AspError)` propagates through middleware. If the response has yet to start, the HTTP listener writes the attached response and does not log the error. Without an attached response, it logs an unhandled error and sends HTTP 500 with an empty error header map and the body `Internal Server Error`. If the response has already started, the listener aborts the stream. An action returning `AspResult<()>` sends 204 No Content on success if it has yet to start the response.
 
 A service can attach the status, headers and body to expose to the client. Its caller can pass the error along with `?`.
 
@@ -178,7 +177,7 @@ fn reject_reservation() -> AspResult {
     let mut response = HttpErrorResponse::new(StatusCode::TOO_MANY_REQUESTS, body);
     response.headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/json"));
     response.headers.insert(header::RETRY_AFTER, HeaderValue::from_static("30"));
-    Err(AspError::new("reservation queue at capacity").with_response(response))
+    Err(AspError::new("reservation queue at capacity").with_error_response(response))
 }
 ```
 
