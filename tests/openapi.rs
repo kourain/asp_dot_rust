@@ -1,10 +1,12 @@
+mod ports;
+
 use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     controller::openapi::ProducesResponse,
     http_context::CancellationToken,
     logging::LOGGER,
     prelude::*,
-    third_party::{async_trait, http::StatusCode},
+    third_party::http::StatusCode,
 };
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -154,7 +156,7 @@ async fn document() -> &'static Value {
 
 async fn fetch_document() -> Value {
     LOGGER::disable();
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let port = ports::free_port();
     let mut builder = ApplicationBuilder::new("openapi");
     builder.with_loopback_ip().with_http_port(port);
     builder.add_controllers();

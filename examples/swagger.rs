@@ -24,7 +24,7 @@ use std::{
     sync::{LazyLock, Mutex},
 };
 
-use asp_dot_rust::{ApplicationBuilder, api_controller, prelude::*, third_party::async_trait};
+use asp_dot_rust::{ApplicationBuilder, api_controller, prelude::*};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
