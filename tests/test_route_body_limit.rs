@@ -1,6 +1,8 @@
 //! The request body limit of a route (`#[max_body_size]`), and the default limit (`max_request_body_size`) for the routes without it.
 //! The default limit of these tests is 100 bytes.
 
+mod ports;
+
 use std::time::Duration;
 
 use asp_dot_rust::{
@@ -224,10 +226,7 @@ async fn start_server_with_timeout(seconds: u64) -> u16 {
 
 async fn start_configured_server(configure: impl Fn(&mut HyperConfig)) -> u16 {
     LOGGER::disable();
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let port = ports::free_port();
     let mut builder = ApplicationBuilder::new("RouteBodyLimitTest");
     builder.with_loopback_ip().with_http_port(port);
     builder.configuration.insert(|config: &mut HyperConfig| {

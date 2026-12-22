@@ -48,7 +48,7 @@ impl Drop for GuardController {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn controller_returns_exclusive_access_even_on_cancellation_and_unwind() {
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    let port = 18734;
     start(
         port,
         |_| {},

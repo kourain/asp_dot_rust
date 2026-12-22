@@ -1,3 +1,5 @@
+mod ports;
+
 use asp_dot_rust::{
     Application, ApplicationBuilder, api_controller,
     configuration::WebSocketOptions,
@@ -84,7 +86,7 @@ impl SocketController {
 }
 
 async fn server(configure: impl FnOnce(&mut ApplicationBuilder), register: impl FnOnce(&mut Application) -> &mut Application) -> u16 {
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    let port = ports::free_port();
     let mut builder = ApplicationBuilder::new("WebSocketTest");
     builder.with_loopback_ip().with_http_port(port).add_controllers();
     builder.configuration.insert::<asp_dot_rust::configuration::HyperConfig>(|cfg| cfg.action_timeout = 1);
