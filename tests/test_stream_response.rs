@@ -491,7 +491,16 @@ async fn negotiates_the_model_from_accept() {
     let (head, body) = conn.get("/complete/collection/items", &[("Accept", "application/xml")]).await;
     assert_eq!(head.header("content-type"), Some("application/xml"));
     assert_eq!(body, b"<response><value><name>A&amp;B</name></value></response>");
-    for headers in [vec![], vec![("Accept", "*/*")], vec![("Accept", "")], vec![("Accept", " , ")], vec![("Content-Type", "application/xml")]] {
+    for headers in [
+        vec![],
+        vec![("Accept", "*/*")],
+        vec![("Accept", "")],
+        vec![("Accept", " , ")],
+        vec![("Accept", "application/json; charset=utf-8")],
+        vec![("Accept", "application/json;")],
+        vec![("Accept", "application/xml;q=0.5, application/json; Charset=\"utf-8\";q=0.9")],
+        vec![("Content-Type", "application/xml")],
+    ] {
         let (head, body) = conn.get("/complete/model", &headers).await;
         assert_eq!(head.status, 201);
         assert_eq!(head.header("location"), Some("/items/1"));
@@ -502,13 +511,14 @@ async fn negotiates_the_model_from_accept() {
     for headers in [
         vec![("Accept", "application/json;q=0.2, application/xml;q=0.9")],
         vec![("Accept", "application/json;q=0"), ("Accept", "application/*")],
+        vec![("Accept", "application/json;charset=utf-8;q=0.2, application/xml;charset=utf-8")],
     ] {
         let (head, body) = conn.get("/complete/model", &headers).await;
         assert_eq!(head.status, 201);
         assert_eq!(head.header("content-type"), Some("application/xml"));
         assert_eq!(body, b"<response><value><name>A&amp;B</name></value></response>");
     }
-    for accept in ["text/html", "application/*;q=0, */*;q=1"] {
+    for accept in ["text/html", "application/*;q=0, */*;q=1", "application/json;version=2", "application/json;charset=utf-8;q=0"] {
         let (head, body) = conn.get("/complete/model", &[("Accept", accept)]).await;
         assert_eq!(head.status, 406);
         assert_eq!(head.header("vary"), Some("Accept"));

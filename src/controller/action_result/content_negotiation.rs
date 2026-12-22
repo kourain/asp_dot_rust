@@ -57,9 +57,14 @@ fn parse_range(item: &str) -> Option<(&str, u16)> {
     let mut parts = item.split(';');
     let media = parts.next()?.trim();
     let mut weight = None;
-    for param in parts {
-        let (name, value) = param.trim().split_once('=')?;
-        // The offered representations have no media parameters.
+    // RFC 9110 allows empty parameters, as in `application/json;`.
+    for param in parts.map(str::trim).filter(|param| !param.is_empty()) {
+        let (name, value) = param.split_once('=')?;
+        // Like ASP.NET Core, ignore charset. Both representations are always UTF-8.
+        if name.trim().eq_ignore_ascii_case("charset") {
+            continue;
+        }
+        // The offered representations have no other media parameters.
         if !name.trim().eq_ignore_ascii_case("q") || weight.is_some() {
             return None;
         }

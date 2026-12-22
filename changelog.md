@@ -2,6 +2,10 @@
 
 ## 0.3.3
 
+### 0.3.3 Fix
+
+- `Accept: application/json; charset=utf-8` selects JSON instead of returning 406. As in ASP.NET Core, content negotiation ignores the `charset` parameter. An empty parameter, as in `application/json;`, is ignored too.
+
 ### 0.3.3 Change
 
 | Old | New | Note |
