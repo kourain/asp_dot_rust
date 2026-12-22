@@ -1,4 +1,6 @@
 //! Basic and JWT authorize middleware: parse header and store AuthUser under "user".
+mod ports;
+
 use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     configuration::JwtAuthConfiguration,
@@ -10,6 +12,7 @@ use asp_dot_rust::{
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use jsonwebtoken::{EncodingKey, Header, encode};
+use ports::free_port;
 use serde_json::json;
 use std::{
     io::{Read, Write},
@@ -33,11 +36,6 @@ impl AuthController {
         };
         results::ok(body)
     }
-}
-
-fn free_port() -> u16 {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().port()
 }
 
 fn wait_ready(port: u16) {

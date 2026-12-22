@@ -1,5 +1,7 @@
 //! Route attributes written with a full path (`#[asp_dot_rust::controller::get("/")]`) must work like the imported ones.
 
+mod ports;
+
 use std::time::Duration;
 
 use asp_dot_rust::{
@@ -52,10 +54,7 @@ impl FullPathController {
 
 async fn start_server() -> u16 {
     LOGGER::disable();
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let port = ports::free_port();
     let mut builder = ApplicationBuilder::new("RouteFullPathTest");
     builder.with_loopback_ip().with_http_port(port);
     builder.add_controllers();

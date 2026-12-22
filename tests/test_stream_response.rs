@@ -3,6 +3,7 @@
 
 #[path = "stream_response/action_result_body.rs"]
 mod action_result_body;
+mod ports;
 
 use std::{
     backtrace::BacktraceStatus,
@@ -348,10 +349,7 @@ impl StreamController {
 /// Starts the application on a free loopback port, `configure` adds the middlewares.
 async fn start_server(configure: impl FnOnce(&mut Application)) -> u16 {
     LOGGER::disable_default_logger();
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let port = ports::free_port();
     let mut builder = ApplicationBuilder::new("StreamResponseTest");
     builder.with_loopback_ip().with_http_port(port);
     builder.add_controllers();
