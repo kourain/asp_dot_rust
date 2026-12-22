@@ -22,7 +22,7 @@ Replace `src/main.rs` with the following code. The default `controller` feature 
 ```rust
 use asp_dot_rust::{
     ApplicationBuilder, api_controller, prelude::*,
-    third_party::{async_trait, http::StatusCode},
+    third_party::http::StatusCode,
 };
 
 api_controller!(pub HelloController {});

@@ -131,7 +131,6 @@ Implement `Validate` on a DTO to run its rules in every controller action that a
 
 ```rust
 use asp_dot_rust::prelude::*;
-use asp_dot_rust::third_party::async_trait;
 use serde::Deserialize;
 
 #[derive(Deserialize)]

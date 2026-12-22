@@ -30,7 +30,6 @@ use asp_dot_rust::{
     controller::{ActionResult, FromRoute, get, post, results, route},
     http_context::HttpContext,
     macros::{controller_inject, controller_route},
-    third_party::async_trait,
 };
 
 api_controller!(pub HomeController {

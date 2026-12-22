@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `#[controller]` and `#[controller_route]` refer to `async_trait` through `asp_dot_rust::third_party`, so the caller no longer imports it.
+
 ## 0.3.1
 
 Companion macro release for `asp_dot_rust` 0.3.2.

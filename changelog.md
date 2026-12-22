@@ -5,6 +5,7 @@
 ### 0.3.3 Fix
 
 - `Accept: application/json; charset=utf-8` selects JSON instead of returning 406. As in ASP.NET Core, content negotiation ignores the `charset` parameter. An empty parameter, as in `application/json;`, is ignored too.
+- `#[controller]` and `#[controller_route]` no longer need `async_trait` in scope. Remove `use asp_dot_rust::third_party::async_trait` where only these macros used it.
 
 ### 0.3.3 Change
 

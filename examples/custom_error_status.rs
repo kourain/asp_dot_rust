@@ -20,10 +20,7 @@
 
 use asp_dot_rust::{
     ApplicationBuilder, HttpErrorResponse, api_controller, prelude::*,
-    third_party::{
-        async_trait,
-        http::{HeaderValue, StatusCode, header},
-    },
+    third_party::http::{HeaderValue, StatusCode, header},
 };
 
 enum TodoError {
