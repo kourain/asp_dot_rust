@@ -99,7 +99,7 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | `use_rate_limit()` | Counts requests per client socket IP and returns 429 when the limit is exceeded. | Requires a populated `RateLimitConfiguration`. |
 | `use_request_timeout()` | Applies the [action timeout](./hyper_server.md#action-timeouts) to the middleware registered after it and the endpoint. On timeout it returns 408 or aborts a response that has already started. | Set `HyperConfig.action_timeout` or `#[action_timeout(seconds)]`. Zero disables the limit. |
 | `use_static_files()` | GET serves a full file or one byte range. HEAD returns the full file headers without a body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
-| `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. | Enable `basic_auth`. |
+| `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. Missing or malformed credentials get 401 with a `WWW-Authenticate: Basic` challenge. | Enable `basic_auth`. |
 | `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Enable `jwt_auth` and supply `JwtAuthConfiguration`. |
 | `use_swagger()` | Serves the UI and generated API document. | Call `builder.add_swagger_gen()` before `build()` to register `OpenApiService`. [Swagger endpoints](./swagger.md#endpoints) |
 
@@ -120,11 +120,21 @@ app.use_cors();
 
 `allow_origin()` replaces the default wildcard with the first explicit origin. Call it again for each additional origin. Calling `allow_any_origin()` restores the wildcard and disables credentials.
 
+`allowed_headers` contains `"*"` by default. A preflight then gets back the headers it asks for, including `Authorization`. Browsers do not treat `"*"` in `exposed_headers` as a wildcard for credentialed requests, so name each header scripts need to read with `expose_header()`.
+
+### Static file content types
+
+The file extension selects `Content-Type`, ignoring case. An unknown extension is sent as `application/octet-stream`.
+
 ### Static file ranges
 
 A full GET returns 200. Files up to 64 KiB are buffered for response compression. Larger files stream in chunks of up to 64 KiB and bypass buffered compression. A satisfiable single byte range such as `Range: bytes=0-99` streams a 206 response with `Content-Range`. A range starting beyond the file returns 416. Malformed ranges, multiple ranges and requests with `If-Range` fall back to a full GET.
 
 The middleware checks the [decoded path](./routing.md#request-paths) and serves only regular files whose canonical path is inside the configured directory. Unmatched requests continue down the pipeline.
+
+### Bearer tokens
+
+The token must carry `exp`, `iss` and `aud`, and the last two must match the configured issuer and audience. A token whose `nbf` is in the future is rejected. A 401 carries `WWW-Authenticate: Bearer`, with `error="invalid_token"` when a token was sent.
 
 ## Limits
 

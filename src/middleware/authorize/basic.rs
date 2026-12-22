@@ -56,6 +56,7 @@ fn parse_basic(http_context: &HttpContext) -> Result<AuthUser, ()> {
 
 fn write_unauthorized(http_context: &mut HttpContext) {
     http_context.response.status_code = http::StatusCode::UNAUTHORIZED;
+    http_context.response.headers.insert_str(http::header::WWW_AUTHENTICATE, r#"Basic realm="Restricted", charset="UTF-8""#);
     http_context.response.body = http::StatusCode::UNAUTHORIZED.canonical_reason().unwrap_or("Unauthorized").as_bytes().to_vec();
 }
 impl Application {
