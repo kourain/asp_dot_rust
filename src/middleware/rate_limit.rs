@@ -28,7 +28,7 @@ impl ClientWindow {
             self.requests.pop_front();
         }
         if self.requests.len() >= max_requests {
-            self.requests.clear();
+            // The window keeps its requests, so a block shorter than the window does not renew the quota.
             self.blocked_until = Some(now + block_duration);
             return false;
         }
