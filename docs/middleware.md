@@ -130,7 +130,14 @@ The file extension selects `Content-Type`, ignoring case. An unknown extension i
 
 A full GET returns 200. Files up to 64 KiB are buffered for response compression. Larger files stream in chunks of up to 64 KiB and bypass buffered compression. A satisfiable single byte range such as `Range: bytes=0-99` streams a 206 response with `Content-Range`. A range starting beyond the file returns 416. Malformed ranges, multiple ranges and requests with `If-Range` fall back to a full GET.
 
-The middleware checks the [decoded path](./routing.md#request-paths) and serves only regular files whose canonical path is inside the configured directory. Unmatched requests continue down the pipeline. Names that start with a dot, such as `.env`, are served too, so keep private files outside the directory.
+### Static file paths
+
+The middleware checks the [decoded path](./routing.md#request-paths) and serves only regular files whose canonical path is inside the configured directory. Unmatched requests continue down the pipeline.
+
+Private names are not served and continue down the pipeline too:
+
+- Files and folders whose name starts with a dot, such as `.env` or `.git`. The folder `/.well-known/` at the root of the directory is public.
+- On Windows, files marked as hidden or system, alternate data streams such as `page.txt:note`, and names that end in a dot or a space.
 
 ### Bearer tokens
 

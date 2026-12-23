@@ -1,4 +1,4 @@
-use super::{body_of, header_of, raw_request, start, status_of};
+use super::{body_of, header_of, ports::free_port, raw_request, start, status_of};
 use asp_dot_rust::configuration::{CorsConfiguration, StaticFileConfiguration};
 use std::fs;
 
@@ -118,6 +118,78 @@ async fn static_files_content_type_ignores_extension_case() {
         let response = raw_request(port, "GET", &format!("/{name}"), "").await;
         assert_eq!(status_of(&response), 200, "{name}: {response}");
         assert_eq!(header_of(&response, "content-type").as_deref(), content_type, "{name}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn static_files_skip_private_names() {
+    let root = std::env::temp_dir().join(format!("asp-static-private-{}", uuid::Uuid::now_v7()));
+    for folder in [".git", ".well-known/.git", "docs/.well-known"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    for file in ["page.txt", "a..b.txt", ".well-known/security.txt", ".env", ".git/config", ".well-known/.git/config", "docs/.well-known/x.txt", "docs/.htpasswd"] {
+        fs::write(root.join(file), b"content").unwrap();
+    }
+    let port = free_port();
+    start(
+        port,
+        |builder| {
+            builder
+                .configuration
+                .insert(|cfg: &mut StaticFileConfiguration| cfg.static_files_directory = root.to_str().unwrap().to_owned());
+        },
+        |app| {
+            app.use_static_files();
+        },
+    )
+    .await;
+
+    let mut expected = vec![
+        ("/page.txt", 200),
+        ("/a..b.txt", 200),
+        ("/.well-known/security.txt", 200),
+        ("/.env", 404),
+        ("/%2Eenv", 404),
+        ("/.git/config", 404),
+        ("/page.txt/../.env", 404),
+        ("/.well-known/.git/config", 404),
+        ("/docs/.well-known/x.txt", 404),
+        ("/docs/.htpasswd", 404),
+    ];
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        for (name, attribute) in [("hidden.txt", 0x2), ("system.txt", 0x4)] {
+            fs::OpenOptions::new().write(true).create_new(true).attributes(attribute).open(root.join(name)).unwrap();
+        }
+        fs::write(root.join("page.txt:note"), b"stream").unwrap();
+        expected.extend([
+            ("/hidden.txt", 404),
+            ("/system.txt", 404),
+            ("/page.txt:note", 404),
+            ("/page.txt::$DATA", 404),
+            ("/page.txt%3A%3A$DATA", 404),
+            ("/page.txt.", 404),
+            ("/page.txt%20", 404),
+            ("/docs%5C.htpasswd", 404),
+        ]);
+        // Volumes without short names do not have this one.
+        if root.join("ENV~1").exists() {
+            expected.push(("/ENV~1", 404));
+        }
+    }
+    #[cfg(unix)]
+    {
+        // The way Kubernetes mounts a ConfigMap: the published name links into a dot folder.
+        fs::create_dir(root.join("..data")).unwrap();
+        fs::write(root.join("..data/config.json"), b"{}").unwrap();
+        std::os::unix::fs::symlink("..data/config.json", root.join("config.json")).unwrap();
+        expected.extend([("/config.json", 200), ("/..data/config.json", 404)]);
+    }
+    for (path, status) in expected {
+        let response = raw_request(port, "GET", path, "").await;
+        assert_eq!(status_of(&response), status, "{path}: {response}");
     }
     fs::remove_dir_all(root).unwrap();
 }
