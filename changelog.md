@@ -7,6 +7,7 @@
 - Routing resolves `.` and `..` segments, including encoded dots, before it matches a route, as Kestrel does. It used to match the path as sent, so a request could reach a route that a check of `request.path()` in middleware did not see. [Request paths](docs/routing.md#request-paths)
 - `use_rate_limit()` keeps counting the requests from before a block. With `block_duration_seconds` shorter than `limit_seconds`, each block used to give the client a new quota.
 - `use_authorize_bearer()` refuses the public default `secret_key` and an empty one at startup. Anyone could sign a token for a server that ran with them.
+- Errors in a TOML file are logged with the file and the line or key, but without the configured value, which can be a secret. [Missing files and sections](docs/appsettings.md#missing-files-and-sections)
 
 ### 0.3.4 Change
 

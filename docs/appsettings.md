@@ -179,7 +179,8 @@ impl RateLimiterService {
 
 - A missing or invalid file is logged and skipped. If the parent directory is watched, creating or fixing the file can trigger a reload.
 - A missing or invalid section preserves the current value. An entry created with `configure()` starts empty. One created with `configure_default_entry()` starts with `T::default()`.
-- A deserialization failure logs `Failed to parse [<key>] as <type name>`. Use `capture().has_value()` to check an entry that may be empty.
+- A deserialization failure logs the file, the type, the key and what the type expects, such as `mail.port: expected u16`. A syntax error logs the line and column. The log never contains the configured value, because it can be a secret.
+- Use `capture().has_value()` to check an entry that may be empty.
 
 ## Known limitations
 

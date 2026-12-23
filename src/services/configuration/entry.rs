@@ -1,3 +1,4 @@
+use super::toml_error::describe_type_error;
 use crate::{ArcAny, dependency_injection::CfgReload, logging::LOGGER};
 use std::any::Any;
 use arc_swap::ArcSwapOption;
@@ -49,11 +50,14 @@ impl CfgEntryAllowReloadFile {
 /// A change made in code, applied again after every value read from a file.
 type PostConfigure = Box<dyn Fn(&mut dyn Any) + Send + Sync>;
 
+/// Reads an entry from the priority, the content and the path of a file.
+type Updator = Box<dyn Fn(usize, &toml::Value, &str, &[PostConfigure]) + Send + Sync>;
+
 pub struct CfgEntry {
     /// an `EntryValue<T>` of the type the entry was made for
     value: ArcAny,
     type_name: &'static str,
-    updator: Option<Box<dyn Fn(usize, &toml::Value, &[PostConfigure]) + Send + Sync>>,
+    updator: Option<Updator>,
     allow_file: CfgEntryAllowReloadFile,
     post_configures: Vec<PostConfigure>,
 }
@@ -67,7 +71,7 @@ impl CfgEntry {
         let target = default_value.clone();
         // Missing or invalid sections retain the last successful value and its priority.
         let winning_file = std::sync::Mutex::new(None);
-        let updator = Box::new(move |priority: usize, toml_value: &toml::Value, post_configures: &[PostConfigure]| {
+        let updator: Updator = Box::new(move |priority, toml_value, file, post_configures| {
             // a section that is not in this file keeps the current value
             let Some(section) = toml_value.get(toml_key) else {
                 return;
@@ -84,9 +88,9 @@ impl CfgEntry {
                     *winner = Some(priority);
                     target.store(Some(Arc::new(new_value)));
                 }
-                Err(e) => LOGGER::warn(format!("Failed to parse [{}] as {}: {}", toml_key, std::any::type_name::<T>(), e)),
+                Err(e) => LOGGER::warn(format!("Failed to parse [{toml_key}] of {file} as {}: {}", std::any::type_name::<T>(), describe_type_error(&e, toml_key))),
             }
-        }) as Box<dyn Fn(usize, &toml::Value, &[PostConfigure]) + Send + Sync>;
+        });
         Self {
             value: default_value as ArcAny,
             type_name: std::any::type_name::<T>(),
@@ -141,7 +145,7 @@ impl CfgEntry {
         if let Some(updatetor) = &self.updator
             && (self.allow_file.is_allow(full_path_file) || (is_first_time && self.allow_file.is_not_allowed()))
         {
-            updatetor(priority, toml_value, &self.post_configures);
+            updatetor(priority, toml_value, full_path_file, &self.post_configures);
         }
     }
 
