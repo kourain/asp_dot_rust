@@ -169,3 +169,25 @@ async fn jwt_auth_stores_user() {
         assert_eq!(status, 401, "{claim}: {value:?}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn startup_fails_without_a_private_secret_key() {
+    LOGGER::disable();
+    for secret_key in [None, Some("")] {
+        let mut builder = ApplicationBuilder::new("jwt_secret_test");
+        builder.with_loopback_ip().with_http_port(free_port());
+        builder.configuration.insert::<JwtAuthConfiguration>(|value| {
+            if let Some(secret_key) = secret_key {
+                value.secret_key = secret_key.to_string();
+            }
+        });
+        let mut app = builder.build();
+        app.use_authorize_bearer();
+        let mut run = tokio::spawn(app.run());
+        let result = tokio::time::timeout(Duration::from_secs(2), &mut run).await;
+        run.abort();
+        let panic = result.expect("the server must not start").expect_err("run() must panic").into_panic();
+        let message = panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|text| text.to_string())).unwrap();
+        assert!(message.contains("JwtAuthConfiguration.secret_key"), "{message}");
+    }
+}

@@ -1,6 +1,6 @@
 use crate::{
     Application,
-    configuration::JwtAuthConfiguration,
+    configuration::{JwtAuthConfiguration, PLACEHOLDER_SECRET_KEY},
     dependency_injection::CfgRequire,
     http_context::{HttpContext, HttpHeaderExt, USER_CONTEXT_KEY},
     macros::middleware,
@@ -22,7 +22,11 @@ const INVALID_TOKEN_CHALLENGE: &str = r#"Bearer error="invalid_token""#;
 #[middleware]
 impl JwtAuthorizeMiddleware {
     pub fn new(next: MiddlewareNext, jwt_config: CfgRequire<JwtAuthConfiguration>) -> Self {
-        Self { next, jwt_config: jwt_config }
+        assert!(
+            !matches!(jwt_config.secret_key.as_str(), "" | PLACEHOLDER_SECRET_KEY),
+            "use_authorize_bearer() needs a private JwtAuthConfiguration.secret_key: anyone can sign a token with the default one"
+        );
+        Self { next, jwt_config }
     }
 
     pub async fn invoke_async(&self, http_context: &mut HttpContext) -> AspResult {

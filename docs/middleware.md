@@ -136,7 +136,7 @@ The middleware checks the [decoded path](./routing.md#request-paths) and serves 
 
 The token must carry `exp`, `iss` and `aud`, and the last two must match the configured issuer and audience. A token whose `nbf` is in the future is rejected. A 401 carries `WWW-Authenticate: Bearer`, with `error="invalid_token"` when a token was sent.
 
-Always set `secret_key`. The default is a public placeholder, so anyone can sign a token the server accepts. It stays in effect when `insert` leaves the field unset, or when `update` runs for a section that the TOML files do not contain.
+Always set `secret_key`. Building the pipeline panics when it is empty or still the public default, for example because `insert` leaves the field unset, or `update` runs for a section that the TOML files do not contain. Use a random key of at least 32 bytes.
 
 ## Limits
 

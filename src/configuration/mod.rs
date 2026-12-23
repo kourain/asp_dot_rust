@@ -20,6 +20,8 @@ pub use hyper_config::HyperConfig;
 /// The Hyper listener limits share the same configuration entry as `HyperConfig`.
 pub use hyper_config::HyperConfig as HyperLimit;
 pub use jwt_auth_config::JwtAuthConfiguration;
+#[cfg(feature = "jwt_auth")]
+pub(crate) use jwt_auth_config::PLACEHOLDER_SECRET_KEY;
 pub use rate_limit_config::RateLimitConfiguration;
 pub use startup_app_config::StartupArgsConfiguration;
 pub use static_file_config::StaticFileConfiguration;
