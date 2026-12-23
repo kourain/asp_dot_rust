@@ -233,3 +233,32 @@ fn non_ascii_routes_match_their_percent_encoded_path() {
     assert_eq!(action("/home"), Some("index"));
     assert_eq!(action("/%68ome"), None, "an escaped ASCII character does not match the plain one");
 }
+
+#[test]
+fn dot_segments_are_resolved_before_matching() {
+    let service = build_test_service();
+    let resolve = |path: &str| service.resolve(&path.parse().unwrap(), &http::Method::GET);
+    let action = |path: &str| match resolve(path).route_info {
+        RoutingResult::Found(endpoint) => Some(endpoint.action_name),
+        _ => None,
+    };
+    for (path, expected) in [
+        ("/home/..", None),
+        ("/home/%2e%2E", None),
+        ("/home/files/../..", None),
+        ("/x/../home", Some("index")),
+        ("/x/.%2e/home/", Some("index")),
+        ("/home/./42/%2e", Some("by_id")),
+        ("/home/files/../42", Some("by_id")),
+    ] {
+        assert_eq!(action(path), expected, "{path}");
+    }
+    assert_eq!(service.get_allowed_methods("/x/../home"), service.get_allowed_methods("/home"));
+
+    let value = |path: &str, name: &str| resolve(path).route_values.get(name).map(|v| v.value.clone());
+    assert_eq!(value("/home/files/a/%2e%2e/b", "path").as_deref(), Some("b"));
+    // An encoded slash or percent sign is data, so these segments are not dot segments.
+    assert_eq!(value("/home/..%2F42", "id").as_deref(), Some("../42"));
+    assert_eq!(value("/home/%252e%252e", "id").as_deref(), Some("%2e%2e"));
+    assert_eq!(value("/home/...", "id").as_deref(), Some("..."));
+}

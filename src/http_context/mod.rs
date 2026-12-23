@@ -14,6 +14,7 @@ pub(crate) use http_header::append_vary;
 #[cfg(feature = "controller")]
 pub(crate) use http_header::content_type_media;
 pub use http_request::HttpRequest;
+pub(crate) use http_request::resolve_dot_segments;
 pub use http_response::HttpResponse;
 pub(crate) use http_response::ResponseHead;
 

@@ -1,5 +1,11 @@
 # Change log
 
+## 0.3.4
+
+### 0.3.4 Fix
+
+- Routing resolves `.` and `..` segments, including encoded dots, before it matches a route, as Kestrel does. It used to match the path as sent, so a request could reach a route that a check of `request.path()` in middleware did not see. [Request paths](docs/routing.md#request-paths)
+
 ## 0.3.3
 
 ### 0.3.3 Fix

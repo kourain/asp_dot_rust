@@ -70,7 +70,7 @@ impl HttpRequest {
         }
     }
 
-    /// Returns the URI path used for route matching, excluding the query string.
+    /// Returns the URI path as the client sent it, excluding the query string.
     pub fn raw_path(&self) -> &str {
         self.uri.path()
     }

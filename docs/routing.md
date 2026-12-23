@@ -104,9 +104,9 @@ For `/v1/./old/../A%20B%2FC?x=1`, the request exposes three separate values.
 | `request.path()` | `/v1/A B%2FC` |
 | `request.query_string()` | `x=1` |
 
-Routing and CORS method lookups use the raw path with trailing slashes trimmed. Non-ASCII characters match their percent-encoded form, so a route declared as `/café` handles `/caf%C3%A9`. An escaped ASCII character does not match the plain one: `/%68ome` is not `/home`. `path()` returns a `Cow<'_, str>`. It decodes valid UTF-8 escapes, preserves `%2F` and `%2f` and resolves `.` and `..` segments on absolute paths, including encoded dots. For `OPTIONS *`, `raw_path()` returns `"*"` and `path()` returns `""`.
+Routing and CORS method lookups resolve `.` and `..` segments, including encoded dots, and trim trailing slashes. The other escapes stay as sent. Non-ASCII characters match their percent-encoded form, so a route declared as `/café` handles `/caf%C3%A9`. An escaped ASCII character does not match the plain one: `/%68ome` is not `/home`. `path()` returns a `Cow<'_, str>`. It resolves the same segments, decodes valid UTF-8 escapes and preserves `%2F` and `%2f`. For `OPTIONS *`, `raw_path()` returns `"*"` and `path()` returns `""`.
 
-To protect a route in middleware, check the matched endpoint with `get_endpoint()`, for example a [route attribute](#route-attributes), instead of comparing `path()`. The route is selected by the raw path, which can differ from `path()`. Static files are looked up by `path()`.
+To protect a route in middleware, check the matched endpoint with `get_endpoint()`, for example a [route attribute](#route-attributes). If you compare `path()` instead, trim trailing slashes, because `/admin/` also reaches the route `/admin`. Static files are looked up by `path()`.
 
 After matching `/files/{name}` against `/files/A%2FB`, `request.route_values()["name"].value` is `"A/B"`. Check `is_decoded` before using a value manually, or use a [typed binder](./model_binding.md). `request.query_values()` exposes the parsed query parameters.
 
