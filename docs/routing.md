@@ -106,6 +106,8 @@ For `/v1/./old/../A%20B%2FC?x=1`, the request exposes three separate values.
 
 Routing and CORS method lookups use the raw path with trailing slashes trimmed. Non-ASCII characters match their percent-encoded form, so a route declared as `/café` handles `/caf%C3%A9`. An escaped ASCII character does not match the plain one: `/%68ome` is not `/home`. `path()` returns a `Cow<'_, str>`. It decodes valid UTF-8 escapes, preserves `%2F` and `%2f` and resolves `.` and `..` segments on absolute paths, including encoded dots. For `OPTIONS *`, `raw_path()` returns `"*"` and `path()` returns `""`.
 
+To protect a route in middleware, check the matched endpoint with `get_endpoint()`, for example a [route attribute](#route-attributes), instead of comparing `path()`. The route is selected by the raw path, which can differ from `path()`. Static files are looked up by `path()`.
+
 After matching `/files/{name}` against `/files/A%2FB`, `request.route_values()["name"].value` is `"A/B"`. Check `is_decoded` before using a value manually, or use a [typed binder](./model_binding.md). `request.query_values()` exposes the parsed query parameters.
 
 ## Mapping a handler directly
@@ -135,7 +137,9 @@ The status helpers in `asp_dot_rust::controller::results` return a `RouteResult<
 
 Each status function also has a PascalCase alias. For example, `results::BadRequest("invalid id")` and `results::bad_request("invalid id")` call the same function.
 
-Use `result.headers_mut().insert(...)` to set a response header. For headers with multiple values, such as `Set-Cookie`, call `result.headers_mut().append(...)` for each value.
+Use `result.headers_mut().insert(...)` to set a response header. For headers with multiple values, such as `Set-Cookie`, call `result.headers_mut().append(...)` for each value. These headers replace values that middleware set earlier under the same name.
+
+A `Content-Type` set this way applies to text only. `Raw`, `Json`, `Xml` and negotiated models always send their own. To send another type, such as `image/png`, set the header and the body on `http_context.response`.
 
 ```rust
 use asp_dot_rust::controller::results::{self, RouteResult};
@@ -155,7 +159,7 @@ fn look_up(found: bool) -> RouteResult<Message> {
 }
 ```
 
-The router serializes the model according to the request's `Accept` header. It offers `application/json` and `application/xml`, honors weights and wildcards, ignores a `charset` parameter, and prefers JSON when both match equally or the header is absent. XML uses a `response` root with a `value` field so sequences and scalars can also form XML documents. Negotiated responses include `Vary: Accept`. An unsupported selection returns 406 with an empty body.
+The router serializes the model according to the request's `Accept` header. It offers `application/json` and `application/xml`, honors weights and wildcards, ignores a `charset` parameter, and prefers JSON when both match equally or the header is absent. Browsers rank `application/xml` above `*/*`, so they receive XML, and a model that XML cannot represent, such as a map with numeric keys, returns 500. Wrap the model in `Json(model)` to always send JSON. XML uses a `response` root with a `value` field so sequences and scalars can also form XML documents. Negotiated responses include `Vary: Accept`. An unsupported selection returns 406 with an empty body.
 
 Pass a `String` or `&str` directly for UTF-8 text. For example, `ok("default")` sends the seven bytes `default` with a default content type of `text/plain`. A model with `#[derive(Serialize)]` can be returned directly or in a collection. Vectors and slices, including `Vec<u8>`, use JSON/XML negotiation. Serde supports fixed arrays directly up to 32 elements. For longer arrays, use `ok(&array[..])` when the data outlives the result, or `ok(Vec::from(array))` to return owned data.
 

@@ -85,7 +85,7 @@ Middleware can assign `ctx.request_aborted = ctx.request_aborted.child_token();`
 
 `DependencyInjectableMiddleware::inject` takes ownership of `MiddlewareNext` and passes it directly to the constructor or stores it in the derived field.
 
-`invoke_async` can return `()` or a result whose error converts into `AspError`. The `Middleware` trait declares `inject_invoke_async` with return type `Result<(), AspError>`. The framework logs errors that reach the HTTP listener and returns HTTP 500 or aborts a response whose headers have already been sent.
+`invoke_async` can return `()` or a result whose error converts into `AspError`. The `Middleware` trait declares `inject_invoke_async` with return type `Result<(), AspError>`. An error that reaches the HTTP listener is logged and returns HTTP 500, or aborts a response whose headers have already been sent. If the headers are still pending, an error with a response from `with_error_response` sends that response instead and is not logged. [Logging](./logging.md#built-in-request-logging)
 
 ## Built-in middleware
 
@@ -96,7 +96,7 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | `use_compression()` | Compresses eligible buffered responses after the inner middleware returns. | Optional `CompressionConfiguration`. [Compression](./compression.md) |
 | `use_web_sockets()` | Lets mapped endpoints, middleware and controllers accept HTTP/1.1 and HTTP/2 WebSockets. | Enable `websocket`. Pass options directly with `use_web_sockets_with_options(options)`, or configure defaults with `builder.configuration.add_web_sockets(\|options\| { ... })`. [Echo endpoint example](./web_sockets.md) |
 | `use_cors()` | Adds CORS headers for allowed origins and answers preflight requests with 204. A disallowed origin gets no CORS headers, and the request continues. | Register `CorsConfiguration`. An empty entry uses its default. [CORS with credentials](#cors-with-credentials) |
-| `use_rate_limit()` | Counts requests per client socket IP and returns 429 when the limit is exceeded. | Requires a populated `RateLimitConfiguration`. |
+| `use_rate_limit()` | Counts requests per client socket IP and returns 429 when the limit is exceeded. | Requires a populated `RateLimitConfiguration`. Set `block_duration_seconds` to at least `limit_seconds`, because a client gets a new quota when its block ends. |
 | `use_request_timeout()` | Applies the [action timeout](./hyper_server.md#action-timeouts) to the middleware registered after it and the endpoint. On timeout it returns 408 or aborts a response that has already started. | Set `HyperConfig.action_timeout` or `#[action_timeout(seconds)]`. Zero disables the limit. |
 | `use_static_files()` | GET serves a full file or one byte range. HEAD returns the full file headers without a body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
 | `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. Missing or malformed credentials get 401 with a `WWW-Authenticate: Basic` challenge. | Enable `basic_auth`. |
@@ -124,17 +124,19 @@ app.use_cors();
 
 ### Static file content types
 
-The file extension selects `Content-Type`, ignoring case. An unknown extension is sent as `application/octet-stream`.
+The file extension selects `Content-Type`, ignoring case. An unknown extension is sent as `application/octet-stream`. A file without an extension is sent without a `Content-Type`.
 
 ### Static file ranges
 
 A full GET returns 200. Files up to 64 KiB are buffered for response compression. Larger files stream in chunks of up to 64 KiB and bypass buffered compression. A satisfiable single byte range such as `Range: bytes=0-99` streams a 206 response with `Content-Range`. A range starting beyond the file returns 416. Malformed ranges, multiple ranges and requests with `If-Range` fall back to a full GET.
 
-The middleware checks the [decoded path](./routing.md#request-paths) and serves only regular files whose canonical path is inside the configured directory. Unmatched requests continue down the pipeline.
+The middleware checks the [decoded path](./routing.md#request-paths) and serves only regular files whose canonical path is inside the configured directory. Unmatched requests continue down the pipeline. Names that start with a dot, such as `.env`, are served too, so keep private files outside the directory.
 
 ### Bearer tokens
 
 The token must carry `exp`, `iss` and `aud`, and the last two must match the configured issuer and audience. A token whose `nbf` is in the future is rejected. A 401 carries `WWW-Authenticate: Bearer`, with `error="invalid_token"` when a token was sent.
+
+Always set `secret_key`. The default is a public placeholder, so anyone can sign a token the server accepts. It stays in effect when `insert` leaves the field unset, or when `update` runs for a section that the TOML files do not contain.
 
 ## Limits
 

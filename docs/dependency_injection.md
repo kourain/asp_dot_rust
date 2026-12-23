@@ -159,7 +159,7 @@ pub struct Ex3Service {
 }
 ```
 
-The service derive recognizes `default` on ordinary fields. It ignores unknown or empty `di` options. A misspelling such as `#[di(defualt)]` on an ordinary field leaves the default-field warning active.
+The service derive recognizes `default` on ordinary fields. An unknown option, such as the misspelling `#[di(defualt)]`, is a compile error. An empty `#[di()]` has no effect.
 
 On a recognized DI wrapper, injection takes precedence even if the field carries `#[di(default)]`. The macro resolves the wrapper and records its dependency. Ordinary defaulted fields contribute no dependency edge.
 

@@ -57,5 +57,7 @@ The middleware captures its settings when the pipeline is built. Missing TOML fi
 - The whole body is compressed in memory, there is no streaming compression.
 - Compression runs on the request task. For large dynamic bodies use `level = "fastest"`
   or disable brotli, because the default brotli level is slow.
+- Responses over HTTPS are compressed too. ASP.NET Core requires opting in, because
+  compressing a secret together with data the client controls can reveal the secret.
 - Unlike `tower-http` 0.7, a request that rejects every encoding gets the uncompressed
   body instead of `406 Not Acceptable`.
