@@ -5,6 +5,7 @@
 ### 0.3.4 Fix
 
 - Routing resolves `.` and `..` segments, including encoded dots, before it matches a route, as Kestrel does. It used to match the path as sent, so a request could reach a route that a check of `request.path()` in middleware did not see. [Request paths](docs/routing.md#request-paths)
+- `use_rate_limit()` keeps counting the requests from before a block. With `block_duration_seconds` shorter than `limit_seconds`, each block used to give the client a new quota.
 
 ## 0.3.3
 

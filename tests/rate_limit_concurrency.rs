@@ -75,3 +75,39 @@ fn rate_limit_child() {
         server.abort();
     });
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_block_shorter_than_the_window_does_not_renew_the_quota() {
+    async fn accepted(port: u16, requests: usize) -> usize {
+        let mut accepted = 0;
+        for _ in 0..requests {
+            accepted += usize::from(!request(port).await.starts_with("HTTP/1.1 429"));
+        }
+        accepted
+    }
+
+    let checks = [0, 1].map(|block| async move {
+        let port = ports::free_port();
+        let mut builder = ApplicationBuilder::new("rate-limit-window");
+        builder.with_loopback_ip().with_http_port(port);
+        builder.configuration.insert::<RateLimitConfiguration>(|c| {
+            c.max_requests = 3;
+            c.limit_seconds = 2;
+            c.block_duration_seconds = block;
+        });
+        let mut app = builder.build();
+        app.use_rate_limit();
+        let server = tokio::spawn(app.run());
+        while TcpStream::connect(("127.0.0.1", port)).await.is_err() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(accepted(port, 8).await, 3, "block {block}");
+        // Every block has ended by now, but the window still holds three requests.
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert_eq!(accepted(port, 5).await, 0, "block {block}");
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert_eq!(accepted(port, 8).await, 3, "block {block}");
+        server.abort();
+    });
+    futures_util::future::join_all(checks).await;
+}
