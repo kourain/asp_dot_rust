@@ -1,3 +1,4 @@
+use crate::http_context::resolve_dot_segments;
 use crate::services::routing::{DecodableValue, RouteType, RoutingResult, query_string::parse_query_string, routing_result::ResolvedRoute};
 use crate::macros::DependencyInjectableService;
 use matchit::Router;
@@ -79,6 +80,12 @@ impl RoutingService {
         resolved
     }
     fn normalize_path(path: &str) -> Cow<'_, str> {
+        match resolve_dot_segments(path) {
+            Cow::Borrowed(path) => Self::trim_and_encode(path),
+            Cow::Owned(path) => Self::trim_and_encode(&path).into_owned().into(),
+        }
+    }
+    fn trim_and_encode(path: &str) -> Cow<'_, str> {
         let trimmed = path.trim_end_matches('/');
         if trimmed.is_empty() && path.starts_with('/') { "/".into() } else { encode_non_ascii(trimmed, false) }
     }
