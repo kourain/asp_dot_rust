@@ -62,7 +62,7 @@ The framework completes the stream when the middleware pipeline ends. You can om
 - The first `write_async` (or `start_async`) sends the status and headers. Changes after that are ignored.
 - A status that is still the default (204) is sent as 200 when you stream.
 - No `Content-Length` is added when streaming, the body is chunked (HTTP/1.1) unless you set the header yourself.
-- `write_async` waits when the client is slow and returns an error when the client has disconnected.
+- `write_async` waits when the client is slow. It returns an error when the client has disconnected or has [stopped reading](./hyper_server.md#connection-and-request-handling) for too long.
 - To append text after streamed bytes, declare `-> impl ActionResult` and return `results::ok("tail")`. The router clears the action’s buffer, writes the result, and flushes the remaining bytes at pipeline completion. If the action calls `complete_async()` first, the router skips the returned result.
 - `complete_async` writes the head and `response.body` and ends the stream now, instead of when the pipeline ends.
 - `CompressionMiddleware` skips a response that is already streamed.

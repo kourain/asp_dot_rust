@@ -1,3 +1,4 @@
+mod activity;
 mod connection;
 mod http_context_wrapper;
 mod server_limits;

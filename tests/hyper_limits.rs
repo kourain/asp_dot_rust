@@ -344,3 +344,140 @@ async fn upgraded_socket_stays_active_until_websocket_close() {
     .await
     .unwrap();
 }
+
+/// The idle timeout is one second. `/wait` answers after three seconds, other paths send `size` bytes.
+async fn start_download(size: usize, limit: impl Fn(&mut HyperConfig)) -> (u16, tokio::task::JoinHandle<()>) {
+    let port = ports::free_port();
+    let mut builder = ApplicationBuilder::new("download");
+    builder.with_loopback_ip().with_http_port(port);
+    builder.configuration.insert::<HyperConfig>(|cfg| {
+        cfg.max_http_requests_per_socket_idle_timeout = 1;
+        cfg.http2_keep_alive_interval = 1;
+        limit(cfg);
+    });
+    let mut app = builder.build();
+    app.Use(async move |ctx, _| {
+        if ctx.request.path() == "/wait" {
+            sleep(Duration::from_secs(3)).await;
+            ctx.response.write_async("done").await.unwrap();
+            return;
+        }
+        ctx.response.headers.insert("content-length", size.into());
+        let chunk = [b'x'; 64 * 1024];
+        for _ in 0..size / chunk.len() {
+            if ctx.response.write_async(&chunk).await.is_err() {
+                return;
+            }
+        }
+        let _ = ctx.response.complete_async().await;
+        let _ = ctx.request.body.read_to_end().await;
+    });
+    (port, tokio::spawn(app.run()))
+}
+
+async fn connect(port: u16) -> TcpStream {
+    loop {
+        if let Ok(socket) = TcpStream::connect(("127.0.0.1", port)).await {
+            return socket;
+        }
+        sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// Reads the status line and leaves the rest of the response unread.
+async fn start_reading(port: u16, request: &str) -> std::io::Result<(TcpStream, [u8; 12])> {
+    let mut socket = connect(port).await;
+    socket.write_all(format!("{request} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes()).await?;
+    let mut status = [0; 12];
+    socket.read_exact(&mut status).await?;
+    Ok((socket, status))
+}
+
+/// Waits until another client is served again.
+async fn wait_for_a_free_slot(port: u16) {
+    let served = async {
+        while !matches!(start_reading(port, "GET /").await, Ok((_, status)) if status == *b"HTTP/1.1 200") {
+            sleep(Duration::from_millis(100)).await;
+        }
+    };
+    // The kernel takes some more data in the first seconds after the client stops.
+    timeout(Duration::from_secs(15), served).await.expect("the stalled client still holds its slot");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_stops_reading_loses_its_request_slot() {
+    let (port, server) = start_download(64 * 1024 * 1024, |cfg| cfg.max_concurrent_requests = 1).await;
+    let (_stalled, status) = start_reading(port, "GET /").await.unwrap();
+    assert_eq!(&status, b"HTTP/1.1 200");
+    assert_eq!(&start_reading(port, "GET /").await.unwrap().1, b"HTTP/1.1 503");
+    wait_for_a_free_slot(port).await;
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_behind_an_unread_response_does_not_keep_the_connection_open() {
+    // The response fits into the buffers of the kernel and of Hyper, but not into those of the kernel alone.
+    // The request body ends after it, so Hyper takes the next request while the end of the response is unsent.
+    let stall = async |chunks: usize| {
+        let (port, server) = start_download(chunks * 64 * 1024, |cfg| cfg.max_socket_connections = 1).await;
+        let mut stalled = connect(port).await;
+        stalled.write_all(b"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\n\r\n").await.unwrap();
+        sleep(Duration::from_millis(500)).await;
+        stalled.write_all(b"xGET / HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        assert!(start_reading(port, "GET /").await.is_err(), "the stalled client uses the only socket");
+        wait_for_a_free_slot(port).await;
+        server.abort();
+    };
+    tokio::join!(stall(14), stall(19));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_http2_client_that_keeps_its_window_closed_loses_its_request_slot() {
+    let (port, server) = start_download(64 * 1024 * 1024, |cfg| cfg.max_concurrent_requests = 1).await;
+    let (mut sender, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(connect(port).await)).await.unwrap();
+    // The client keeps reading the socket and answers PINGs, but does not take the body.
+    let driver = tokio::spawn(connection);
+    let request = Request::get(format!("http://127.0.0.1:{port}/")).body(Empty::<Bytes>::new()).unwrap();
+    let stalled = sender.send_request(request).await.unwrap();
+    assert_eq!(stalled.status(), 200);
+    assert_eq!(&start_reading(port, "GET /").await.unwrap().1, b"HTTP/1.1 503");
+    wait_for_a_free_slot(port).await;
+    driver.abort();
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_paused_http2_download_does_not_end_other_streams() {
+    let (port, server) = start_download(64 * 1024 * 1024, |_| {}).await;
+    let (mut sender, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(connect(port).await)).await.unwrap();
+    let driver = tokio::spawn(connection);
+    let request = |path: &str| Request::get(format!("http://127.0.0.1:{port}{path}")).body(Empty::<Bytes>::new()).unwrap();
+    let paused = sender.send_request(request("/")).await.unwrap();
+    let other = sender.send_request(request("/wait")).await.unwrap();
+    assert_eq!(other.into_body().collect().await.unwrap().to_bytes(), "done");
+    // Now only the paused download is left, so the connection counts as idle.
+    let _ = timeout(Duration::from_secs(5), driver).await.expect("the connection is still open");
+    drop(paused);
+    server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_slow_client_receives_the_whole_response() {
+    // More than the buffers hold, so the server has to see that the client keeps reading.
+    let size = 40 * 64 * 1024;
+    let (port, server) = start_download(size, |_| {}).await;
+    let (mut socket, _) = start_reading(port, "GET /").await.unwrap();
+    let mut response = Vec::new();
+    loop {
+        sleep(Duration::from_millis(300)).await;
+        let mut part = vec![0; 64 * 1024];
+        let count = socket.read(&mut part).await.unwrap();
+        if count == 0 {
+            break;
+        }
+        response.extend_from_slice(&part[..count]);
+    }
+    let head = response.windows(4).position(|bytes| bytes == b"\r\n\r\n").unwrap() + 4;
+    assert_eq!(response.len() - head, size);
+    server.abort();
+}

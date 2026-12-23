@@ -15,7 +15,7 @@
 | `max_socket_connections` | `usize`, derived from `ulimit -n` | Total open sockets across HTTP and HTTPS listeners, including TLS handshakes, idle sockets and upgraded WebSockets. The server closes excess sockets immediately. Zero refuses every socket. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. [Default value](#default-socket-limit) |
 | `max_concurrent_requests` | `usize`, 1,000,000 | Requests processed at the same time across all HTTP and HTTPS listeners, counted until middleware and the response body finish, including cleanup after disconnect. An accepted WebSocket upgrade gives its slot back. Excess requests get **503** immediately without queuing and without running middleware. Zero refuses every request. Values above Tokio's `Semaphore::MAX_PERMITS` are capped at that maximum. |
 | `max_http2_requests_per_socket` | `u32`, 20 | Maximum concurrent HTTP/2 streams per socket. Completing a stream frees capacity. |
-| `max_http_requests_per_socket_idle_timeout` | `u64`, 30 seconds | Maximum TLS handshake time and maximum time without active HTTP requests. Zero disables both timers. HTTP/2 PINGs do not restart the idle timer. |
+| `max_http_requests_per_socket_idle_timeout` | `u64`, 30 seconds | Maximum TLS handshake time and maximum time without active HTTP requests. A client that stops reading a response is disconnected after twice this time. Zero disables these timers. HTTP/2 PINGs do not restart the idle timer. |
 
 ## Default socket limit
 
@@ -27,7 +27,9 @@ An explicit `max_socket_connections` replaces this calculation. The server warns
 
 After `accept()` fails with `ConnectionAborted`, `ConnectionReset` or `BrokenPipe`, the listener retries immediately. Other errors, including file descriptor exhaustion, trigger a 100 ms delay before retrying.
 
-The connection idle timer runs independently of the HTTP/1 header timeout and HTTP/2 keep-alive PINGs. When the idle timer expires, Hyper begins graceful shutdown. Active responses, including streams, keep the connection busy. HTTP/2 streams already in flight can finish during shutdown. A second idle interval bounds the wait once the connection is idle again.
+The connection idle timer runs independently of the HTTP/1 header timeout and HTTP/2 keep-alive PINGs. When the idle timer expires, Hyper begins graceful shutdown: it accepts no new requests, and responses in flight can finish.
+
+A connection is busy while the application works on a request, including a stream that has nothing to send yet. A response that only waits for its client to read does not count. If the client takes no data for twice the idle timeout, 60 seconds by default, the server closes the connection, which counts as a [client disconnect](#client-disconnects). Each time the client takes more data, the timer restarts, so a slow download can finish. The operating system reports this in steps, on Windows of up to 256 KB, so with the default timeout a client has to read at least 5 KB per second. Other active streams keep an HTTP/2 connection open, even when one of its downloads is paused.
 
 Before the middleware pipeline runs, ASP.RS checks the request headers, counting the name length, value length and four bytes of overhead per field. An excess returns **431**. A declared `Content-Length` above the effective body limit returns **413**. The incoming body stream also enforces the limit while it is read. [Per-route body limits](./routing.md#request-body-limit-per-route)
 

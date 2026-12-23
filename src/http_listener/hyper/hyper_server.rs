@@ -70,6 +70,7 @@ where
                         let routing_service = routing_service.clone();
                         let request_slots = limits.request_slots.clone();
                         let shutdown = shutdown.clone();
+                        let activity = stream.activity.clone();
                         let stream = prepare_stream(stream);
                         connections.spawn(async move {
                             let timeout = Duration::from_secs(hypercfg.max_http_requests_per_socket_idle_timeout);
@@ -86,7 +87,7 @@ where
                                 }
                             };
                             if let Err(e) =
-                                super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots, shutdown).await
+                                super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots, shutdown, activity).await
                             {
                                 LOGGER::error(format!("Error occurred: {}", e));
                             }

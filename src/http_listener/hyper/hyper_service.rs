@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 use ulid::Ulid;
 
 use super::super::handle_error::HandleError;
-use super::http_context_wrapper::{RequestGuard, wait_for_idle};
+use super::{activity::Activity, http_context_wrapper::RequestGuard};
 
 /// Size of the headers: name + value + 4 bytes (`: ` and CRLF) for each of them.
 fn headers_size(headers: &http::HeaderMap) -> usize {
@@ -72,28 +72,36 @@ pub(crate) async fn hyper_service<S>(
     hypercfg: CfgRequire<HyperConfig>,
     request_slots: Arc<Semaphore>,
     shutdown: CancellationToken,
+    activity: Arc<Activity>,
 ) -> std::io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let connection_id: Arc<Ulid> = Arc::new(Ulid::generate());
     let limits = hypercfg.clone();
-    // Keep the sole receiver alive for the connection lifetime, even with the idle timer disabled.
     // A pipeline can still be running after Hyper has discarded its response body.
-    let (busy, mut activity) = tokio::sync::watch::channel(0);
+    let _closed = activity.closed.clone().drop_guard();
+    // The TLS handshake has its own timeout.
+    activity.record_progress();
+    let requests = activity.clone();
     let hyper_service = service_fn(move |req: http::Request<hyper::body::Incoming>| {
-        // Never queue: a request over the server limit is refused at once.
-        let slot = request_slots.clone().try_acquire_owned().ok();
-        let overloaded = slot.is_none();
-        let abort = shutdown.child_token();
-        let request = RequestGuard::start(&busy, slot, &abort, Duration::from_secs(limits.disconnect_timeout));
+        let request_slots = request_slots.clone();
+        let shutdown = shutdown.clone();
+        let requests = requests.clone();
         let service_provider = service_provider.clone();
         let middleware_pipeline = middleware_pipeline.clone();
         let limits = limits.clone();
         let routing_service = routing_service.clone();
         let connection_id = connection_id.clone();
-        let routing_info = routing_service.resolve(req.uri(), req.method());
         async move {
+            // Count the request only when it runs. Hyper can take it earlier, while the client still has
+            // to read the previous response.
+            // Never queue: a request over the server limit is refused at once.
+            let slot = request_slots.try_acquire_owned().ok();
+            let overloaded = slot.is_none();
+            let abort = shutdown.child_token();
+            let request = RequestGuard::start(&requests, slot, &abort, Duration::from_secs(limits.disconnect_timeout));
+            let routing_info = routing_service.resolve(req.uri(), req.method());
             if overloaded {
                 // Keep an HTTP/1.x connection reusable when there is no unread body.
                 let close = req.version() <= http::Version::HTTP_11 && !req.body().is_end_stream();
@@ -164,12 +172,16 @@ where
     tokio::select! {
         biased;
         result = &mut connection => return result.map_err(std::io::Error::other),
-        _ = wait_for_idle(&mut activity, idle) => connection.as_mut().graceful_shutdown(),
+        () = activity.idle_for(idle) => connection.as_mut().graceful_shutdown(),
     }
-    // Allow in-flight HTTP/2 streams to finish during GOAWAY.
+    // Responses in flight can finish while their clients read them.
+    let idle = idle.saturating_mul(2);
     tokio::select! {
         biased;
         result = connection => result.map_err(std::io::Error::other),
-        _ = wait_for_idle(&mut activity, idle) => Err(std::io::ErrorKind::TimedOut.into()),
+        () = activity.idle_for(idle) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            format!("{client_socket_addr} read nothing for {} seconds, connection closed", idle.as_secs()),
+        )),
     }
 }

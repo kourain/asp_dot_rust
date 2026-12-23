@@ -1,3 +1,4 @@
+use super::activity::Activity;
 use http::Response;
 use http_body::{Body, Frame, SizeHint};
 use hyper::body::Buf;
@@ -8,12 +9,12 @@ use std::{
     task::{Context, Poll},
     time::Duration,
 };
-use tokio::sync::{OwnedSemaphorePermit, watch};
+use tokio::sync::OwnedSemaphorePermit;
 use tokio_util::sync::CancellationToken;
 
 /// Keep an open connection busy until both middleware and the response body finish.
 pub(crate) struct RequestGuard {
-    busy: watch::Sender<usize>,
+    activity: Arc<Activity>,
     #[cfg_attr(not(feature = "websocket"), allow(dead_code))]
     slot: Mutex<Option<OwnedSemaphorePermit>>,
     pub(super) disconnected: CancellationToken,
@@ -25,16 +26,13 @@ pub(crate) struct RequestGuard {
 }
 
 impl RequestGuard {
-    pub(super) fn start(busy: &watch::Sender<usize>, slot: Option<OwnedSemaphorePermit>, abort: &CancellationToken, disconnect_timeout: Duration) -> Arc<Self> {
-        busy.send_if_modified(|count| {
-            *count += 1;
-            *count == 1
-        });
+    pub(super) fn start(activity: &Arc<Activity>, slot: Option<OwnedSemaphorePermit>, abort: &CancellationToken, disconnect_timeout: Duration) -> Arc<Self> {
+        activity.begin_work();
         // Shutdown and ctx.abort() interrupt cleanup. A transport disconnect only
         // signals the public token, leaving the parent available for a hard stop.
         let disconnected = abort.child_token();
         Arc::new(Self {
-            busy: busy.clone(),
+            activity: activity.clone(),
             slot: Mutex::new(slot),
             request_aborted: disconnected.child_token(),
             disconnected,
@@ -58,7 +56,7 @@ impl RequestGuard {
                 biased;
                 () = abort.cancelled() => return,
                 () = self.disconnected.cancelled() => break,
-                () = self.busy.closed(), if watch_connection => {
+                () = self.activity.closed.cancelled(), if watch_connection => {
                     // Hyper also finishes its HTTP/1 connection when handing off a WebSocket.
                     if self.is_upgraded() {
                         watch_connection = false;
@@ -96,19 +94,17 @@ impl RequestGuard {
         let remaining = response.headers().get(http::header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()?.parse().ok());
         response.map(|inner| ResponseBody {
             inner,
-            _request: self,
+            request: self,
             disconnect,
             remaining,
+            waits_for_client: false,
         })
     }
 }
 
 impl Drop for RequestGuard {
     fn drop(&mut self) {
-        self.busy.send_if_modified(|count| {
-            *count -= 1;
-            *count == 0
-        });
+        self.activity.end_work();
     }
 }
 
@@ -148,16 +144,30 @@ impl RequestLifetime {
     }
 }
 
-/// Keep streaming responses exempt from the connection idle timeout.
+/// Keep streaming responses exempt from the connection idle timeout, except while they wait for the client.
 pub(super) struct ResponseBody<B> {
     inner: B,
-    _request: Arc<RequestGuard>,
+    request: Arc<RequestGuard>,
     disconnect: Option<CancellationToken>,
     remaining: Option<u64>,
+    /// Hyper has a frame and asks for the next one when the client has read enough.
+    waits_for_client: bool,
+}
+
+impl<B> ResponseBody<B> {
+    /// A frame that was ready when Hyper asked for it is no progress: the client was already the slower side.
+    fn set_waits_for_client(&mut self, waits: bool) {
+        match (std::mem::replace(&mut self.waits_for_client, waits), waits) {
+            (false, true) => self.request.activity.end_work(),
+            (true, false) => self.request.activity.begin_work(),
+            _ => {}
+        }
+    }
 }
 
 impl<B> Drop for ResponseBody<B> {
     fn drop(&mut self) {
+        self.set_waits_for_client(false);
         // Hyper may stop polling immediately after the last declared byte.
         if self.remaining != Some(0)
             && let Some(token) = &self.disconnect
@@ -172,7 +182,9 @@ impl<B: Body + Unpin> Body for ResponseBody<B> {
     type Error = B::Error;
 
     fn poll_frame(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Frame<B::Data>, B::Error>>> {
-        let frame = std::task::ready!(Pin::new(&mut self.inner).poll_frame(cx));
+        let frame = Pin::new(&mut self.inner).poll_frame(cx);
+        self.set_waits_for_client(matches!(&frame, Poll::Ready(Some(Ok(frame))) if frame.is_data()));
+        let frame = std::task::ready!(frame);
         match &frame {
             None => self.disconnect = None,
             Some(Ok(frame)) => {
@@ -191,13 +203,5 @@ impl<B: Body + Unpin> Body for ResponseBody<B> {
 
     fn size_hint(&self) -> SizeHint {
         self.inner.size_hint()
-    }
-}
-
-pub(super) async fn wait_for_idle(busy: &mut watch::Receiver<usize>, duration: Duration) {
-    while busy.wait_for(|count| *count == 0).await.is_ok() {
-        if tokio::time::timeout(duration, busy.changed()).await.is_err() {
-            return;
-        }
     }
 }
