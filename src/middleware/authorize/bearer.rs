@@ -33,6 +33,7 @@ impl JwtAuthorizeMiddleware {
         {
             match parse_jwt(http_context, &self.jwt_config) {
                 Ok(user) => http_context.set_item(USER_CONTEXT_KEY, user),
+                Err(_) if super::allows_anonymous(http_context) => {}
                 Err(challenge) => {
                     write_unauthorized(http_context, challenge);
                     return Ok(());
@@ -85,7 +86,8 @@ fn write_unauthorized(http_context: &mut HttpContext, challenge: &str) {
 }
 
 impl Application {
-    /// Alias for `use_authorize_jwt`.
+    /// Require a JWT that matches `JwtAuthConfiguration`. On success, stores `AuthUser` under `"user"`.
+    /// An endpoint with the metadata `anonymous = true` is also reached without a valid token, and then has no user.
     pub fn use_authorize_bearer(&mut self) -> &mut Self {
         self.use_middleware::<JwtAuthorizeMiddleware>();
         self

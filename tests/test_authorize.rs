@@ -4,11 +4,12 @@ mod ports;
 use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     configuration::JwtAuthConfiguration,
-    controller::{ActionResult, get, results},
+    controller::{ActionResult, attr, get, results},
     http_context::{HttpContext, USER_CONTEXT_KEY},
     logging::LOGGER,
     macros::{controller_inject, controller_route},
     middleware::AuthUser,
+    third_party::http::StatusCode,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use jsonwebtoken::{EncodingKey, Header, encode};
@@ -30,11 +31,46 @@ impl AuthController {
 
     #[get("/whoami")]
     pub async fn whoami(&mut self) -> impl ActionResult {
-        let body = match self.http_context.get_item::<AuthUser>(USER_CONTEXT_KEY) {
-            Some(user) => format!("{}:{}", user.scheme, user.name),
-            None => "none".to_string(),
-        };
-        results::ok(body)
+        results::ok(user_of(&self.http_context))
+    }
+
+    #[get("/public")]
+    #[attr(anonymous = true)]
+    pub async fn public(&mut self) -> impl ActionResult {
+        results::ok(user_of(&self.http_context))
+    }
+}
+
+api_controller!(pub PublicController {});
+#[controller_route("open")]
+#[attr(anonymous = true)]
+#[controller_inject]
+impl PublicController {
+    fn new(http_context: HttpContext) -> Self {
+        Self { http_context }
+    }
+
+    #[get("/whoami")]
+    pub async fn whoami(&mut self) -> impl ActionResult {
+        results::ok(user_of(&self.http_context))
+    }
+
+    #[get("/private")]
+    #[attr(anonymous = false)]
+    pub async fn private(&mut self) -> impl ActionResult {
+        results::ok(user_of(&self.http_context))
+    }
+}
+
+async fn whoami(ctx: &mut HttpContext) {
+    ctx.response.status_code = StatusCode::OK;
+    ctx.response.body = user_of(ctx).into_bytes();
+}
+
+fn user_of(ctx: &HttpContext) -> String {
+    match ctx.get_item::<AuthUser>(USER_CONTEXT_KEY) {
+        Some(user) => format!("{}:{}", user.scheme, user.name),
+        None => "none".to_string(),
     }
 }
 
@@ -167,6 +203,53 @@ async fn jwt_auth_stores_user() {
         }
         let (status, _) = http_get(port, "/whoami", Some(&bearer(&claims)));
         assert_eq!(status, 401, "{claim}: {value:?}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn anonymous_endpoints_answer_without_valid_credentials() {
+    LOGGER::disable();
+    let key = b"test-secret-key-32-chars-minimum!";
+    let expires = (time::UtcDateTime::now() + time::SignedDuration::hours(1)).unix_timestamp();
+    let claims = json!({ "sub": "bob", "iss": "test-issuer", "aud": "test-audience", "exp": expires });
+    let token = encode(&Header::default(), &claims, &EncodingKey::from_secret(key).unwrap()).unwrap();
+
+    for (is_basic, valid, user) in [
+        (true, format!("Basic {}", BASE64.encode(b"alice:secret")), "Basic:alice"),
+        (false, format!("Bearer {token}"), "Bearer:bob"),
+    ] {
+        let port = free_port();
+        let mut builder = ApplicationBuilder::new("anonymous_test");
+        builder.with_loopback_ip().with_http_port(port);
+        builder.configuration.insert::<JwtAuthConfiguration>(|value| {
+            value.secret_key = String::from_utf8(key.to_vec()).unwrap();
+            value.token_issuer = "test-issuer".to_string();
+            value.token_audience = "test-audience".to_string();
+        });
+        builder.add_controllers();
+        let mut app = builder.build();
+        if is_basic { app.use_authorize_basic() } else { app.use_authorize_bearer() };
+        app.map_get("/health", whoami).with_metadata("anonymous", true);
+        app.map("/any", whoami).with_metadata("anonymous", true);
+        app.map_get("/off", whoami).with_metadata("anonymous", false);
+        app.map_get("/text", whoami).with_metadata("anonymous", "true");
+        app.map_get("/plain", whoami);
+        tokio::spawn(app.run());
+        wait_ready(port);
+
+        for path in ["/health", "/any", "/public", "/open/whoami"] {
+            for authorization in [None, Some("Basic !!!"), Some("Bearer not-a-jwt"), Some("Digest x")] {
+                let answer = http_get_with_challenge(port, path, authorization);
+                assert_eq!(answer, (200, None, "none".to_string()), "{path} {authorization:?}");
+            }
+            assert_eq!(http_get(port, path, Some(&valid)), (200, user.to_string()), "{path}");
+        }
+        for path in ["/off", "/text", "/plain", "/whoami", "/open/private"] {
+            let (status, challenge, _) = http_get_with_challenge(port, path, None);
+            assert!(status == 401 && challenge.is_some(), "{path}: {status} {challenge:?}");
+            assert_eq!(http_get(port, path, Some(&valid)), (200, user.to_string()), "{path}");
+        }
+        assert_eq!(http_get(port, "/missing", None).0, 401);
     }
 }
 

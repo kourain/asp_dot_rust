@@ -133,7 +133,7 @@ async fn health(ctx: &mut HttpContext) {
     ctx.response.body = b"ok".to_vec();
 }
 
-app.map_get("/health", health);
+app.map_get("/health", health).with_metadata("anonymous", true);
 app.map_put("/files/{name}", save_file).with_metadata("max_body_size", 10_000_000usize);
 ```
 
@@ -150,6 +150,7 @@ Unlike `map`, the others can share a path with each other and with controller ac
 
 | Key | Type | Meaning |
 | --- | --- | --- |
+| `anonymous` | `bool` | `true` lets requests without credentials reach the endpoint. [Public endpoints](./middleware.md#public-endpoints) |
 | `max_body_size` | `usize` | [Request body limit](#request-body-limit-per-route) in bytes |
 | `action_timeout` | `u64` | [Action timeout](#action-timeout-per-route) in seconds |
 
@@ -308,6 +309,7 @@ impl FilesController {
 - `get::<T>` returns `None` when the key is missing or the value was stored as another type: a number is never converted (`5` is not found as a `u8`).
 - `#[max_body_size(..)]` is a built-in attribute macro: `#[name(value)]` is `#[attr(name = value)]` with the value typed as the macro declares, and it needs no import of `attr`. They are all declared in `for_each_attr_alias!` in `asp_dot_rust_macros/src/controller/extra_attribute.rs`: a new one is one more entry there (`name: type`, with its doc comment) and nothing else. If you want it in `asp_dot_rust::controller`, add its name to the `pub use` of `src/controller/mod.rs`.
 - The key `max_body_size` is the request body limit of the route, see below.
+- The key `anonymous` lets requests without credentials reach the route. [Public endpoints](./middleware.md#public-endpoints)
 
 ## Action timeout per route
 

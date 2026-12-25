@@ -17,6 +17,7 @@
 - `Validate::validate` can report several errors with `ModelState`. [DTO validation](docs/model_binding.md#dto-validation)
 - `app.map_get()`, `map_post()`, `map_put()`, `map_patch()`, `map_delete()` and `map_methods()` register a handler for certain HTTP methods. They can share a path with each other and with controller actions. [Endpoints for one HTTP method](docs/routing.md#endpoints-for-one-http-method)
 - `with_metadata(key, value)` after `app.map()` or `map_get()` attaches a value that middleware can read, like `#[attr]` on a controller action. The keys `max_body_size` and `action_timeout` set the limits of the endpoint.
+- `use_authorize_basic()` and `use_authorize_bearer()` let requests without valid credentials reach an endpoint with the metadata `anonymous = true`, such as `app.map_get("/health", health).with_metadata("anonymous", true)`. [Public endpoints](docs/middleware.md#public-endpoints)
 
 ### 0.4.0 Breaking Change
 
@@ -38,6 +39,7 @@
 | `HostBuilder` had one field | It also has `shutdown_timeout` | Affects only code that builds the struct with all its fields. |
 | Browsers asked for a static file each time | They may use a cached file for some time, because it has `Last-Modified` | Set `Cache-Control: no-cache` to make them ask. [Static file caching](docs/middleware.md#static-file-caching) |
 | `use_compression()` removed a strong `ETag` | It becomes a weak one, such as `W/"1"` | Clients can reuse a compressed response after a 304. |
+| `use_authorize_basic()` and `use_authorize_bearer()` ignored a route attribute named `anonymous` | `#[attr(anonymous = true)]` makes the route public | Rename the attribute if your application uses it for something else. |
 
 ### 0.4.0 Fix
 

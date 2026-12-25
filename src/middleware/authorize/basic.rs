@@ -21,6 +21,7 @@ impl Middleware for BasicAuthorizeMiddleware {
         {
             match parse_basic(http_context) {
                 Ok(user) => http_context.set_item(USER_CONTEXT_KEY, user),
+                Err(()) if super::allows_anonymous(http_context) => {}
                 Err(()) => {
                     write_unauthorized(http_context);
                     return Ok(());
@@ -60,6 +61,7 @@ fn write_unauthorized(http_context: &mut HttpContext) {
 }
 impl Application {
     /// Require HTTP Basic authentication. On success, stores `AuthUser` under `"user"`.
+    /// An endpoint with the metadata `anonymous = true` is also reached without credentials, and then has no user.
     pub fn use_authorize_basic(&mut self) -> &mut Self {
         self.use_factory(|next| BasicAuthorizeMiddleware { next });
         self

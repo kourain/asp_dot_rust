@@ -133,6 +133,8 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Enable `jwt_auth` and supply `JwtAuthConfiguration`. |
 | `use_swagger()` | Serves the UI and generated API document. | Call `builder.add_swagger_gen()` before `build()` to register `OpenApiService`. [Swagger endpoints](./swagger.md#endpoints) |
 
+Both authorization middlewares let requests without credentials reach [public endpoints](#public-endpoints).
+
 ### CORS with credentials
 
 The default policy allows any origin and disables credentials. For credentialed requests, list each allowed origin explicitly. The middleware panics during pipeline construction if `allow_credentials` is true and `allowed_origins` contains `"*"`.
@@ -189,6 +191,21 @@ Private names are not served and continue down the pipeline too:
 The token must carry `exp`, `iss` and `aud`, and the last two must match the configured issuer and audience. A token whose `nbf` is in the future is rejected. A 401 carries `WWW-Authenticate: Bearer`, with `error="invalid_token"` when a token was sent.
 
 Always set `secret_key`. Building the pipeline panics when it is empty or still the public default, for example because `insert` leaves the field unset, or `update` runs for a section that the TOML files do not contain. Use a random key of at least 32 bytes.
+
+### Public endpoints
+
+`use_authorize_basic()` and `use_authorize_bearer()` check every request. The metadata `anonymous = true` lets requests without valid credentials reach an endpoint, for example a login or a health check:
+
+```rust
+app.use_authorize_bearer();
+app.map_get("/health", health).with_metadata("anonymous", true);
+```
+
+On a controller, put `#[attr(anonymous = true)]` on an action, or on the `impl` for all its actions. `#[attr(anonymous = false)]` makes a single action private again.
+
+- Valid credentials still store the `AuthUser`. Without them, the endpoint runs and there is no user in the request context.
+- The metadata counts only for the path and the HTTP method of the endpoint. A request that matches no endpoint needs credentials.
+- Static files and Swagger answer before the endpoint does. When you register them after the authorization middleware, a public route such as `/{*path}` makes them public too.
 
 ## Limits
 
