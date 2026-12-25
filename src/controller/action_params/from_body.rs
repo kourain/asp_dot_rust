@@ -2,9 +2,10 @@ use std::fmt;
 
 use serde::de::{self, DeserializeOwned, Deserializer, IgnoredAny, MapAccess, Visitor};
 
-use crate::http_context::{HttpContext, content_type_media};
+use crate::http_context::{BodyFormat, HttpContext};
 
 use super::{
+    body::body_format,
     body_reader::read_body_for_binding,
     error::BindError,
 };
@@ -30,25 +31,23 @@ impl<T: DeserializeOwned> FromBody<T> {
 
     #[doc(hidden)]
     pub async fn bind_with_default(name: &str, http_context: &mut HttpContext, default: Option<impl FnOnce() -> T>) -> Result<(Self, bool), BindError> {
-        let media = content_type_media(&http_context.request.headers).unwrap_or("application/json").to_ascii_lowercase();
+        let format = body_format(http_context)?;
         let bytes = read_body_for_binding(&mut http_context.request).await?;
         let mut value = None;
         let field = NamedField { name, value: &mut value };
         // An empty body has no fields: optional fields bind None and required fields are missing.
         let empty = bytes.iter().all(u8::is_ascii_whitespace);
-        match media.as_str() {
-            "application/json" | "text/json" if empty => {}
-            "application/json" | "text/json" => {
+        match format {
+            _ if empty => {}
+            BodyFormat::Json => {
                 let mut json = serde_json::Deserializer::from_slice(bytes);
                 json.deserialize_map(field).and_then(|()| json.end()).map_err(|e| BindError::Deserialize(e.to_string()))?;
             }
-            "application/xml" | "text/xml" if empty => {}
-            "application/xml" | "text/xml" => {
+            BodyFormat::Xml => {
                 quick_xml::de::Deserializer::from_reader(bytes)
                     .deserialize_map(field)
                     .map_err(|e| BindError::Deserialize(e.to_string()))?;
             }
-            _ => return Err(BindError::UnsupportedMediaType(media)),
         }
         match (value, default) {
             (Some(value), _) => Ok((Self(value), false)),

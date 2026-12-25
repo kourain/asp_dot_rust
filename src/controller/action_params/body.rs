@@ -1,6 +1,6 @@
 use serde::de::DeserializeOwned;
 
-use crate::http_context::{HttpContext, content_type_media};
+use crate::http_context::{BodyFormat, HttpContext, content_type_media};
 
 use super::{
     body_reader::read_body_for_binding,
@@ -12,13 +12,18 @@ use super::{
 /// The body stays available to the action and other binders. Use [`FromBody`](super::FromBody) for one field.
 pub struct Body<T>(pub T);
 
+/// The format of the request body. A missing or empty media type means JSON.
+pub(super) fn body_format(http_context: &HttpContext) -> Result<BodyFormat, BindError> {
+    let media = content_type_media(&http_context.request.headers).unwrap_or("application/json");
+    BodyFormat::of(media).ok_or_else(|| BindError::UnsupportedMediaType(media.to_ascii_lowercase()))
+}
+
 impl Body<String> {
     /// Read the request body as a UTF-8 string (no serde).
     pub async fn bind(http_context: &mut HttpContext) -> Result<Self, BindError> {
-        let media = content_type_media(&http_context.request.headers).unwrap_or("text/plain").to_ascii_lowercase();
-        match media.as_str() {
-            "application/json" | "text/json" | "application/xml" | "text/xml" | "text/plain" => {}
-            other => return Err(BindError::UnsupportedMediaType(other.to_string())),
+        let media = content_type_media(&http_context.request.headers).unwrap_or("text/plain");
+        if !media.eq_ignore_ascii_case("text/plain") && BodyFormat::of(media).is_none() {
+            return Err(BindError::UnsupportedMediaType(media.to_ascii_lowercase()));
         }
         let bytes = read_body_for_binding(&mut http_context.request).await?;
         let text = std::str::from_utf8(bytes).map_err(|_| BindError::InvalidUtf8)?.to_owned();
@@ -29,16 +34,12 @@ impl Body<String> {
 impl<T: DeserializeOwned> Body<T> {
     /// Read and deserialize the request body into `T` with serde (JSON / XML).
     pub async fn bind_serde(http_context: &mut HttpContext) -> Result<Self, BindError> {
-        let media = content_type_media(&http_context.request.headers).unwrap_or("application/json").to_ascii_lowercase();
+        let format = body_format(http_context)?;
         let bytes = read_body_for_binding(&mut http_context.request).await?;
 
-        let value = match media.as_str() {
-            "application/json" | "text/json" => {
-                serde_json::from_slice(bytes).map_err(|e| BindError::Deserialize(e.to_string()))?
-            }
-            "application/xml" | "text/xml" => quick_xml::de::from_reader(bytes)
-                .map_err(|e| BindError::Deserialize(e.to_string()))?,
-            other => return Err(BindError::UnsupportedMediaType(other.to_string())),
+        let value = match format {
+            BodyFormat::Json => serde_json::from_slice(bytes).map_err(|e| BindError::Deserialize(e.to_string()))?,
+            BodyFormat::Xml => quick_xml::de::from_reader(bytes).map_err(|e| BindError::Deserialize(e.to_string()))?,
         };
 
         Ok(Body(value))
