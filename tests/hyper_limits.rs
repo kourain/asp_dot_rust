@@ -76,6 +76,8 @@ fn hyper_settings_default_omitted_fields() {
     assert_eq!(empty.max_request_headers_size, 32 * 1024);
     assert_eq!(empty.header_read_timeout, 10);
     assert_eq!(empty.request_body_read_timeout, 30);
+    assert_eq!(empty.min_request_body_data_rate, 0);
+    assert_eq!(empty.min_request_body_data_rate_grace_period, 5);
     assert_eq!(empty.disconnect_timeout, 15);
     assert_eq!(empty.action_timeout, 0);
     assert_eq!(empty.http2_keep_alive_interval, 20);
