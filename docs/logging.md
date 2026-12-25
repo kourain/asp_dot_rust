@@ -21,8 +21,6 @@ async fn main() {
     LOGGER::info("Starting up");
     LOGGER::with_level(LogLevel::Warn);
     LOGGER::warn("Cache miss, falling back to DB");
-    // The console task runs in the background. Give it time before a short program ends.
-    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 }
 ```
 
@@ -146,8 +144,9 @@ tokio::spawn(async move {
 - The console level applies process-wide. A custom receiver receives entries at all levels while publishing is enabled.
 - The built-in access-log line does not include `request_id`/`connection_id`
   (see above) — only the error and panic lines do.
-- The console task writes in the background, so entries logged just before the process
-  exits or panics can be missing. If startup fails, this can hide why a TOML file was skipped.
+- The console task writes in the background. The Tokio runtime writes the queued entries when it shuts
+  down, for example when `main` returns or panics. `std::process::exit`, a build with `panic = "abort"`
+  and Ctrl+C end the process without that step, so the last entries can be missing.
 - `disable_default_logger()` updates the console flag immediately. The console task checks it after waking to receive a command. A write already in progress can finish.
 - No file rotation or file output built in — plug in your own sink (see
   above) if you need that.
