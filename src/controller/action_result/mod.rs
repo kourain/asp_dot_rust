@@ -3,7 +3,7 @@ pub mod results;
 
 use crate::{
     controller::RoutingError,
-    http_context::{HttpContext, HttpResponse},
+    http_context::{HttpContext, HttpResponse, merge_headers},
     logging::LOGGER,
 };
 use http::{HeaderMap, StatusCode};
@@ -16,7 +16,8 @@ pub trait ActionResult: Send + Sync {
         StatusCode::OK
     }
 
-    /// Writes headers to merge into the response.
+    /// Writes headers to merge into the response. `Set-Cookie` and `Vary` are added to the values that
+    /// middleware has set, any other header replaces them.
     fn write_header(&self, _headers: &mut HeaderMap) {}
 
     /// Buffers or streams the body, using the request headers for content negotiation when needed.
@@ -41,7 +42,7 @@ pub(crate) async fn write_result(request_headers: &HeaderMap, response: &mut Htt
         let mut headers = HeaderMap::new();
         result.write_header(&mut headers);
         response.status_code = status_code;
-        response.headers.extend(headers);
+        merge_headers(&mut response.headers, headers);
     }
     response.body.clear();
     let written = result.write_body_async(request_headers, response).await;

@@ -137,7 +137,7 @@ The status helpers in `asp_dot_rust::controller::results` return a `RouteResult<
 
 Each status function also has a PascalCase alias. For example, `results::BadRequest("invalid id")` and `results::bad_request("invalid id")` call the same function.
 
-Use `result.headers_mut().insert(...)` to set a response header. For headers with multiple values, such as `Set-Cookie`, call `result.headers_mut().append(...)` for each value. These headers replace values that middleware set earlier under the same name.
+Use `result.headers_mut().insert(...)` to set a response header. For headers with multiple values, such as `Set-Cookie`, call `result.headers_mut().append(...)` for each value. These headers replace values that middleware set earlier under the same name, except that `Set-Cookie` and `Vary` are added to them. The headers of an [error response](#action-results) follow the same rule.
 
 A `Content-Type` set this way, or earlier on `http_context.response.headers`, replaces the default type of text, `Raw`, `Json` and `Xml`. For example, set `image/png` and return `ok(Raw(bytes))`. A negotiated model keeps a JSON or XML type, such as `application/problem+json`, and is then sent in that format whatever the client accepts. It ignores other types.
 

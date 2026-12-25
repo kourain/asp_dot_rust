@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use http::{
     HeaderMap, HeaderValue,
-    header::{AUTHORIZATION, AsHeaderName, CONTENT_LENGTH, CONTENT_TYPE, IntoHeaderName, ORIGIN},
+    header::{AUTHORIZATION, AsHeaderName, CONTENT_LENGTH, CONTENT_TYPE, IntoHeaderName, ORIGIN, SET_COOKIE, VARY},
 };
 
 /// The media type before any Content-Type parameters, if one was supplied.
@@ -45,6 +45,18 @@ pub(crate) fn append_vary(headers: &mut HeaderMap, field: &'static str) {
     if !present {
         headers.append(http::header::VARY, HeaderValue::from_static(field));
     }
+}
+
+/// Adds `added` to `headers`. A value replaces the earlier ones of its name, except for `Set-Cookie` and
+/// `Vary`: every part of the pipeline can add its own.
+pub(crate) fn merge_headers(headers: &mut HeaderMap, mut added: HeaderMap) {
+    for name in [SET_COOKIE, VARY] {
+        for value in added.get_all(&name) {
+            headers.append(&name, value.clone());
+        }
+        added.remove(&name);
+    }
+    headers.extend(added);
 }
 
 /// Header helpers for `HeaderMap<HeaderValue>`.

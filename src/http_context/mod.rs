@@ -10,7 +10,7 @@ pub use tokio_util::sync::CancellationToken;
 #[cfg(feature = "websocket")]
 pub use crate::middleware::web_sockets::{WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSocket, WebSocketAcceptContext, WebSocketCloseFrame, WebSocketManager, WebSocketManagerRef, WebSocketMessage};
 pub use http_header::HttpHeaderExt;
-pub(crate) use http_header::append_vary;
+pub(crate) use http_header::{append_vary, merge_headers};
 #[cfg(feature = "controller")]
 pub(crate) use http_header::{BodyFormat, content_type_media};
 pub use http_request::HttpRequest;

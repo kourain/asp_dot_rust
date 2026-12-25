@@ -1,5 +1,5 @@
 use asp_dot_rust::{
-    api_controller,
+    AspError, HttpErrorResponse, api_controller,
     controller::{
         ActionResult, FromRoute, get,
         results::{Json, Raw, Xml, not_found, ok},
@@ -52,6 +52,15 @@ impl HeaderController {
                 headers.set_content_type("text/csv");
                 ok(Item { name: "a" }).into()
             }
+            "cookie" => {
+                let mut result = ok("a");
+                let headers = result.headers_mut();
+                headers.append_str("Set-Cookie", "a=1");
+                headers.append_str("Set-Cookie", "b=2");
+                headers.insert_str("Vary", "Cookie");
+                headers.insert_str("X-Set-By", "result");
+                result.into()
+            }
             _ => not_found("unknown kind").into(),
         }
     }
@@ -86,5 +95,35 @@ async fn results_keep_the_content_type_of_the_action() {
         assert_eq!(head.header("content-type"), Some(content_type), "{kind}");
         assert_eq!(head.header("vary"), vary, "{kind}");
         assert_eq!(received, body, "{kind}");
+    }
+}
+
+#[tokio::test]
+async fn results_and_errors_add_to_the_cookies_and_vary_of_middleware() {
+    let port = start_server(|app| {
+        app.Use(async |ctx, next| {
+            ctx.response.headers.append_str("Set-Cookie", "session=1");
+            ctx.response.headers.insert_str("Vary", "Accept-Language");
+            ctx.response.headers.insert_str("X-Set-By", "middleware");
+            if ctx.request.raw_path() == "/headers/error" {
+                let mut response = HttpErrorResponse::new(http::StatusCode::CONFLICT, "taken");
+                response.headers.append_str("Set-Cookie", "a=1");
+                response.headers.append_str("Set-Cookie", "b=2");
+                response.headers.insert_str("Vary", "Cookie");
+                response.headers.insert_str("X-Set-By", "error");
+                return Err(AspError::new("taken").with_error_response(response));
+            }
+            next(ctx).await
+        });
+    })
+    .await;
+    let mut conn = Conn::connect(port).await;
+    for (kind, status, set_by) in [("cookie", 200, "result"), ("error", 409, "error")] {
+        let (head, _) = conn.get(&format!("/headers/{kind}"), &[]).await;
+        let values = |name: &str| head.headers.iter().filter(|(key, _)| key.eq_ignore_ascii_case(name)).map(|(_, value)| value.clone()).collect::<Vec<_>>();
+        assert_eq!(head.status, status);
+        assert_eq!(values("set-cookie"), ["session=1", "a=1", "b=2"], "{kind}");
+        assert_eq!(values("vary"), ["Accept-Language", "Cookie"], "{kind}");
+        assert_eq!(values("x-set-by"), [set_by], "{kind}");
     }
 }
