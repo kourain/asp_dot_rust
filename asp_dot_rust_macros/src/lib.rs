@@ -63,6 +63,26 @@ pub fn validate(_args: TokenStream, item: TokenStream) -> TokenStream {
     crate::utils::compiler_error::create_compiler_error_from_token_stream(&item, "#[validate(...)] belongs on a field binder of a routed controller action")
 }
 
+/// Implements `Validate` for a DTO with named fields, so that `Body<T>` and `Form<T>` check it. It reports every broken rule.
+///
+/// - `#[validate(length(1, 80))]` on a field takes the rules of an action parameter. Separate several with a comma.
+///   `None` skips them.
+/// - `#[validate(nested)]` checks a field whose type implements `Validate`, also in an `Option`, `Vec` or `Box`.
+///   Its errors have names such as `address.zip` and `items[1].price`.
+/// - `#[validate(custom = function)]` on the struct calls `fn(&Self) -> Result<(), ValidationError>`.
+///
+/// The errors name a field as the client does, with `#[serde(rename)]` and `#[serde(rename_all)]`.
+///
+/// ```compile_fail
+/// #[derive(asp_dot_rust_macros::Validate)]
+/// enum Role { Member }
+/// ```
+#[proc_macro_derive(Validate, attributes(validate))]
+pub fn derive_validate(item: TokenStream) -> TokenStream {
+    let input = syn::parse_macro_input!(item as syn::DeriveInput);
+    controller::derive_validate::derive_validate(&input).unwrap_or_else(syn::Error::into_compile_error).into()
+}
+
 /// Marks a controller action for one or more HTTP methods on a path.
 ///
 /// Place `#[route(["GET", "post"], "/health")]` on an action inside an

@@ -3,8 +3,7 @@
 use quick_xml::DeError;
 use serde::de::{Deserialize, Deserializer};
 use serde_json::error::Category;
-use serde_path_to_error::{Path, Segment};
-use std::fmt::Write;
+use serde_path_to_error::Path;
 
 use super::BindError;
 
@@ -33,25 +32,9 @@ pub(super) fn body_error(name: Option<&str>, path: Option<Path>, message: String
 }
 
 fn field_at(path: &Path, message: &str) -> String {
-    fn push(field: &mut String, name: &str) {
-        if !field.is_empty() {
-            field.push('.');
-        }
-        field.push_str(name);
-    }
-
-    let mut field = String::new();
-    for segment in path {
-        match segment {
-            Segment::Seq { index } => _ = write!(field, "[{index}]"),
-            Segment::Map { key: name } | Segment::Enum { variant: name } => push(&mut field, name),
-            Segment::Unknown => {}
-        }
-    }
     // serde reports these errors at the value around the field, and names the field in its message.
     let named = ["missing field `", "duplicate field `"].iter().find_map(|reason| message.strip_prefix(reason));
-    if let Some((name, _)) = named.and_then(|rest| rest.split_once('`')) {
-        push(&mut field, name);
-    }
-    field
+    let name = named.and_then(|rest| rest.split_once('`')).map(|(name, _)| name);
+    let path = (path.iter().len() > 0).then(|| path.to_string());
+    path.as_deref().into_iter().chain(name).collect::<Vec<_>>().join(".")
 }

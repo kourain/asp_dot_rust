@@ -107,6 +107,10 @@ name = "controller_route_diagnostics"
 required-features = ["controller"]
 
 [[test]]
+name = "derive_validate"
+required-features = ["controller"]
+
+[[test]]
 name = "dependency_injection"
 required-features = ["controller"]
 

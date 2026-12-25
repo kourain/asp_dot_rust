@@ -63,9 +63,7 @@ impl Middleware for RoutingMiddleware {
                                 crate::controller::write_result(&context.request.headers, &mut context.response, result).await;
                             }
                             Err(RoutingError::InvalidModel(model_state)) => {
-                                // The last registration counts, as for any other service.
-                                let factories = http_context.service_provider.get_services::<dyn InvalidModelStateResponseFactory>().await;
-                                let factory = factories.last().expect("only a factory makes the binders collect errors");
+                                let factory = http_context.service_provider.get_service::<dyn InvalidModelStateResponseFactory>().await;
                                 let result = factory.create(http_context, model_state);
                                 let context: &mut crate::http_context::HttpContextValue = http_context;
                                 crate::controller::write_result(&context.request.headers, &mut context.response, result).await;

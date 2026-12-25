@@ -131,10 +131,19 @@ pub fn generate_bind_code(params: &[ActionParam]) -> (TokenStream2, Vec<TokenStr
         let wrapper = &param.wrapper;
         // Put the generated binder call on the parameter type, so a rejected type is reported there and not on `#[controller_route]`.
         let span = wrapper.span();
-        let (call, default_arg) = match param.bind.default_value() {
-            Some(default) => (quote_spanned!(span=> bind_with_default), quote!(, ::core::option::Option::Some(|| #default))),
-            None => (quote_spanned!(span=> bind), TokenStream2::new()),
+        let defaulted = syn::Ident::new("__asp_used_default", proc_macro2::Span::mixed_site());
+        let (binding, call, default_arg) = match param.bind.default_value() {
+            Some(default) => (
+                quote!((#name, #defaulted)),
+                quote_spanned!(span=> bind_with_default),
+                quote!(, ::core::option::Option::Some(|| #default)),
+            ),
+            None => (quote!(#name), quote_spanned!(span=> bind), TokenStream2::new()),
         };
+        let mut check = param.validation.as_ref().map(|rule| rule.check(name, &name_lit));
+        if param.bind.default.is_some() && param.bind.validate_default.as_ref().is_some_and(|flag| !flag.value) {
+            check = check.map(|check| quote! { if !#defaulted { #check } });
+        }
         let bind_expr = match param.kind {
             BinderKind::CancellationToken => {
                 lets.push(quote_spanned! { span=> let #name = self.http_context.request_aborted.clone(); });
@@ -147,48 +156,25 @@ pub fn generate_bind_code(params: &[ActionParam]) -> (TokenStream2, Vec<TokenStr
                 quote_spanned! { span=> <#wrapper>::#call(#name_lit, &mut self.http_context #default_arg).await }
             }
             BinderKind::Body | BinderKind::Form => {
-                quote_spanned! { span=> <#wrapper>::bind(&mut self.http_context).await }
+                check = Some(quote_spanned! { span=>
+                    #[allow(unused_imports)]
+                    use #main::controller::validation::SkipValidation as _;
+                    #main::controller::validation::ValidationCheck(&#name.0)
+                        .check()
+                        .map_err(#main::controller::BindError::Validation)?;
+                });
+                quote_spanned! { span=> {
+                    #[allow(unused_imports)]
+                    use #main::controller::action_params::BindSerdeBody as _;
+                    <#wrapper>::bind(&mut self.http_context).await
+                }}
             }
         };
         bound.push(name);
-
-        if matches!(param.kind, BinderKind::Body | BinderKind::Form) {
-            lets.push(quote_spanned! { span=>
-                let #name = {
-                    #[allow(unused_imports)]
-                    use #main::controller::{action_params::BindSerdeBody as _, validation::SkipValidation as _};
-                    let bound = #bind_expr;
-                    let bound = #model_state.accept(bound, &self.http_context)?;
-                    if let ::core::option::Option::Some(bound) = &bound {
-                        let checked = #main::controller::validation::ValidationCheck(&bound.0).check();
-                        #model_state.accept(checked.map_err(#main::controller::BindError::Validation), &self.http_context)?;
-                    }
-                    bound
-                };
-            });
-            continue;
-        }
-
         lets.push(quote! {
             let #name = #bind_expr;
-            let #name = #model_state.accept(#name, &self.http_context)?;
+            let #name = #model_state.accept(#name.and_then(|#binding| { #check ::core::result::Result::Ok(#name) }), &self.http_context)?;
         });
-        let check = param.validation.as_ref().map(|rule| rule.check(name, &name_lit, &model_state));
-        if param.bind.default.is_some() {
-            // The binder also tells if it used the default.
-            let defaulted = syn::Ident::new("__asp_used_default", proc_macro2::Span::mixed_site());
-            let skips_default = param.bind.validate_default.as_ref().is_some_and(|flag| !flag.value);
-            if let Some(check) = check {
-                let check = if skips_default { quote! { if !*#defaulted { #check } } } else { check };
-                lets.push(quote! {
-                    #[allow(unused_variables)]
-                    if let ::core::option::Option::Some((#name, #defaulted)) = &#name { #check }
-                });
-            }
-            lets.push(quote! { let #name = #name.map(|(value, _)| value); });
-        } else if let Some(check) = check {
-            lets.push(quote! { if let ::core::option::Option::Some(#name) = &#name { #check } });
-        }
     }
 
     if bound.is_empty() {

@@ -19,11 +19,15 @@ use tokio::{
 };
 use ControllerActionFieldValidate as Rule;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
+#[validate(custom = check_user)]
 struct User {
+    #[validate(length(1, 80))]
     name: String,
+    #[validate(max(150))]
     age: u32,
     #[serde(default)]
+    #[validate(nested)]
     address: Option<Address>,
     #[serde(default)]
     items: Vec<Item>,
@@ -31,9 +35,11 @@ struct User {
     role: Role,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Validate)]
 struct Address {
+    #[validate(length(1, 80))]
     city: String,
+    #[validate(min(1))]
     zip: u32,
 }
 
@@ -69,28 +75,11 @@ struct Range {
     from: u32,
 }
 
-impl Validate for Address {
-    fn validate(&self) -> Result<(), ValidationError> {
-        Rule::length(&self.city, "address.city", (1, 80))?;
-        Rule::min(&self.zip, "address.zip", 1)
+fn check_user(user: &User) -> Result<(), ValidationError> {
+    if user.items.iter().any(|item| item.price < 0.0) && matches!(user.role, Role::Member) {
+        return Err(ValidationError::new("", "a member cannot sell"));
     }
-}
-
-impl Validate for User {
-    fn validate(&self) -> Result<(), ValidationError> {
-        let mut model_state = ModelState::default();
-        model_state.check(Rule::length(&self.name, "name", (1, 80)));
-        if self.age > 150 {
-            model_state.add_model_error("age", "is not plausible");
-        }
-        if let Some(address) = &self.address {
-            model_state.check(address.validate());
-        }
-        if self.items.iter().any(|item| item.price < 0.0) && matches!(self.role, Role::Member) {
-            model_state.add_model_error("", "a member cannot sell");
-        }
-        model_state.into_result()
-    }
+    Ok(())
 }
 
 api_controller!(pub ModelController {});
@@ -268,7 +257,7 @@ const CASES: &[Case] = &[
     ("QUERY /model/search", "text/csv", "An,1", 415, &[("", "unsupported Content-Type: text/csv")]),
     ("POST /model/page", JSON, r#"{"from":"x"}"#, 422, &[("", "expected u32")]),
     // All broken rules, also those of a nested model and of the model itself
-    ("POST /model/user", JSON, r#"{"name":"","age":999}"#, 422, &[("name", "length must be between 1 and 80"), ("age", "is not plausible")]),
+    ("POST /model/user", JSON, r#"{"name":"","age":999}"#, 422, &[("name", "length must be between 1 and 80"), ("age", "value must be at most 150")]),
     (
         "POST /model/user",
         JSON,
