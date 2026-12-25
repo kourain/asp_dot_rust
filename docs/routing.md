@@ -139,7 +139,7 @@ Each status function also has a PascalCase alias. For example, `results::BadRequ
 
 Use `result.headers_mut().insert(...)` to set a response header. For headers with multiple values, such as `Set-Cookie`, call `result.headers_mut().append(...)` for each value. These headers replace values that middleware set earlier under the same name.
 
-A `Content-Type` set this way applies to text only. `Raw`, `Json`, `Xml` and negotiated models always send their own. To send another type, such as `image/png`, set the header and the body on `http_context.response`.
+A `Content-Type` set this way, or earlier on `http_context.response.headers`, replaces the default type of text, `Raw`, `Json` and `Xml`. For example, set `image/png` and return `ok(Raw(bytes))`. A negotiated model keeps a JSON or XML type, such as `application/problem+json`, and is then sent in that format whatever the client accepts. It ignores other types.
 
 ```rust
 use asp_dot_rust::controller::results::{self, RouteResult};

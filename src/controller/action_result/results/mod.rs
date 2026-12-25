@@ -57,7 +57,7 @@ impl<T> RouteResult<Raw<T>>
 where
     Raw<T>: ResponseBody,
 {
-    /// Writes a binary response with Content-Type application/octet-stream.
+    /// Writes a binary response. The Content-Type is application/octet-stream unless the action sets another one.
     pub fn raw(status: StatusCode, body: T) -> Self {
         Self::new(status, Raw(body))
     }

@@ -41,7 +41,7 @@ impl<T: Serialize> ResponseBody for T {
     }
 }
 
-/// Writes binary data with Content-Type application/octet-stream.
+/// Writes binary data. The Content-Type is application/octet-stream unless the action sets another one.
 #[derive(Debug)]
 pub struct Raw<T>(pub T);
 
@@ -55,7 +55,7 @@ pub struct Xml<T>(pub T);
 
 fn write_binary(bytes: &[u8], response: &mut HttpResponse) -> io::Result<()> {
     if !response.has_started() {
-        response.headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
+        response.headers.entry(CONTENT_TYPE).or_insert(HeaderValue::from_static("application/octet-stream"));
     }
     response.body.extend_from_slice(bytes);
     Ok(())

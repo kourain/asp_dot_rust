@@ -54,7 +54,7 @@ struct BorrowedText<'a>(&'a str);
 
 #[derive(serde::Serialize)]
 pub struct Item {
-    name: &'static str,
+    pub name: &'static str,
 }
 
 #[async_trait::async_trait]

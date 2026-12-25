@@ -6,20 +6,13 @@ use http::{
 };
 use serde::Serialize;
 
-use crate::http_context::{HttpResponse, append_vary};
+pub(super) use crate::http_context::BodyFormat as Format;
+use crate::http_context::{HttpResponse, append_vary, content_type_media};
 
-#[derive(Clone, Copy)]
-pub(super) enum Format {
-    Json,
-    Xml,
-}
-
-impl Format {
-    fn media_type(self) -> &'static str {
-        match self {
-            Self::Json => "application/json",
-            Self::Xml => "application/xml",
-        }
+fn media_type(format: Format) -> &'static str {
+    match format {
+        Format::Json => "application/json",
+        Format::Xml => "application/xml",
     }
 }
 
@@ -85,7 +78,7 @@ fn select(headers: &HeaderMap) -> Option<Format> {
     for (range, weight) in ranges.filter_map(parse_range) {
         accepts_anything |= range == "*/*" && weight > 0;
         for (format, best) in formats.iter().zip(&mut matches) {
-            let specificity = if range.eq_ignore_ascii_case(format.media_type()) {
+            let specificity = if range.eq_ignore_ascii_case(media_type(*format)) {
                 2
             } else if range.eq_ignore_ascii_case("application/*") {
                 1
@@ -117,10 +110,15 @@ pub(super) fn write<T: Serialize>(body: &T, headers: &HeaderMap, response: &mut 
     if response.has_started() {
         return Err(io::Error::other("content negotiation requires uncommitted response headers"));
     }
+    // The action has chosen the format when it set a JSON or XML type, such as `application/problem+json`.
+    if let Some(format) = content_type_media(&response.headers).and_then(Format::of) {
+        return write_format(format, body, response);
+    }
+    // Any other type would describe the serialized model wrongly.
+    response.headers.remove(CONTENT_TYPE);
     append_vary(&mut response.headers, "Accept");
     let Some(format) = select(headers) else {
         response.status_code = StatusCode::NOT_ACCEPTABLE;
-        response.headers.remove(CONTENT_TYPE);
         response.headers.remove(LOCATION);
         return Ok(());
     };
@@ -143,7 +141,7 @@ pub(super) fn write_format<T: Serialize>(format: Format, body: &T, response: &mu
     match bytes {
         Ok(bytes) => {
             response.body = bytes;
-            response.headers.insert(CONTENT_TYPE, HeaderValue::from_static(format.media_type()));
+            response.headers.entry(CONTENT_TYPE).or_insert(HeaderValue::from_static(media_type(format)));
             Ok(())
         }
         Err(error) => {
