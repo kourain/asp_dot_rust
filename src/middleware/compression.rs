@@ -13,7 +13,7 @@ use async_compression::{
     Level,
     tokio::write::{BrotliEncoder, GzipEncoder, ZlibEncoder, ZstdEncoder},
 };
-use http::{HeaderMap, header};
+use http::{HeaderMap, HeaderValue, header};
 use tokio::io::AsyncWriteExt;
 
 /// Supported encodings, ordered from the least to the most preferred.
@@ -202,8 +202,11 @@ impl CompressionMiddleware {
             return;
         }
         response.body = compressed;
-        if response.headers.get(header::ETAG).is_some_and(|tag| !tag.as_bytes().starts_with(b"W/")) {
-            response.headers.remove(header::ETAG);
+        // A strong tag stands for the exact bytes. The weak one still lets a client reuse its cached copy.
+        if let Some(tag) = response.headers.get(header::ETAG).filter(|tag| !tag.as_bytes().starts_with(b"W/"))
+            && let Ok(weak) = HeaderValue::from_bytes(&[b"W/", tag.as_bytes()].concat())
+        {
+            response.headers.insert(header::ETAG, weak);
         }
         response.headers.remove(header::ACCEPT_RANGES);
         response.headers.set_content_length(response.body.len());

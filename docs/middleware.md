@@ -158,9 +158,24 @@ app.use_cors();
 
 The file extension selects `Content-Type`, ignoring case. An unknown extension is sent as `application/octet-stream`. A file without an extension is sent without a `Content-Type`.
 
+### Static file caching
+
+Each response carries an `ETag`, made from the modification time and the size of the file, and `Last-Modified`. As in ASP.NET Core, the middleware then answers conditional requests:
+
+| Request | Response |
+| --- | --- |
+| `If-None-Match` with the current tag, or `If-Modified-Since` with the current date | 304 without a body |
+| `If-Match` with another tag, or `If-Unmodified-Since` with an older date | 412 |
+
+An entity tag takes precedence over a date. [Compressed responses](./compression.md#behavior) carry the weak form of the tag, which works for `If-None-Match`.
+
+Without `Cache-Control`, a browser may use a file with `Last-Modified` for some time before it asks again. To make it ask every time, set `Cache-Control: no-cache` in a middleware registered before `use_static_files()`. Files whose name contains a version can use `max-age=31536000, immutable`.
+
 ### Static file ranges
 
-A full GET returns 200. Files up to 64 KiB are buffered for response compression. Larger files stream in chunks of up to 64 KiB and bypass buffered compression. A satisfiable single byte range such as `Range: bytes=0-99` streams a 206 response with `Content-Range`. A range starting beyond the file returns 416. Malformed ranges, multiple ranges and requests with `If-Range` fall back to a full GET.
+A full GET returns 200. Files up to 64 KiB are buffered for response compression. Larger files stream in chunks of up to 64 KiB and bypass buffered compression. A satisfiable single byte range such as `Range: bytes=0-99` streams a 206 response with `Content-Range`. A range starting beyond the file returns 416. Malformed ranges and multiple ranges fall back to a full GET.
+
+A client that continues a download sends `If-Range` with the `ETag` or `Last-Modified` of the part it has. It gets the range when the file is unchanged, and the full file otherwise.
 
 The middleware checks the [decoded path](./routing.md#request-paths) and serves only regular files whose canonical path is inside the configured directory. Unmatched requests continue down the pipeline. Names that start with a dot, such as `.env`, are served too, so keep private files outside the directory.
 
