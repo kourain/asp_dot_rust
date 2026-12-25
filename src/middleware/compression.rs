@@ -16,6 +16,21 @@ use async_compression::{
 use http::{HeaderMap, header};
 use tokio::io::AsyncWriteExt;
 
+/// Types with their own compression. The prefix `application/vnd.openxmlformats` covers docx, xlsx and pptx.
+const COMPRESSED_TYPES: [&str; 11] = [
+    "application/gzip",
+    "application/pdf",
+    "application/vnd.openxmlformats",
+    "application/vnd.rar",
+    "application/x-7z-compressed",
+    "application/x-bzip2",
+    "application/x-gzip",
+    "application/zip",
+    "application/zstd",
+    "font/woff",
+    "application/font-woff",
+];
+
 /// Supported encodings, ordered from the least to the most preferred.
 /// When the client gives the same q-value, the later variant wins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -95,6 +110,8 @@ fn select_encoding(request_headers: &HeaderMap, configuration: &CompressionConfi
 async fn encode(encoding: Encoding, level: CompressionLevel, data: &[u8]) -> std::io::Result<Vec<u8>> {
     let level = match level {
         CompressionLevel::Fastest => Level::Fastest,
+        // The brotli library defaults to its slowest level, which takes about 50 times as long as gzip.
+        CompressionLevel::Default if encoding == Encoding::Brotli => Level::Precise(5),
         CompressionLevel::Default => Level::Default,
         CompressionLevel::Best => Level::Best,
     };
@@ -167,13 +184,14 @@ impl CompressionMiddleware {
         }
         if let Some(content_type) = headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()) {
             let content_type = content_type.trim().to_ascii_lowercase();
-            // images (except svg), audio and video are already compressed; sse and grpc cannot be buffered
+            // images (except svg), audio, video, archives and web fonts are already compressed; sse and grpc cannot be buffered
             let is_svg = content_type.starts_with("image/svg+xml");
             if (content_type.starts_with("image/") && !is_svg)
                 || content_type.starts_with("audio/")
                 || content_type.starts_with("video/")
                 || content_type.starts_with("text/event-stream")
                 || content_type.starts_with("application/grpc")
+                || COMPRESSED_TYPES.iter().any(|compressed| content_type.starts_with(compressed))
             {
                 return false;
             }

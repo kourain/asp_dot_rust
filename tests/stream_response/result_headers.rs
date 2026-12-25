@@ -8,9 +8,15 @@ use asp_dot_rust::{
     logging::{LOGGER, LogLevel},
     macros::{controller_inject, controller_route},
 };
+use async_compression::{Level, tokio::write::BrotliEncoder};
 use std::collections::BTreeMap;
+use tokio::io::AsyncWriteExt;
 
 use super::{Conn, Item, start_server, wait_for_log};
+
+fn numbers() -> String {
+    (0..2000).map(|number| format!("{number} ")).collect()
+}
 
 api_controller!(HeaderController {});
 
@@ -44,6 +50,11 @@ impl HeaderController {
                 headers.set_content_type("image/svg+xml");
                 ok(Xml(Item { name: "a" })).into()
             }
+            "pdf" => {
+                headers.set_content_type("application/pdf");
+                ok(Raw(numbers().into_bytes())).into()
+            }
+            "text" => ok(numbers()).into(),
             "png" => {
                 headers.set_content_type("image/png");
                 ok(Raw(b"png")).into()
@@ -126,4 +137,19 @@ async fn results_and_errors_add_to_the_cookies_and_vary_of_middleware() {
         assert_eq!(values("vary"), ["Accept-Language", "Cookie"], "{kind}");
         assert_eq!(values("x-set-by"), [set_by], "{kind}");
     }
+}
+
+#[tokio::test]
+async fn compression_uses_a_moderate_brotli_level_and_skips_compressed_formats() {
+    let mut conn = Conn::connect(start_server(|app| _ = app.use_compression()).await).await;
+    let mut encoder = BrotliEncoder::with_quality(Vec::new(), Level::Precise(5));
+    encoder.write_all(numbers().as_bytes()).await.unwrap();
+    encoder.shutdown().await.unwrap();
+    let (head, body) = conn.get("/headers/text", &[("Accept-Encoding", "br")]).await;
+    assert_eq!(head.header("content-encoding"), Some("br"));
+    assert!(body == encoder.into_inner(), "{} bytes", body.len());
+
+    let (head, body) = conn.get("/headers/pdf", &[("Accept-Encoding", "br")]).await;
+    assert_eq!(head.header("content-encoding"), None);
+    assert!(body == numbers().into_bytes(), "{} bytes", body.len());
 }

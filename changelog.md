@@ -22,6 +22,7 @@
 - A client that still uploads can read an early response, such as 413 or 401. The server closed the connection at once, which often destroyed the response on its way. [Connection handling](docs/hyper_server.md#connection-and-request-handling)
 - Entries logged just before the process ends are written to the console, also when startup panics. They could get lost, for example the reason why a configuration file was skipped. [Logging](docs/logging.md#known-limitations)
 - Connections that a client breaks are logged at the Debug level with the client address, and a missing default `appsettings.toml` as information. Both used to be errors. [Logging](docs/logging.md#built-in-request-logging)
+- `use_compression()` uses brotli level 5 instead of 11 by default. 64 KB of JSON take about 2 ms instead of 100 ms and get about 18% larger. PDF, WOFF, Office and archive files are no longer compressed again. [Compression](docs/compression.md)
 
 ### 0.3.4 Change
 
