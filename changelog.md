@@ -11,6 +11,7 @@
 - `use_static_files()` sends `ETag` and `Last-Modified`, and answers 304 when the client has the current file. It also supports `If-Match`, `If-Unmodified-Since` and `If-Range`. [Static file caching](docs/middleware.md#static-file-caching)
 - Environment variables such as `ASP_RS_MAIL__SMTP__PORT` and startup arguments such as `--mail.smtp.port` supply values for any bound configuration entry. The order is variables, TOML files, arguments, code, and the later source wins. [Configuration sources](docs/appsettings.md#configuration-sources)
 - `configure::<T>("mail.smtp")` binds a nested table.
+- `HyperConfig.min_request_body_data_rate` ends uploads that are slower than a number of bytes per second. It works beside `request_body_read_timeout` or replaces it, and is off by default. [Upload timeouts](docs/hyper_server.md#upload-timeouts)
 
 ### 0.4.0 Breaking Change
 

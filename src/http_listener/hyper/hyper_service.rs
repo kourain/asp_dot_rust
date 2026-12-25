@@ -8,6 +8,7 @@ use crate::{
         routing::{MAX_BODY_SIZE_ATTRIBUTE, ResolvedRoute, RoutingResult, RoutingService},
         service_provider::ServiceProviderScope,
     },
+    utils::ReadLimits,
 };
 use hyper::{body::Body as _, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
@@ -145,7 +146,11 @@ where
             }
             let mut custom_req = HttpRequest::from_http(req, routing_info, max_body_size, client_socket_addr, local_listen_socket_addr, connection_id);
             custom_req.scheme = scheme;
-            custom_req.body.set_read_timeout(Duration::from_secs(limits.request_body_read_timeout));
+            custom_req.body.set_read_limits(ReadLimits {
+                timeout: Duration::from_secs(limits.request_body_read_timeout),
+                min_rate: limits.min_request_body_data_rate,
+                grace_period: Duration::from_secs(limits.min_request_body_data_rate_grace_period),
+            });
 
             // The response sends its head through `head_rx` as soon as the first byte is written or the response is complete
             let method = custom_req.method.clone();

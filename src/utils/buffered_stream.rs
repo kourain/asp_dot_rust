@@ -14,16 +14,47 @@ use crate::{AspError, AspResult};
 
 type BodyError = Box<dyn Error + Send + Sync>;
 
+/// The limits for the time that a stream waits for its source.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ReadLimits {
+    /// The longest time in total. Zero disables the limit.
+    pub(crate) timeout: Duration,
+    /// The slowest average rate in bytes per second. Zero disables the limit.
+    pub(crate) min_rate: u64,
+    /// The time before `min_rate` applies.
+    pub(crate) grace_period: Duration,
+}
+
+#[derive(Default)]
+struct ReadBudget {
+    limits: ReadLimits,
+    waited: Duration,
+    received: u64,
+    timed_out: bool,
+}
+
+impl ReadBudget {
+    /// The time left to wait for the next frame. `None` without a limit.
+    fn remaining(&self) -> Option<Duration> {
+        let ReadLimits { timeout, min_rate, grace_period } = self.limits;
+        let timeout = (!timeout.is_zero()).then_some(timeout);
+        // The average stays high enough until this time has passed.
+        let slowest = (min_rate > 0).then(|| grace_period.max(Duration::try_from_secs_f64(self.received as f64 / min_rate as f64).unwrap_or(Duration::MAX)));
+        let limit = timeout.into_iter().chain(slowest).min()?;
+        Some(limit.saturating_sub(self.waited))
+    }
+}
+
 // Charge cancelled reads too, for example when an application retries a read
 // after a shorter timeout in tokio::select!.
 struct ReadTimer<'a> {
-    remaining: &'a mut Duration,
+    budget: &'a mut ReadBudget,
     start: tokio::time::Instant,
 }
 
 impl Drop for ReadTimer<'_> {
     fn drop(&mut self) {
-        *self.remaining = self.remaining.saturating_sub(self.start.elapsed());
+        self.budget.waited += self.start.elapsed();
     }
 }
 
@@ -52,7 +83,7 @@ pub struct BufferStream<S> {
     // A bounded byte read may consume only part of an HTTP data frame.
     pending: Bytes,
     failure: Option<BufferedFailure>,
-    read_budget: Option<Duration>,
+    read_budget: ReadBudget,
 }
 
 impl<S> BufferStream<S> {
@@ -64,16 +95,16 @@ impl<S> BufferStream<S> {
             eof: false,
             pending: Bytes::new(),
             failure: None,
-            read_budget: None,
+            read_budget: ReadBudget::default(),
         }
     }
 
-    pub(crate) fn set_read_timeout(&mut self, duration: Duration) {
-        self.read_budget = (!duration.is_zero()).then_some(duration);
+    pub(crate) fn set_read_limits(&mut self, limits: ReadLimits) {
+        self.read_budget.limits = limits;
     }
 
     pub(crate) fn read_timed_out(&self) -> bool {
-        self.read_budget == Some(Duration::ZERO)
+        self.read_budget.timed_out || self.read_budget.remaining() == Some(Duration::ZERO)
     }
 
     pub fn buffered(&self) -> &[u8] {
@@ -195,24 +226,26 @@ where
     // processing a chunk in the application do not consume the upload budget.
     async fn next_frame(&mut self) -> Option<Result<Frame<Bytes>, BodyError>> {
         let frame = self.source.frame();
-        let result = if let Some(remaining) = &mut self.read_budget {
-            let timer = ReadTimer {
-                remaining,
-                start: tokio::time::Instant::now(),
-            };
-            let result = tokio::time::timeout(*timer.remaining, frame).await;
-            drop(timer);
-            match result {
-                Ok(frame) if !remaining.is_zero() => frame,
-                _ => {
-                    *remaining = Duration::ZERO;
-                    return Some(Err(io::Error::from(io::ErrorKind::TimedOut).into()));
-                }
-            }
-        } else {
-            frame.await
+        let Some(remaining) = self.read_budget.remaining() else {
+            return frame.await.map(|frame| frame.map_err(Into::into));
         };
-        result.map(|frame| frame.map_err(Into::into))
+        let timer = ReadTimer {
+            budget: &mut self.read_budget,
+            start: tokio::time::Instant::now(),
+        };
+        let result = match remaining.is_zero() {
+            true => None,
+            false => tokio::time::timeout(remaining, frame).await.ok(),
+        };
+        drop(timer);
+        let Some(frame) = result else {
+            self.read_budget.timed_out = true;
+            return Some(Err(io::Error::from(io::ErrorKind::TimedOut).into()));
+        };
+        if let Some(Ok(frame)) = &frame {
+            self.read_budget.received += frame.data_ref().map_or(0, |data| data.len() as u64);
+        }
+        frame.map(|frame| frame.map_err(Into::into))
     }
 
     async fn read_source_frame(&mut self, max: usize) -> Option<AspResult<Frame<Bytes>>> {

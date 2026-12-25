@@ -6,6 +6,8 @@
 | ----- | ---------------- | ------ |
 | `header_read_timeout` | `u64`, 10 seconds | Time allowed to read HTTP/1 request headers. Zero disables the header timeout. |
 | `request_body_read_timeout` | `u64`, 30 seconds | Total time allowed to wait for HTTP/1 and HTTP/2 request body data. Zero disables this limit. [Upload timeouts](#upload-timeouts) |
+| `min_request_body_data_rate` | `u64`, 0 | Slowest average rate of a request body, in bytes per second. Zero disables this limit. [Upload timeouts](#upload-timeouts) |
+| `min_request_body_data_rate_grace_period` | `u64`, 5 seconds | Time to wait for body data before the rate applies. |
 | `disconnect_timeout` | `u64`, 15 seconds | Time for pending work to finish after a [client disconnect](#client-disconnects). Zero stops it immediately. |
 | `action_timeout` | `u64`, 0 (disabled) | Default time allowed for controller actions and `app.map` handlers when [`use_request_timeout()`](#action-timeouts) is registered. A controller or action can override it with [`#[action_timeout(seconds)]`](./routing.md#action-timeout-per-route). |
 | `http2_keep_alive_interval` | `u64`, 20 seconds | Interval between HTTP/2 keep-alive PINGs. Zero disables keep-alive PINGs. |
@@ -41,7 +43,23 @@ The listener enforces `request_body_read_timeout` for every request. All reads o
 
 A timed-out read fails with `io::ErrorKind::TimedOut`. When the pipeline returns, the server sends **408 Request Timeout** and closes HTTP/1.x connections with an incomplete body. HTTP/2 keeps the connection available for other streams. If the response has already started, the server aborts the response stream. Handlers reading the body directly should return on read errors.
 
-Increase this limit for large uploads over slow connections. Body binding also counts toward the action timeout.
+The total time is one of two limits. Use either, both or neither:
+
+| Limit | Settings | A request ends with 408 when |
+| --- | --- | --- |
+| Total time | `request_body_read_timeout` | the server has waited longer than this, however much data has arrived |
+| Rate | `min_request_body_data_rate`, `min_request_body_data_rate_grace_period` | the data has arrived more slowly on average than this, after the grace period |
+
+By default only the total time applies. To accept large uploads over slow connections, turn it off and require a rate, for example the one of Kestrel:
+
+```toml
+[hyper_server]
+request_body_read_timeout = 0
+min_request_body_data_rate = 240
+min_request_body_data_rate_grace_period = 5
+```
+
+The rate counts the same waiting time as the total. Body binding also counts toward the action timeout.
 
 ## Request cancellation
 

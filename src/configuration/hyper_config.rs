@@ -32,6 +32,11 @@ pub struct HyperConfig {
     pub header_read_timeout: u64,
     /// Total seconds spent waiting for incoming request body frames. Zero disables the limit.
     pub request_body_read_timeout: u64,
+    /// Slowest average rate of a request body, in bytes per second of waiting. Zero disables the limit.
+    /// It works with `request_body_read_timeout` or alone, when that limit is zero.
+    pub min_request_body_data_rate: u64,
+    /// Seconds of waiting before `min_request_body_data_rate` applies.
+    pub min_request_body_data_rate_grace_period: u64,
     /// Seconds to let pending work finish after a client disconnect. Zero drops it immediately.
     pub disconnect_timeout: u64,
     /// Default seconds for a routed action, measured from dispatch. Zero disables the deadline.
@@ -61,6 +66,8 @@ impl Default for HyperConfig {
             max_request_headers_size: 32 * 1024,      // 32 KB
             header_read_timeout: 10,
             request_body_read_timeout: 30,
+            min_request_body_data_rate: 0,
+            min_request_body_data_rate_grace_period: 5,
             disconnect_timeout: 15,
             action_timeout: 0,
             http2_keep_alive_interval: 20,
