@@ -594,7 +594,7 @@ async fn routing_writes_borrowed_results_and_binding_errors() {
 
     let (head, body) = conn.get("/complete/borrowed", &[]).await;
     assert_eq!(head.status, 422);
-    assert_eq!(head.header("content-type"), Some("text/plain"));
+    assert_eq!(head.header("content-type"), Some("text/plain; charset=utf-8"));
     assert_eq!(body, b"missing query parameter `id`");
 }
 
