@@ -26,7 +26,8 @@ impl ControllerActionValidation {
         Ok(Self { attribute, method, arguments })
     }
 
-    pub(super) fn check(&self, binder: &Ident, field: &str) -> TokenStream {
+    /// Checks the bound value `binder` and reports a broken rule to `model_state`.
+    pub(super) fn check(&self, binder: &Ident, field: &str, model_state: &Ident) -> TokenStream {
         let main = asp_dot_rust_crate_path();
         let Self { attribute, method, arguments } = self;
         let value = Ident::new("__asp_query_value", proc_macro2::Span::mixed_site());
@@ -42,7 +43,7 @@ impl ControllerActionValidation {
             #[allow(unused_imports)]
             use #main::controller::validation::RequiredFieldValue as _;
             if let ::core::option::Option::Some(#value) = #main::controller::validation::FieldValue(&#binder.0).present() {
-                #validate(#rule)?;
+                #model_state.accept(#validate(#rule), &self.http_context)?;
             }
         }
     }

@@ -18,7 +18,7 @@ minimal = []
 default = ["controller"]
 full = ["controller", "basic_auth", "jwt_auth", "https", "websocket"]
 
-controller = ["inventory", "quick-xml", "serde_urlencoded"]
+controller = ["inventory", "quick-xml", "serde_urlencoded", "form_urlencoded", "serde_path_to_error"]
 basic_auth = ["base64"]
 jwt_auth = ["jsonwebtoken", "jsonwebtoken/aws_lc_rs", "aws-lc-rs"]
 https = ["rustls", "tokio-rustls"]
@@ -68,6 +68,8 @@ serde_json = "1.0.157"
 quick-xml = { version = "0.43.0", optional = true, features = ["serialize"] }
 rustls = { version = "0.23.49", default-features = false, optional = true, features = ["aws_lc_rs", "std", "tls12"] }
 serde_urlencoded = { version = "0.7.1", optional = true }
+form_urlencoded = { version = "1.2.2", optional = true }
+serde_path_to_error = { version = "0.1.20", optional = true }
 time = { version = "0.3.55", features = ["formatting"] }
 tokio = { version = "1.55.0", features = ["full"] }
 tokio-util = { version = "0.7.20", features = ["rt"] }
@@ -107,6 +109,10 @@ required-features = ["controller"]
 
 [[test]]
 name = "http_listener"
+required-features = ["controller"]
+
+[[test]]
+name = "invalid_model_state"
 required-features = ["controller"]
 
 [[test]]

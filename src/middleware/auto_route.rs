@@ -1,6 +1,6 @@
 #[cfg(feature = "controller")]
 use crate::{
-    controller::{BindError, RoutingError},
+    controller::{InvalidModelStateResponseFactory, RoutingError},
     http_context::content_type_media,
 };
 #[cfg(feature = "controller")]
@@ -40,8 +40,7 @@ impl Middleware for RoutingMiddleware {
                     }
                     #[cfg(feature = "controller")]
                     crate::services::routing::EndpointActivator::Controller(activator_async) => {
-                        let is_query = http_context.request.method == Method::QUERY;
-                        if is_query && content_type_media(&http_context.request.headers).is_none() {
+                        if http_context.request.method == Method::QUERY && content_type_media(&http_context.request.headers).is_none() {
                             http_context.response.set_status_text(StatusCode::BAD_REQUEST);
                             return Ok(());
                         }
@@ -58,14 +57,18 @@ impl Middleware for RoutingMiddleware {
                                 crate::controller::write_result(&context.request.headers, &mut context.response, result).await;
                             }
                             Err(RoutingError::Bind(error)) => {
-                                let response = &mut http_context.response;
-                                response.status_code = match &error {
-                                    BindError::UnsupportedMediaType(_) if is_query => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                                    _ => error.status_code(),
-                                };
+                                let context: &mut crate::http_context::HttpContextValue = http_context;
+                                let response = &mut context.response;
+                                response.status_code = error.status_code_for(&context.request.method);
                                 response.body = error.to_string().into_bytes();
                                 response.headers.set_content_type("text/plain; charset=utf-8");
                                 response.headers.set_content_length(response.body.len());
+                            }
+                            Err(RoutingError::InvalidModel(model_state)) => {
+                                let factory = http_context.service_provider.get_required_service::<dyn InvalidModelStateResponseFactory>().await;
+                                let result = factory.create(http_context, model_state);
+                                let context: &mut crate::http_context::HttpContextValue = http_context;
+                                crate::controller::write_result(&context.request.headers, &mut context.response, result).await;
                             }
                             Err(RoutingError::ActionNotFound) => http_context.response.set_status_text(StatusCode::NOT_FOUND),
                             Err(RoutingError::Action(error)) => return Err(error),

@@ -3,6 +3,7 @@ use serde::de::DeserializeOwned;
 use crate::http_context::{BodyFormat, HttpContext, content_type_media};
 
 use super::{
+    body_error::{body_error, failed_at, is_malformed_json, is_malformed_xml},
     body_reader::read_body_for_binding,
     error::BindError,
 };
@@ -38,8 +39,14 @@ impl<T: DeserializeOwned> Body<T> {
         let bytes = read_body_for_binding(&mut http_context.request).await?;
 
         let value = match format {
-            BodyFormat::Json => serde_json::from_slice(bytes).map_err(|e| BindError::Deserialize(e.to_string()))?,
-            BodyFormat::Xml => quick_xml::de::from_reader(bytes).map_err(|e| BindError::Deserialize(e.to_string()))?,
+            BodyFormat::Json => serde_json::from_slice(bytes).map_err(|error| {
+                let path = if is_malformed_json(&error) { None } else { failed_at::<T>(&mut serde_json::Deserializer::from_slice(bytes)) };
+                body_error(None, path, error.to_string())
+            })?,
+            BodyFormat::Xml => quick_xml::de::from_reader(bytes).map_err(|error| {
+                let path = if is_malformed_xml(&error) { None } else { failed_at::<T>(&mut quick_xml::de::Deserializer::from_reader(bytes)) };
+                body_error(None, path, error.to_string())
+            })?,
         };
 
         Ok(Body(value))

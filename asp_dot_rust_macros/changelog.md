@@ -5,6 +5,7 @@
 Companion macro release for `asp_dot_rust` 0.4.0. It does not work with older versions of the framework.
 
 - Injected services are resolved with `get_required_service` and `get_required_keyed_service`.
+- `#[controller_route]` binds and checks all parameters of an action before it returns, when the application has an `InvalidModelStateResponseFactory`.
 
 ## 0.3.3
 

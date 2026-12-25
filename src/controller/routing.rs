@@ -13,7 +13,10 @@ pub use crate::controller::Controller as Routing;
 #[derive(Debug)]
 pub enum RoutingError {
     ActionNotFound,
+    /// Binding ended with this error. The router sends it as text.
     Bind(BindError),
+    /// The response comes from the `InvalidModelStateResponseFactory`.
+    InvalidModel(super::ModelState),
     Action(AspError),
 }
 

@@ -12,6 +12,9 @@
 - Environment variables such as `ASP_RS_MAIL__SMTP__PORT` and startup arguments such as `--mail.smtp.port` supply values for any bound configuration entry. The order is variables, TOML files, arguments, code, and the later source wins. [Configuration sources](docs/appsettings.md#configuration-sources)
 - `configure::<T>("mail.smtp")` binds a nested table.
 - `HyperConfig.min_request_body_data_rate` ends uploads that are slower than a number of bytes per second. It works beside `request_body_read_timeout` or replaces it, and is off by default. [Upload timeouts](docs/hyper_server.md#upload-timeouts)
+- An application can create the response to invalid parameters itself, with all invalid fields at once, for example `{"code":"INVALID","errors":{"age":["is not plausible"]}}`. Register an `InvalidModelStateResponseFactory`, as in ASP.NET Core. Without one, the response is the text of the first error as before. [Your own error response](docs/model_binding.md#your-own-error-response)
+- `BindError` names the field of a JSON, XML or form body that does not fit its type, such as `address.zip` or `items[1].price`.
+- `Validate::validate` can report several errors with `ModelState`. [DTO validation](docs/model_binding.md#dto-validation)
 
 ### 0.4.0 Breaking Change
 
@@ -20,6 +23,9 @@
 | `get_service::<T>()` returned `Serv<T>` and panicked when `T` was not registered | It returns `Option<Serv<T>>` | Rename the call to `get_required_service::<T>()` to keep the old behavior. The names now match ASP.NET Core. [Looking up a service](docs/dependency_injection.md#looking-up-a-service) |
 | `get_keyed_service::<T>(key)` returned `Serv<T>` | It returns `Option<Serv<T>>` | Rename the call to `get_required_keyed_service::<T>(key)`. |
 | `configure::<T>("a.b")` bound the TOML key `"a.b"` | It binds the key `b` of the table `a` | Rename a key that contains a dot. |
+| `BindError::Deserialize(message)` | `BindError::Deserialize { name, field, message }` | Affects only code that builds or matches this variant. |
+| `ValidationError { field, message }` could be written as a literal | Use `ValidationError::new(field, message)` | The error can now contain further errors. |
+| `RoutingError` had three variants | It also has `InvalidModel(ModelState)` | Add an arm where you match all variants. |
 
 ### 0.4.0 Change
 
