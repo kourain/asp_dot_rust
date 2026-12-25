@@ -1,5 +1,6 @@
 use crate::logging::{LogInfo, LogLevel};
 use time::format_description::{self, OwnedFormatItem};
+use std::io::Write;
 use tokio::io::AsyncWriteExt;
 
 enum FormatPart {
@@ -39,8 +40,26 @@ impl Logger {
     }
     /// write a log message
     pub async fn write_log(&mut self, log_info: &LogInfo) {
+        _ = self.try_write_log(log_info).await;
+    }
+    pub(super) async fn try_write_log(&mut self, log_info: &LogInfo) -> std::io::Result<()> {
+        if !self.should_log(&log_info.level) {
+            return Ok(());
+        }
+        let line = self.format_line(log_info);
+        match log_info.level {
+            LogLevel::Error => self.stderr.write_all(line.as_bytes()).await,
+            _ => self.stdout.write_all(line.as_bytes()).await,
+        }
+    }
+    /// The same as `write_log`, for a runtime that is shutting down.
+    pub(super) fn write_log_blocking(&self, log_info: &LogInfo) {
         if self.should_log(&log_info.level) {
-            self.output_log_aysnc(log_info).await;
+            let line = self.format_line(log_info);
+            _ = match log_info.level {
+                LogLevel::Error => std::io::stderr().write_all(line.as_bytes()),
+                _ => std::io::stdout().write_all(line.as_bytes()),
+            };
         }
     }
     pub fn should_log(&self, level: &LogLevel) -> bool {
@@ -119,8 +138,7 @@ impl Logger {
         parts
     }
 
-    /// output the log message to the configured outputs
-    async fn output_log_aysnc(&mut self, log_info: &LogInfo) {
+    fn format_line(&self, log_info: &LogInfo) -> String {
         let level_str = if self.use_color_output {
             log_info.level.as_colored_string()
         } else {
@@ -140,12 +158,6 @@ impl Logger {
             }
         }
         output.push('\n');
-
-        let bytes = output.as_bytes();
-        if log_info.level == LogLevel::Error {
-            _ = self.stderr.write_all(bytes).await;
-        } else {
-            _ = self.stdout.write_all(bytes).await;
-        }
+        output
     }
 }

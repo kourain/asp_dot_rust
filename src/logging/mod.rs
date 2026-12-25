@@ -8,7 +8,7 @@ pub use loginfo::{LogCommand, LogInfo};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tokio::sync::broadcast;
-use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 type LogSender = broadcast::Sender<LogCommand>;
 pub type LogReceiver = broadcast::Receiver<LogCommand>;
@@ -19,10 +19,73 @@ static LOG_RUNNING: AtomicBool = AtomicBool::new(true);
 static DEFAULT_LOG_ENABLE: AtomicBool = AtomicBool::new(true);
 static DEFAULT_LOG_RUNNING: AtomicBool = AtomicBool::new(false);
 
-struct DefaultLoggerTask;
+/// Writes the log commands to the console, in a background task.
+struct ConsoleTask {
+    receiver: LogReceiver,
+    logger: Logger,
+    /// The entry that is being written.
+    current: Option<LogInfo>,
+}
 
-impl Drop for DefaultLoggerTask {
+impl ConsoleTask {
+    async fn run(mut self) {
+        loop {
+            let received = self.receiver.recv().await;
+            if !DEFAULT_LOG_ENABLE.load(Ordering::Relaxed) {
+                return;
+            }
+            self.current = match received {
+                Ok(command) => self.apply(command),
+                Err(RecvError::Lagged(missed)) => Some(Self::missed_entries(missed)),
+                Err(RecvError::Closed) => return,
+            };
+            // Tokio refuses to write as soon as the runtime begins to shut down.
+            if let Some(entry) = &self.current
+                && self.logger.try_write_log(entry).await.is_err()
+            {
+                self.logger.write_log_blocking(entry);
+            }
+            self.current = None;
+        }
+    }
+
+    /// Changes the settings of the console, or returns the entry to write.
+    fn apply(&mut self, command: LogCommand) -> Option<LogInfo> {
+        match command {
+            LogCommand::Log(entry) => return Some(entry),
+            LogCommand::SetLogFormat(format) => self.logger.set_log_format(format),
+            LogCommand::SetTimeFormat(format) => self.logger.set_date_time_format(format),
+            LogCommand::SetLogLevel(level) => self.logger.set_level(level),
+            LogCommand::SetEnable(_) => {}
+            LogCommand::SetDefaultLogger(enable) => DEFAULT_LOG_ENABLE.store(enable, Ordering::Release),
+            LogCommand::SetUseColorOutput(enable) => self.logger.set_use_color_output(enable),
+        }
+        None
+    }
+
+    fn missed_entries(count: u64) -> LogInfo {
+        LogInfo {
+            timestamp: time::UtcDateTime::now(),
+            level: LogLevel::Error,
+            message: format!("LOGGER Missed {count} log messages due to lag"),
+        }
+    }
+}
+
+impl Drop for ConsoleTask {
+    /// A runtime drops its tasks when it shuts down, also after a panic in `main`. Write what is still queued.
     fn drop(&mut self) {
+        let mut entry = self.current.take();
+        while DEFAULT_LOG_ENABLE.load(Ordering::Relaxed) {
+            if let Some(entry) = entry.take() {
+                self.logger.write_log_blocking(&entry);
+            }
+            entry = match self.receiver.try_recv() {
+                Ok(command) => self.apply(command),
+                Err(TryRecvError::Lagged(missed)) => Some(Self::missed_entries(missed)),
+                Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+            };
+        }
         DEFAULT_LOG_RUNNING.store(false, Ordering::Release);
     }
 }
@@ -159,55 +222,11 @@ impl LOGGER {
             return;
         }
         if let Ok(handler) = tokio::runtime::Handle::try_current() {
-            let mut rx = sender.subscribe();
+            let receiver = sender.subscribe();
             if DEFAULT_LOG_RUNNING.swap(true, Ordering::AcqRel) {
                 return;
             }
-            let task = DefaultLoggerTask;
-            let log_task = async move {
-                let _task = task;
-                let mut logger = Logger::new();
-                loop {
-                    let received = rx.recv().await;
-                    if DEFAULT_LOG_ENABLE.load(Ordering::Relaxed) {
-                        match received {
-                            Ok(command) => match command {
-                                LogCommand::Log(log_info) => {
-                                    logger.write_log(&log_info).await;
-                                }
-                                LogCommand::SetLogFormat(format) => {
-                                    logger.set_log_format(format);
-                                }
-                                LogCommand::SetTimeFormat(format) => {
-                                    logger.set_date_time_format(format);
-                                }
-                                LogCommand::SetLogLevel(level) => {
-                                    logger.set_level(level);
-                                }
-                                LogCommand::SetEnable(_) => {}
-                                LogCommand::SetDefaultLogger(enable) => {
-                                    DEFAULT_LOG_ENABLE.store(enable, Ordering::Release);
-                                }
-                                LogCommand::SetUseColorOutput(enable) => {
-                                    logger.set_use_color_output(enable);
-                                }
-                            },
-                            Err(RecvError::Lagged(missed)) => {
-                                let log = LogInfo {
-                                    timestamp: time::UtcDateTime::now(),
-                                    level: LogLevel::Error,
-                                    message: format!("LOGGER Missed {} log messages due to lag", missed),
-                                };
-                                logger.write_log(&log).await;
-                            }
-                            Err(RecvError::Closed) => break,
-                        }
-                    } else {
-                        break;
-                    }
-                }
-            };
-            handler.spawn(log_task);
+            handler.spawn(ConsoleTask { receiver, logger: Logger::new(), current: None }.run());
         }
     }
 }
