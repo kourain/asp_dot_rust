@@ -15,11 +15,16 @@ pub struct ConfigurationServiceBuilder {
     _toml_file_path: Vec<(PathBuf, bool)>,
 }
 
+/// The file that every builder reads. It is optional.
+pub(super) fn default_file() -> PathBuf {
+    let name = Path::new("appsettings.toml");
+    std::path::absolute(name).unwrap_or_else(|_| name.to_path_buf())
+}
+
 impl ConfigurationServiceBuilder {
     pub fn new() -> Self {
         let mut _self = Self::default();
-        let default_file = Path::new("appsettings.toml");
-        let default_file = std::path::absolute(default_file).unwrap_or_else(|_| default_file.to_path_buf());
+        let default_file = default_file();
         _self.add_toml_file(&default_file, true);
         _self.insert::<crate::configuration::StartupArgsConfiguration>(|_| {});
         _self.insert::<crate::configuration::Environment>(|mode| *mode = crate::configuration::Environment::from_process());
