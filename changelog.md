@@ -10,6 +10,7 @@
 - Errors in a TOML file are logged with the file and the line or key, but without the configured value, which can be a secret. [Missing files and sections](docs/appsettings.md#missing-files-and-sections)
 - `use_static_files()` no longer serves files and folders whose name starts with a dot, such as `.env` or `.git`. `/.well-known/` stays public. On Windows it also skips hidden and system files, alternate data streams, and names that end in a dot or a space. [Static file paths](docs/middleware.md#static-file-paths)
 - A client that stops reading a response is disconnected after twice `max_http_requests_per_socket_idle_timeout`, by default 60 seconds. It used to keep its request slot and the buffered response for as long as it liked. A slow client that keeps reading is no longer cut off at the end of a response. [Connection handling](docs/hyper_server.md#connection-and-request-handling)
+- Models are sent as JSON to a client that accepts `*/*`, as in ASP.NET Core. Browsers rank `application/xml` above `*/*`, so they used to get XML, or a 500 for a model that XML cannot represent. [Action results](docs/routing.md#action-results)
 
 ### 0.3.4 Change
 
@@ -18,6 +19,7 @@
 | `use_authorize_bearer()` started with the default `JwtAuthConfiguration` | Startup fails | Set `secret_key` in code or in a TOML file. |
 | `use_static_files()` served dot files, and hidden files on Windows | They continue down the pipeline, which usually ends in a 404 | Rename a file that must be public, or serve it from an endpoint. |
 | A paused download stayed open | It is closed after 60 seconds by default | Clients can resume with a `Range` request. Raise the idle timeout, or set it to `0` to disable the limit. |
+| `Accept: application/xml, */*;q=0.1` selected XML | It selects JSON | Leave out `*/*` to get XML. |
 
 ## 0.3.3
 

@@ -81,7 +81,9 @@ fn select(headers: &HeaderMap) -> Option<Format> {
     }
     let formats = [Format::Json, Format::Xml];
     let mut matches = [None; 2];
+    let mut accepts_anything = false;
     for (range, weight) in ranges.filter_map(parse_range) {
+        accepts_anything |= range == "*/*" && weight > 0;
         for (format, best) in formats.iter().zip(&mut matches) {
             let specificity = if range.eq_ignore_ascii_case(format.media_type()) {
                 2
@@ -96,14 +98,16 @@ fn select(headers: &HeaderMap) -> Option<Format> {
         }
     }
     // The most specific range determines each format's weight, including exclusions.
-    // Prefer JSON when both representations match equally well.
+    // Prefer JSON when both representations match equally well, or when the client accepts anything:
+    // like ASP.NET Core, because browsers rank XML above `*/*` without wanting it from an API.
     formats
         .into_iter()
         .zip(matches)
         .rev()
         .filter_map(|(format, best)| {
             let (specificity, weight) = best?;
-            (weight > 0).then_some(((weight, specificity), format))
+            let rank = if accepts_anything { (0, 0) } else { (weight, specificity) };
+            (weight > 0).then_some((rank, format))
         })
         .max_by_key(|(rank, _)| *rank)
         .map(|(_, format)| format)
