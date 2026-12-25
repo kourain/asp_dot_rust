@@ -1,5 +1,10 @@
-use http::{header, HeaderMap, Method, StatusCode};
-use std::{io, path::Path};
+use http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
+use std::{
+    fs::Metadata,
+    io,
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 use tokio::fs::File;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
@@ -26,13 +31,70 @@ fn byte_offset(text: &str) -> Option<u64> {
     Some(text.parse().unwrap_or(u64::MAX))
 }
 
-fn requested_range(headers: &HeaderMap, len: u64) -> FileRange {
+/// The version of a file, which caches and interrupted downloads compare with their own.
+struct FileVersion {
+    etag: HeaderValue,
+    /// In whole seconds, as in `Last-Modified`.
+    modified: SystemTime,
+}
+
+impl FileVersion {
+    /// `None` when the file system has no usable time for the file.
+    fn of(metadata: &Metadata) -> Option<Self> {
+        // The last second of the year 9999, which HTTP dates cannot exceed.
+        const LAST_SECOND: u64 = 253_402_300_799;
+        let age = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok().filter(|age| age.as_secs() <= LAST_SECOND)?;
+        Some(Self {
+            etag: HeaderValue::from_str(&format!("\"{:x}-{:x}\"", age.as_nanos(), metadata.len())).ok()?,
+            modified: UNIX_EPOCH + Duration::from_secs(age.as_secs()),
+        })
+    }
+
+    /// Tells if the entity tags in `name` include this version. A weak tag is only good enough to reuse a cached file.
+    fn is_listed(&self, headers: &HeaderMap, name: HeaderName, allow_weak: bool) -> bool {
+        headers.get_all(name).iter().filter_map(|tags| tags.to_str().ok()).flat_map(|tags| tags.split(',')).map(str::trim).any(|tag| {
+            let tag = if allow_weak { tag.strip_prefix("W/").unwrap_or(tag) } else { tag };
+            tag == "*" || tag.as_bytes() == self.etag.as_bytes()
+        })
+    }
+
+    /// The status to answer with instead of the file, by the rules of RFC 9110, section 13.2.2.
+    /// An entity tag decides before a date, which is less exact.
+    fn precondition(&self, headers: &HeaderMap) -> Option<StatusCode> {
+        let is_current = if headers.contains_key(header::IF_MATCH) {
+            self.is_listed(headers, header::IF_MATCH, false)
+        } else {
+            http_date(headers, header::IF_UNMODIFIED_SINCE).is_none_or(|date| self.modified <= date)
+        };
+        if !is_current {
+            return Some(StatusCode::PRECONDITION_FAILED);
+        }
+        let is_cached = if headers.contains_key(header::IF_NONE_MATCH) {
+            self.is_listed(headers, header::IF_NONE_MATCH, true)
+        } else {
+            http_date(headers, header::IF_MODIFIED_SINCE).is_some_and(|date| self.modified <= date)
+        };
+        is_cached.then_some(StatusCode::NOT_MODIFIED)
+    }
+
+    /// Tells if a range can complete the part of the file that the client has.
+    fn allows_range(&self, headers: &HeaderMap) -> bool {
+        headers.get(header::IF_RANGE).is_some_and(|version| *version == self.etag) || http_date(headers, header::IF_RANGE) == Some(self.modified)
+    }
+}
+
+fn http_date(headers: &HeaderMap, name: HeaderName) -> Option<SystemTime> {
+    httpdate::parse_http_date(headers.get(name)?.to_str().ok()?).ok()
+}
+
+fn requested_range(headers: &HeaderMap, len: u64, version: Option<&FileVersion>) -> FileRange {
     let mut ranges = headers.get_all(header::RANGE).iter();
     let Some((unit, spec)) = ranges.next().and_then(|h| h.to_str().ok()).and_then(|s| s.trim().split_once('=')) else {
         return FileRange::Full;
     };
-    // Static files have no validators for If-Range. Multiple ranges fall back to a full GET.
-    if headers.contains_key(header::IF_RANGE) || ranges.next().is_some() || !unit.eq_ignore_ascii_case("bytes") || spec.contains(',') {
+    let has_other_version = headers.contains_key(header::IF_RANGE) && !version.is_some_and(|version| version.allows_range(headers));
+    // Multiple ranges fall back to a full GET.
+    if has_other_version || ranges.next().is_some() || !unit.eq_ignore_ascii_case("bytes") || spec.contains(',') {
         return FileRange::Full;
     }
     let Some((first, last)) = spec.split_once('-') else {
@@ -135,10 +197,47 @@ async fn send_file(file: &mut File, response: &mut HttpResponse, length: u64) ->
     Ok(())
 }
 
+/// Describes the file in the headers. Returns `false` when a precondition of the request has already decided the response.
+fn write_headers(path: &Path, version: Option<&FileVersion>, headers: &HeaderMap, response: &mut HttpResponse) -> bool {
+    response.body.clear();
+    if let Some(version) = version {
+        match version.precondition(headers) {
+            Some(StatusCode::PRECONDITION_FAILED) => {
+                response.reset_error(StatusCode::PRECONDITION_FAILED);
+                return false;
+            }
+            status => response.status_code = status.unwrap_or(StatusCode::OK),
+        }
+        response.headers.insert(header::ETAG, version.etag.clone());
+        response.headers.insert_str(header::LAST_MODIFIED, httpdate::fmt_http_date(version.modified));
+        if response.status_code == StatusCode::NOT_MODIFIED {
+            return false;
+        }
+    }
+    response.status_code = StatusCode::OK;
+    response.headers.insert_str(header::ACCEPT_RANGES, "bytes");
+    if let Some(extension) = path.extension().and_then(|extension| extension.to_str()) {
+        response.headers.set_content_type(content_type_of(extension));
+    }
+    true
+}
+
+fn serve_head(path: &Path, metadata: &Metadata, headers: &HeaderMap, response: &mut HttpResponse) {
+    if write_headers(path, FileVersion::of(metadata).as_ref(), headers, response) {
+        response.headers.insert_val(header::CONTENT_LENGTH, metadata.len());
+    }
+}
+
 async fn serve_get(path: &Path, headers: &HeaderMap, response: &mut HttpResponse) -> io::Result<()> {
     let mut file = File::open(path).await?;
-    let file_len = file.metadata().await?.len();
-    match requested_range(headers, file_len) {
+    // The open file can be newer than the metadata that belong to its path.
+    let metadata = file.metadata().await?;
+    let version = FileVersion::of(&metadata);
+    if !write_headers(path, version.as_ref(), headers, response) {
+        return Ok(());
+    }
+    let file_len = metadata.len();
+    match requested_range(headers, file_len, version.as_ref()) {
         // Keep small responses available to buffered middleware such as compression.
         FileRange::Full if file_len <= FILE_CHUNK_SIZE => {
             response.body.resize(file_len as usize, 0);
@@ -197,24 +296,15 @@ impl StaticFileMiddleware {
                 && metadata.is_file()
                 && !is_hidden(&metadata)
             {
-                if let Some(extension) = canonical.extension().and_then(|e| e.to_str()) {
-                    http_context.response.headers.set_content_type(content_type_of(extension));
-                }
                 let context: &mut crate::http_context::HttpContextValue = http_context;
                 let response = &mut context.response;
-                response.body.clear();
-                response.status_code = StatusCode::OK;
-                response.headers.insert_str(header::ACCEPT_RANGES, "bytes");
                 if context.request.method == Method::HEAD {
-                    response.headers.insert_val(header::CONTENT_LENGTH, metadata.len());
+                    serve_head(&canonical, &metadata, &context.request.headers, response);
                 } else if serve_get(&canonical, &context.request.headers, response).await.is_err() {
                     if response.has_started() {
                         response.abort();
                     } else {
-                        response.body.clear();
-                        response.headers.remove(header::CONTENT_RANGE);
-                        response.headers.set_content_length(0);
-                        response.status_code = StatusCode::INTERNAL_SERVER_ERROR;
+                        response.reset_error(StatusCode::INTERNAL_SERVER_ERROR);
                     }
                 }
                 return Ok(());

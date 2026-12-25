@@ -80,7 +80,7 @@ Middleware can assign `ctx.request_aborted = ctx.request_aborted.child_token();`
 Behind a proxy that ends TLS, every request arrives as `http`. Let a middleware take the scheme from the proxy, and register it first. Clients can send the same header, so check that the request comes from the proxy.
 
 ```rust
-use asp_dot_rust::third_party::http::{HeaderValue, StatusCode, header, uri::Scheme};
+use asp_dot_rust::{AspError, third_party::http::{HeaderValue, StatusCode, header, uri::Scheme}};
 
 app.Use(async |ctx, next| {
     if ctx.request.client_socket_addr.ip().is_loopback()
@@ -93,9 +93,10 @@ app.Use(async |ctx, next| {
 
 app.Use(async |ctx, next| {
     if ctx.request.scheme == Scheme::HTTP {
-        let location = format!("https://www.example.com{}", ctx.request.uri.path_and_query().map_or("/", |target| target.as_str()));
+        let target = ctx.request.uri.path_and_query().map_or("/", |target| target.as_str());
+        let location = HeaderValue::from_str(&format!("https://www.example.com{target}")).map_err(AspError::new)?;
         ctx.response.status_code = StatusCode::PERMANENT_REDIRECT;
-        ctx.response.headers.insert(header::LOCATION, HeaderValue::from_str(&location)?);
+        ctx.response.headers.insert(header::LOCATION, location);
         return Ok(());
     }
     next(ctx).await
@@ -157,7 +158,22 @@ The file extension selects `Content-Type`, ignoring case. An unknown extension i
 
 ### Static file ranges
 
-A full GET returns 200. Files up to 64 KiB are buffered for response compression. Larger files stream in chunks of up to 64 KiB and bypass buffered compression. A satisfiable single byte range such as `Range: bytes=0-99` streams a 206 response with `Content-Range`. A range starting beyond the file returns 416. Malformed ranges, multiple ranges and requests with `If-Range` fall back to a full GET.
+A full GET returns 200. Files up to 64 KiB are buffered for response compression. Larger files stream in chunks of up to 64 KiB and bypass buffered compression. A satisfiable single byte range such as `Range: bytes=0-99` streams a 206 response with `Content-Range`. A range starting beyond the file returns 416. Malformed ranges and multiple ranges fall back to a full GET.
+
+A client that continues a download sends `If-Range` with the `ETag` or `Last-Modified` of the part it has. It gets the range when the file is unchanged, and the full file otherwise.
+
+### Static file caching
+
+Each response carries an `ETag`, made from the modification time and the size of the file, and `Last-Modified`. As in ASP.NET Core, the middleware then answers conditional requests:
+
+| Request | Response |
+| --- | --- |
+| `If-None-Match` with the current tag, or `If-Modified-Since` with the current date | 304 without a body |
+| `If-Match` with another tag, or `If-Unmodified-Since` with an older date | 412 |
+
+An entity tag takes precedence over a date. [Compressed responses](./compression.md#behavior) carry the weak form of the tag, which works for `If-None-Match`.
+
+Without `Cache-Control`, a browser may use a file with `Last-Modified` for some time before it asks again. To make it ask every time, set `Cache-Control: no-cache` in a middleware registered before `use_static_files()`. Files whose name contains a version can use `max-age=31536000, immutable`.
 
 ### Static file paths
 

@@ -58,6 +58,7 @@ hyper-util = { version = "0.1.22", features = [
 http-body-util = { version = "0.1.5", features = ["channel"] }
 http-body = "1.1.0"
 http = "1.6.0"
+httpdate = "1.0.3"
 matchit = "0.9.2"
 notify = "9.0.0"
 notify-debouncer-full = "0.8.0"

@@ -8,6 +8,7 @@
 - `ApplicationLifetime::stopping()` returns a `CancellationToken` that tells event streams and WebSockets to end. Inject it with `Serv<ApplicationLifetime>`.
 - A `BackGroundService` can implement `invoke_with_token_async(&mut self, stopping: CancellationToken)` to finish its work when the application stops. One that implements `invoke_async(&mut self)` needs no change and ends at its next `.await`. [Hosted services](docs/dependency_injection.md#hosted-services)
 - `ctx.request.scheme` tells whether a request came over HTTP or HTTPS. Middleware behind a proxy can replace it. [Request scheme](docs/middleware.md#request-scheme)
+- `use_static_files()` sends `ETag` and `Last-Modified`, and answers 304 when the client has the current file. It also supports `If-Match`, `If-Unmodified-Since` and `If-Range`. [Static file caching](docs/middleware.md#static-file-caching)
 
 ### 0.4.0 Change
 
@@ -15,6 +16,8 @@
 | --- | --- | --- |
 | Ctrl+C ended the process at once, and `Application::run()` never returned | `run()` returns when the application has stopped, and the code after it runs | A second Ctrl+C skips the wait for requests and services. |
 | `HostBuilder` had one field | It also has `shutdown_timeout` | Affects only code that builds the struct with all its fields. |
+| Browsers asked for a static file each time | They may use a cached file for some time, because it has `Last-Modified` | Set `Cache-Control: no-cache` to make them ask. [Static file caching](docs/middleware.md#static-file-caching) |
+| `use_compression()` removed a strong `ETag` | It becomes a weak one, such as `W/"1"` | Clients can reuse a compressed response after a 304. |
 
 ## 0.3.4
 

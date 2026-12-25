@@ -1123,7 +1123,7 @@ async fn compression_still_compresses_a_complete_response() {
     let (head, body) = Conn::connect(port).await.get("/complete/compressible", &[("Accept-Encoding", "gzip")]).await;
     assert_eq!(head.status, 200);
     assert_eq!(head.header("content-encoding"), Some("gzip"));
-    assert!(head.header("etag").is_none());
+    assert_eq!(head.header("etag"), Some("W/\"original\""));
     assert_eq!(head.header("content-length"), Some(body.len().to_string().as_str()));
     assert!(body.len() < 10_000);
     assert_eq!(gunzip(&body).await, "a".repeat(10_000).as_bytes());
