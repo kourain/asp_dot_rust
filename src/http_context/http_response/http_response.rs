@@ -79,10 +79,15 @@ impl HttpResponse {
         std::mem::replace(self, view)
     }
 
-    pub(crate) fn reset_error(&mut self, status: StatusCode) {
-        use http::header;
+    /// Sets the status and its reason phrase as a text body.
+    pub(crate) fn set_status_text(&mut self, status: StatusCode) {
         self.status_code = status;
         self.body = status.canonical_reason().unwrap_or_default().as_bytes().to_vec();
+        self.headers.insert(http::header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+    }
+
+    pub(crate) fn reset_error(&mut self, status: StatusCode) {
+        use http::header;
         for name in [
             header::CONTENT_ENCODING,
             header::CONTENT_LENGTH,
@@ -103,7 +108,7 @@ impl HttpResponse {
         for name in ["content-digest", "repr-digest", "digest", "content-md5"] {
             self.headers.remove(name);
         }
-        self.headers.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/plain; charset=utf-8"));
+        self.set_status_text(status);
         self.headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
 

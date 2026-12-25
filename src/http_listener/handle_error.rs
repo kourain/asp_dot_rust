@@ -7,9 +7,7 @@ use crate::{
 };
 #[cfg(panic = "unwind")]
 use futures_util::FutureExt;
-use http::header;
-#[cfg(panic = "unwind")]
-use http::StatusCode;
+use http::{StatusCode, header};
 use std::backtrace::{Backtrace, BacktraceStatus};
 #[cfg(panic = "unwind")]
 use std::{
@@ -125,13 +123,15 @@ impl HandleError {
                     http_context.abort();
                 } else {
                     let response = &mut http_context.response;
-                    let error_response = error.into_response().unwrap_or_default();
-                    response.reset_error(error_response.status_code);
-                    response.headers.remove(header::CONTENT_TYPE);
-                    merge_headers(&mut response.headers, error_response.headers);
-                    response.body = error_response.body;
-                    for name in [header::CONTENT_LENGTH, header::TRANSFER_ENCODING, header::TRAILER] {
-                        response.headers.remove(name);
+                    response.reset_error(StatusCode::INTERNAL_SERVER_ERROR);
+                    if let Some(error_response) = error.into_response() {
+                        response.status_code = error_response.status_code;
+                        response.headers.remove(header::CONTENT_TYPE);
+                        merge_headers(&mut response.headers, error_response.headers);
+                        response.body = error_response.body;
+                        for name in [header::CONTENT_LENGTH, header::TRANSFER_ENCODING, header::TRAILER] {
+                            response.headers.remove(name);
+                        }
                     }
                 }
             }

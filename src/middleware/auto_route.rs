@@ -10,7 +10,7 @@ use http::{StatusCode, header::ALLOW};
 use crate::{
     AspResult,
     dependency_injection::DependencyInjectableMiddleware,
-    http_context::{HttpContext, HttpHeaderExt, HttpResponse},
+    http_context::{HttpContext, HttpHeaderExt},
     middleware::{Middleware, MiddlewareNext},
     services::{
         routing::RoutingResult::{Found, MethodNotAllowed, NotFound},
@@ -20,11 +20,6 @@ use crate::{
 
 /// Invokes the matched action and writes its result into the response.
 pub struct RoutingMiddleware;
-
-fn set_status_response(response: &mut HttpResponse, status: StatusCode) {
-    response.status_code = status;
-    response.body = status.canonical_reason().unwrap_or_default().as_bytes().to_vec();
-}
 
 #[async_trait::async_trait]
 impl DependencyInjectableMiddleware for RoutingMiddleware {
@@ -47,7 +42,7 @@ impl Middleware for RoutingMiddleware {
                     crate::services::routing::EndpointActivator::Controller(activator_async) => {
                         let is_query = http_context.request.method == Method::QUERY;
                         if is_query && content_type_media(&http_context.request.headers).is_none() {
-                            set_status_response(&mut http_context.response, StatusCode::BAD_REQUEST);
+                            http_context.response.set_status_text(StatusCode::BAD_REQUEST);
                             return Ok(());
                         }
 
@@ -69,10 +64,10 @@ impl Middleware for RoutingMiddleware {
                                     _ => error.status_code(),
                                 };
                                 response.body = error.to_string().into_bytes();
-                                response.headers.set_content_type("text/plain");
+                                response.headers.set_content_type("text/plain; charset=utf-8");
                                 response.headers.set_content_length(response.body.len());
                             }
-                            Err(RoutingError::ActionNotFound) => set_status_response(&mut http_context.response, StatusCode::NOT_FOUND),
+                            Err(RoutingError::ActionNotFound) => http_context.response.set_status_text(StatusCode::NOT_FOUND),
                             Err(RoutingError::Action(error)) => return Err(error),
                         }
                     }
@@ -81,10 +76,10 @@ impl Middleware for RoutingMiddleware {
             MethodNotAllowed(allowed_methods) => {
                 let allow = allowed_methods.iter().map(|m| m.as_str()).collect::<Vec<_>>().join(", ");
                 let response = &mut http_context.response;
-                set_status_response(response, StatusCode::METHOD_NOT_ALLOWED);
+                response.set_status_text(StatusCode::METHOD_NOT_ALLOWED);
                 response.headers.insert_str(ALLOW, allow);
             }
-            NotFound => set_status_response(&mut http_context.response, StatusCode::NOT_FOUND),
+            NotFound => http_context.response.set_status_text(StatusCode::NOT_FOUND),
         }
         Ok(())
     }

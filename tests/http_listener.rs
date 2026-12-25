@@ -3,6 +3,8 @@ mod ports;
 mod request_paths;
 #[path = "http_listener/controller_guard.rs"]
 mod controller_guard;
+#[path = "http_listener/error_responses.rs"]
+mod error_responses;
 #[path = "http_listener/body_fields.rs"]
 mod body_fields;
 #[path = "http_listener/cors.rs"]
@@ -968,7 +970,7 @@ async fn fallible_middleware_handles_ok_and_err() {
     let failure = raw_request(port, "GET", "/middleware-error", "").await;
     assert_eq!(status_of(&failure), 500);
     assert_eq!(body_of(&failure), "Internal Server Error");
-    assert_eq!(header_of(&failure, "content-type"), None);
+    assert_eq!(header_of(&failure, "content-type").as_deref(), Some("text/plain; charset=utf-8"));
     assert_eq!(header_of(&failure, "content-encoding"), None);
 
     let caught = raw_request(port, "GET", "/middleware-error-caught", "").await;
