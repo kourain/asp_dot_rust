@@ -27,8 +27,8 @@ impl std::fmt::Debug for EndpointActivator {
 }
 
 pub(crate) enum RouteType {
-    #[cfg(feature = "controller")]
-    ControllerEndpoint(HashMap<http::Method, Arc<Endpoint>>),
+    /// The endpoints by HTTP method, from controller actions and `Application::map_get` and the like.
+    MethodEndpoints(HashMap<http::Method, Arc<Endpoint>>),
     MappedEnpoint(Arc<Endpoint>),
 }
 #[derive(Debug)]
@@ -40,7 +40,7 @@ pub struct Endpoint {
     pub(crate) activator: EndpointActivator,
 }
 impl Endpoint {
-    /// Route metadata from `#[attr(key = value)]`
+    /// Route metadata from `#[attr(key = value)]` or `RouteHandlerBuilder::with_metadata`
     pub fn attributes(&self) -> &EndpointMetadata {
         &self.metadata
     }
@@ -50,6 +50,9 @@ pub struct EndpointMetadata(RouteAttributeMap);
 impl EndpointMetadata {
     pub(crate) fn new(val: RouteAttributeMap) -> Self {
         Self(val)
+    }
+    pub(crate) fn insert<V: Send + Sync + 'static>(&mut self, key: &'static str, value: V) {
+        self.0.insert(key, Box::new(value));
     }
     /// The value of `key` when it was stored as exactly the type `T`, `None` when there is no such attribute or it is of another type.
     pub fn get<T: Send + Sync + Clone + 'static>(&self, key: &str) -> Option<T> {
