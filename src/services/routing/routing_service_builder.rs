@@ -25,22 +25,48 @@ pub struct RoutingServiceBuilder {
 }
 
 impl RoutingServiceBuilder {
+    /// Registers a mapped endpoint for `methods`, or for every method when there are none. Returns its pattern.
     #[track_caller]
-    pub(crate) fn add_endpoint<F>(&mut self, path: String, handler: F)
+    pub(crate) fn add_endpoint<F>(&mut self, path: &str, methods: &[http::Method], handler: F) -> String
     where
         F: for<'a> SendEndpointCall<'a> + Clone + Send + Sync + 'static,
     {
-        let path = Self::join_route("", &path);
-        let endpoint = RouteType::MappedEnpoint(Arc::new(Endpoint {
+        let path = Self::join_route("", path);
+        let pattern = encode_non_ascii(&path, true).into_owned();
+        let endpoint = |handler: F| Endpoint {
             controller_name: "",
             controller_type_name: "",
             action_name: std::any::type_name::<F>(),
             metadata: EndpointMetadata::new(HashMap::new()),
             activator: EndpointActivator::ApplicationRoute(Box::new(move |ctx| Box::pin(handler.clone().call(ctx)))),
-        }));
-        self._router
-            .insert(&encode_non_ascii(&path, true), endpoint)
-            .unwrap_or_else(|error| panic!("Failed to insert mapped endpoint {path}: {error}"));
+        };
+        if methods.is_empty() {
+            if let Err(error) = self._router.insert(&pattern, RouteType::AnyMethod(Arc::new(endpoint(handler)))) {
+                panic!("Failed to insert mapped endpoint {path}: {error}");
+            }
+            return pattern;
+        }
+        let endpoints = match self._router.methods_mut(&pattern) {
+            Ok(Some(endpoints)) => endpoints,
+            Ok(None) => panic!("Failed to insert mapped endpoint {path}: an Application::map endpoint already handles every method"),
+            Err(error) => panic!("Failed to insert mapped endpoint {path}: {error}"),
+        };
+        for method in methods {
+            let endpoint = endpoint(handler.clone());
+            if let Some(old) = endpoints.get(method) {
+                panic!("Duplicate route \"{path}\", method {method} at \"{}\" and \"{}\"", old.source(), endpoint.source());
+            }
+            endpoints.insert(method.clone(), Arc::new(endpoint));
+        }
+        pattern
+    }
+
+    /// Adds metadata to the endpoint that `add_endpoint` registered for this pattern and these methods.
+    pub(crate) fn add_metadata<V: Clone + Send + Sync + 'static>(&mut self, pattern: &str, methods: &[http::Method], key: &'static str, value: V) {
+        for endpoint in self._router.endpoints_mut(pattern, methods) {
+            let endpoint = Arc::get_mut(endpoint).expect("only the running application shares endpoints");
+            endpoint.metadata.insert(key, value.clone());
+        }
     }
 
     #[cfg(feature = "controller")]

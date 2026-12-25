@@ -15,6 +15,8 @@
 - An application can create the response to invalid parameters itself, with all invalid fields at once, for example `{"code":"INVALID","errors":{"age":["is not plausible"]}}`. Register an `InvalidModelStateResponseFactory`, as in ASP.NET Core. Without one, the response is the text of the first error as before. [Your own error response](docs/model_binding.md#your-own-error-response)
 - `BindError` names the field of a JSON, XML or form body that does not fit its type, such as `address.zip` or `items[1].price`.
 - `Validate::validate` can report several errors with `ModelState`. [DTO validation](docs/model_binding.md#dto-validation)
+- `app.map_get()`, `map_post()`, `map_put()`, `map_patch()`, `map_delete()` and `map_methods()` register a handler for certain HTTP methods. They can share a path with each other and with controller actions. [Endpoints for one HTTP method](docs/routing.md#endpoints-for-one-http-method)
+- `with_metadata(key, value)` after `app.map()` or `map_get()` attaches a value that middleware can read, like `#[attr]` on a controller action. The keys `max_body_size` and `action_timeout` set the limits of the endpoint.
 
 ### 0.4.0 Breaking Change
 
@@ -26,6 +28,7 @@
 | `BindError::Deserialize(message)` | `BindError::Deserialize { name, field, message }` | Affects only code that builds or matches this variant. |
 | `ValidationError { field, message }` could be written as a literal | Use `ValidationError::new(field, message)` | The error can now contain further errors. |
 | `RoutingError` had three variants | It also has `InvalidModel(ModelState)` | Add an arm where you match all variants. |
+| `app.map()` returned `&mut Application` | It returns a `RouteHandlerBuilder` | Chains such as `app.map(..).map(..)` still work. Affects only code that stores or returns the result. |
 
 ### 0.4.0 Change
 

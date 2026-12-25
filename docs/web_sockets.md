@@ -9,7 +9,7 @@ asp_dot_rust = { version = "0.3.3", features = ["websocket"] }
 
 With the feature enabled, Hyper advertises extended CONNECT when it opens an HTTP/2 connection. A request becomes available to `ctx.web_sockets()` only when it reaches the registered WebSocket middleware and passes its handshake and origin checks. Middleware registered earlier can change the headers or end the request before those checks run.
 
-Register WebSockets after building the application, then map an async handler to `/ws`. The same handler accepts HTTP/1.1 Upgrade and HTTP/2 extended CONNECT. A plain HTTP request to the endpoint receives HTTP 400.
+Register WebSockets after building the application, then map an async handler to `/ws`. The same handler accepts HTTP/1.1 Upgrade and HTTP/2 extended CONNECT. Use `app.map` for it, because `map_get` does not receive the CONNECT request. A plain HTTP request to the endpoint receives HTTP 400.
 
 ```rust
 app.use_web_sockets_with_options(WebSocketOptions {

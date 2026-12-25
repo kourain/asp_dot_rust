@@ -123,6 +123,38 @@ app.map("/health", async |ctx| {
 
 A mapped handler and a controller action cannot share the same route pattern. Only controller actions contribute operations to the generated OpenAPI document.
 
+### Endpoints for one HTTP method
+
+`map_get` and the similar methods register a handler for one HTTP method. Other methods on the path get 405 with an `Allow` header.
+
+```rust
+async fn health(ctx: &mut HttpContext) {
+    ctx.response.status_code = StatusCode::OK;
+    ctx.response.body = b"ok".to_vec();
+}
+
+app.map_get("/health", health);
+app.map_put("/files/{name}", save_file).with_metadata("max_body_size", 10_000_000usize);
+```
+
+| Method on `Application` | Answers |
+| --- | --- |
+| `map_get` | GET, and HEAD when the path has no HEAD endpoint |
+| `map_post`, `map_put`, `map_patch`, `map_delete` | The method in the name |
+| `map_methods(path, ["GET", "QUERY"], handler)` | The listed methods |
+| `map` | Every method, including the CONNECT request that opens an HTTP/2 WebSocket |
+
+Unlike `map`, the others can share a path with each other and with controller actions, as long as each HTTP method has one endpoint. A second endpoint for the same method panics where you map it.
+
+`with_metadata(key, value)` attaches a value to the endpoint, like a [route attribute](#route-attributes) on a controller action. Middleware reads it in the same way. It also works after `map`, and after several calls in a chain it applies to the last endpoint. The framework uses these keys itself:
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `max_body_size` | `usize` | [Request body limit](#request-body-limit-per-route) in bytes |
+| `action_timeout` | `u64` | [Action timeout](#action-timeout-per-route) in seconds |
+
+Write the type after the number, as in `5u64`. A value of another type is ignored.
+
 ## HTTP QUERY
 
 Use `#[query("/search")]` or `#[route(["QUERY"], "/search")]` to register the `http::Method::QUERY` method. QUERY is safe and idempotent and describes the operation in its request body. Clients must send `Content-Type`. Use `Body<T>` to bind a JSON or XML query (or `FromBody<T>` for one field of it), or read the body in the action for a custom query format. [RFC 10008](https://www.rfc-editor.org/rfc/rfc10008.html#section-2)

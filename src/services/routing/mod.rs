@@ -7,7 +7,6 @@ mod routing_result;
 mod routing_service;
 mod routing_service_builder;
 
-#[cfg(feature = "controller")]
 pub use application_routing::*;
 pub use route::*;
 pub use route_attribute_const::*;

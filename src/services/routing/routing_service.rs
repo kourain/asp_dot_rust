@@ -47,7 +47,7 @@ pub struct RoutingService {
 }
 
 impl RoutingService {
-    pub fn resolve(&self, uri: &http::Uri, _method: &http::Method) -> ResolvedRoute {
+    pub fn resolve(&self, uri: &http::Uri, method: &http::Method) -> ResolvedRoute {
         let query_params = uri.query().map(parse_query_string).unwrap_or_default();
         let mut resolved = ResolvedRoute { query_values: query_params, ..Default::default() };
         let path = Self::normalize_path(uri.path());
@@ -55,12 +55,11 @@ impl RoutingService {
             return resolved;
         };
         let route = match route {
-            RouteType::MappedEnpoint(route) => route,
-            #[cfg(feature = "controller")]
-            RouteType::ControllerEndpoint(methods) => {
-                let route = match *_method {
-                    http::Method::HEAD => methods.get(_method).or_else(|| methods.get(&http::Method::GET)),
-                    _ => methods.get(_method),
+            RouteType::AnyMethod(route) => route,
+            RouteType::Methods(methods) => {
+                let route = match *method {
+                    http::Method::HEAD => methods.get(method).or_else(|| methods.get(&http::Method::GET)),
+                    _ => methods.get(method),
                 };
                 let Some(route) = route else {
                     resolved.route_info = RoutingResult::MethodNotAllowed(methods.keys().cloned().collect());
@@ -93,9 +92,8 @@ impl RoutingService {
     /// explicitly registered methods and omits implicit HEAD-to-GET fallback.
     pub fn get_allowed_methods(&self, path: &str) -> Option<HashSet<http::Method>> {
         match self._router.at(&Self::normalize_path(path))?.0 {
-            #[cfg(feature = "controller")]
-            RouteType::ControllerEndpoint(methods) => Some(methods.keys().cloned().collect()),
-            RouteType::MappedEnpoint(_) => Some(HashSet::new()),
+            RouteType::Methods(methods) => Some(methods.keys().cloned().collect()),
+            RouteType::AnyMethod(_) => Some(HashSet::new()),
         }
     }
 }

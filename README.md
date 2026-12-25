@@ -46,7 +46,7 @@ async fn main() {
     builder.add_controllers();
     let mut app = builder.build();
 
-    app.map("/health", async |ctx| {
+    app.map_get("/health", async |ctx| {
         ctx.response.status_code = StatusCode::OK;
         ctx.response.body = b"ok".to_vec();
     });

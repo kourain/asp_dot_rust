@@ -26,10 +26,11 @@ impl std::fmt::Debug for EndpointActivator {
     }
 }
 
+pub(crate) type MethodEndpoints = HashMap<http::Method, Arc<Endpoint>>;
+
 pub(crate) enum RouteType {
-    #[cfg(feature = "controller")]
-    ControllerEndpoint(HashMap<http::Method, Arc<Endpoint>>),
-    MappedEnpoint(Arc<Endpoint>),
+    Methods(MethodEndpoints),
+    AnyMethod(Arc<Endpoint>),
 }
 #[derive(Debug)]
 pub struct Endpoint {
@@ -40,7 +41,15 @@ pub struct Endpoint {
     pub(crate) activator: EndpointActivator,
 }
 impl Endpoint {
-    /// Route metadata from `#[attr(key = value)]`
+    /// The controller action, or the handler of a mapped endpoint.
+    pub(crate) fn source(&self) -> String {
+        match self.controller_type_name {
+            "" => self.action_name.to_owned(),
+            controller => format!("{controller}::{}", self.action_name),
+        }
+    }
+
+    /// Route metadata from `#[attr(key = value)]` or `RouteHandlerBuilder::with_metadata`
     pub fn attributes(&self) -> &EndpointMetadata {
         &self.metadata
     }
@@ -51,6 +60,11 @@ impl EndpointMetadata {
     pub(crate) fn new(val: RouteAttributeMap) -> Self {
         Self(val)
     }
+
+    pub(crate) fn insert<V: Send + Sync + 'static>(&mut self, key: &'static str, value: V) {
+        self.0.insert(key, Box::new(value));
+    }
+
     /// The value of `key` when it was stored as exactly the type `T`, `None` when there is no such attribute or it is of another type.
     pub fn get<T: Send + Sync + Clone + 'static>(&self, key: &str) -> Option<T> {
         if let Some(val) = self.0.get(key) {
