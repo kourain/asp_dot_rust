@@ -6,10 +6,10 @@ use serde::Deserialize;
 pub enum CompressionLevel {
     /// Fastest compression, bigger output.
     Fastest,
-    /// Default level of each algorithm.
+    /// Balanced level of each algorithm.
     #[default]
     Default,
-    /// Best compression, slowest.
+    /// Best compression, slowest. Brotli takes about 0.1 s for 64 KB.
     Best,
 }
 

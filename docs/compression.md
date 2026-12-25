@@ -38,14 +38,14 @@ The middleware captures its settings when the pipeline is built. Missing TOML fi
 | ----- | ------- | ------ |
 | `enable_gzip`, `enable_deflate`, `enable_brotli`, `enable_zstd` | `true` | Turn one algorithm on or off. |
 | `min_size` | `32` | Bodies smaller than this many bytes are not compressed. |
-| `level` | `default` | `fastest`, `default` or `best`, applied to every algorithm. |
+| `level` | `default` | `fastest`, `default` or `best`, applied to every algorithm. `default` balances speed and size. `best` is meant for small or cached responses. |
 
 ## Behavior
 
 - Compression skips a response whose headers have already been sent, an empty body, a body below `min_size`, and responses with status 1xx, 204, 304 or 206.
 - [Static file middleware](./middleware.md#static-file-ranges) buffers full GET responses up to 64 KiB. Larger files and single-range responses stream directly and bypass compression.
 - It also skips responses with `Content-Encoding` or `Content-Range`, or whose first `Cache-Control` value contains `no-transform` (case-insensitive substring match).
-- Excluded content types use case-insensitive prefix matching for `image/` (except `image/svg+xml`), `audio/`, `video/`, `text/event-stream` and `application/grpc`.
+- Excluded content types use case-insensitive prefix matching for `image/` (except `image/svg+xml`), `audio/`, `video/`, `text/event-stream` and `application/grpc`, and for formats with their own compression: PDF, WOFF fonts, Office Open XML documents and zip, gzip, 7z, rar, bzip2 and zstd archives.
 - On a compressed response: `Content-Encoding` is set, `Content-Length` is replaced,
   `Accept-Ranges` and strong ETags are removed. Weak ETags are preserved.
 - Eligible responses get `Vary: Accept-Encoding` before an encoding is chosen, unless an existing `Vary` field already lists `Accept-Encoding` or `*`.
@@ -55,8 +55,9 @@ The middleware captures its settings when the pipeline is built. Missing TOML fi
 ## Known limitations
 
 - The whole body is compressed in memory, there is no streaming compression.
-- Compression runs on the request task. For large dynamic bodies use `level = "fastest"`
-  or disable brotli, because the default brotli level is slow.
+- Compression runs on the request task and delays other requests on the same thread. At the
+  default level, 64 KB of JSON take about 2 ms. Use `level = "fastest"` for large dynamic bodies.
+  At `best`, brotli takes about 0.1 s for 64 KB.
 - Responses over HTTPS are compressed too. ASP.NET Core requires opting in, because
   compressing a secret together with data the client controls can reveal the secret.
 - Unlike `tower-http` 0.7, a request that rejects every encoding gets the uncompressed
