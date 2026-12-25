@@ -1,4 +1,5 @@
 pub(crate) mod configuration;
+pub(crate) mod generic_service;
 pub(crate) mod keyed_service;
 pub(crate) mod normal;
 pub(crate) mod scope_validation;
