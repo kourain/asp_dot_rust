@@ -65,7 +65,7 @@ impl Server {
     }
 
     fn request(&self) -> Request<Empty<Bytes>> {
-        Request::get(format!("http://127.0.0.1:{}/", self.ports[0])).body(Empty::new()).unwrap()
+        Request::get(format!("http://127.0.0.1:{}/", self.ports[0])).header("host", "localhost").body(Empty::new()).unwrap()
     }
 }
 
@@ -254,7 +254,7 @@ async fn request_limit_is_shared_across_connections_and_released_after_the_body(
                 sleep(Duration::from_millis(10)).await;
             }
         };
-        let request = || Request::get(format!("http://127.0.0.1:{port}/")).body(Empty::<Bytes>::new()).unwrap();
+        let request = || Request::get(format!("http://127.0.0.1:{port}/")).header("host", "localhost").body(Empty::<Bytes>::new()).unwrap();
 
         let (mut h2, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(connect().await)).await.unwrap();
         let h2_driver = tokio::spawn(connection);
@@ -437,7 +437,7 @@ async fn an_http2_client_that_keeps_its_window_closed_loses_its_request_slot() {
     let (mut sender, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(connect(port).await)).await.unwrap();
     // The client keeps reading the socket and answers PINGs, but does not take the body.
     let driver = tokio::spawn(connection);
-    let request = Request::get(format!("http://127.0.0.1:{port}/")).body(Empty::<Bytes>::new()).unwrap();
+    let request = Request::get(format!("http://127.0.0.1:{port}/")).header("host", "localhost").body(Empty::<Bytes>::new()).unwrap();
     let stalled = sender.send_request(request).await.unwrap();
     assert_eq!(stalled.status(), 200);
     assert_eq!(&start_reading(port, "GET /").await.unwrap().1, b"HTTP/1.1 503");
@@ -451,7 +451,7 @@ async fn a_paused_http2_download_does_not_end_other_streams() {
     let (port, server) = start_download(64 * 1024 * 1024, |_| {}).await;
     let (mut sender, connection) = http2::handshake(TokioExecutor::new(), TokioIo::new(connect(port).await)).await.unwrap();
     let driver = tokio::spawn(connection);
-    let request = |path: &str| Request::get(format!("http://127.0.0.1:{port}{path}")).body(Empty::<Bytes>::new()).unwrap();
+    let request = |path: &str| Request::get(format!("http://127.0.0.1:{port}{path}")).header("host", "localhost").body(Empty::<Bytes>::new()).unwrap();
     let paused = sender.send_request(request("/")).await.unwrap();
     let other = sender.send_request(request("/wait")).await.unwrap();
     assert_eq!(other.into_body().collect().await.unwrap().to_bytes(), "done");

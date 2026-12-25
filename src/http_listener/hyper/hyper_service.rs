@@ -34,6 +34,30 @@ fn max_body_size_of(route: &ResolvedRoute, limits: &HyperConfig) -> usize {
     }
 }
 
+/// Tells if an HTTP/1.x request has exactly one valid `Host` header, as RFC 9112 requires. HTTP/1.0 can omit it.
+fn has_valid_host<B>(req: &http::Request<B>) -> bool {
+    if req.version() > http::Version::HTTP_11 {
+        return true;
+    }
+    let mut hosts = req.headers().get_all(http::header::HOST).iter();
+    match (hosts.next(), hosts.next()) {
+        (None, _) => req.version() < http::Version::HTTP_11,
+        // The value is empty when the target has no authority.
+        (Some(host), None) => host.is_empty() || is_host_and_port(host.as_bytes()),
+        (Some(_), Some(_)) => false,
+    }
+}
+
+fn is_host_and_port(value: &[u8]) -> bool {
+    let Ok(authority) = http::uri::Authority::try_from(value) else {
+        return false;
+    };
+    let (text, host) = (authority.as_str(), authority.host());
+    let is_port = |rest: &str| rest.is_empty() || rest.strip_prefix(':').is_some_and(|port| port.bytes().all(|digit| digit.is_ascii_digit()));
+    // `strip_prefix` fails when the authority has user information.
+    !host.is_empty() && text.strip_prefix(host).is_some_and(is_port)
+}
+
 /// The status to refuse the request with when it is over `max_request_headers_size` (431)
 /// or its declared `Content-Length` is over `max_body_size` (413).
 fn exceeds_limits<B>(req: &http::Request<B>, limits: &HyperConfig, max_body_size: usize) -> Option<http::StatusCode> {
@@ -109,7 +133,8 @@ where
                 return Ok::<_, std::io::Error>(request.wrap_response(response, None));
             }
             let max_body_size = max_body_size_of(&routing_info, &limits);
-            if let Some(status) = exceeds_limits(&req, &limits, max_body_size) {
+            let refused = if has_valid_host(&req) { exceeds_limits(&req, &limits, max_body_size) } else { Some(http::StatusCode::BAD_REQUEST) };
+            if let Some(status) = refused {
                 LOGGER::warn(format!("{} {} {} refused with {}", client_socket_addr, req.method(), req.uri(), status));
                 // the request body is not read, an HTTP/1.x connection can not be reused
                 let response = HttpResponse::status_only(status, req.version() <= http::Version::HTTP_11);

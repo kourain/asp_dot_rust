@@ -1,5 +1,9 @@
 use super::{body_of, header_of, ports::free_port, raw_request, start, status_of};
 use asp_dot_rust::configuration::RateLimitConfiguration;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
 
 const TEXT: Option<&str> = Some("text/plain; charset=utf-8");
 
@@ -28,4 +32,30 @@ async fn a_rate_limited_request_names_the_type_of_its_text() {
     let response = raw_request(port, "GET", "/listener", "").await;
     assert_eq!(status_of(&response), 429, "{response}");
     assert_eq!(header_of(&response, "content-type").as_deref(), TEXT, "{response}");
+}
+
+/// Sends a whole request and reads until the server closes the connection.
+async fn exchange(port: u16, request: &str) -> String {
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    socket.write_all(request.as_bytes()).await.unwrap();
+    let mut response = String::new();
+    socket.read_to_string(&mut response).await.unwrap();
+    response
+}
+
+#[tokio::test]
+async fn a_request_needs_exactly_one_valid_host() {
+    let port = free_port();
+    start(port, |_| {}, |_| {}).await;
+    for host in ["localhost", "LOCALHOST:8080", "my_service.internal", "127.0.0.1", "[::1]:80", "localhost:", ""] {
+        let response = exchange(port, &format!("GET /listener HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n")).await;
+        assert_eq!(status_of(&response), 200, "{host:?}: {response}");
+    }
+    for host in ["a b", "localhost/path", "user@localhost", "localhost:80a", ":80", "[::1", "a\r\nHost: a"] {
+        let response = exchange(port, &format!("GET /listener HTTP/1.1\r\nHost: {host}\r\n\r\n")).await;
+        assert_eq!(status_of(&response), 400, "{host:?}: {response}");
+        assert_eq!(header_of(&response, "connection").as_deref(), Some("close"), "{host:?}: {response}");
+    }
+    assert_eq!(status_of(&exchange(port, "GET /listener HTTP/1.1\r\n\r\n").await), 400);
+    assert_eq!(status_of(&exchange(port, "GET /listener HTTP/1.0\r\n\r\n").await), 200);
 }

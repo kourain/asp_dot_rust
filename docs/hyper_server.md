@@ -31,7 +31,7 @@ The connection idle timer runs independently of the HTTP/1 header timeout and HT
 
 A connection is busy while the application works on a request, including a stream that has nothing to send yet. A response that only waits for its client to read does not count. If the client takes no data for twice the idle timeout, 60 seconds by default, the server closes the connection, which counts as a [client disconnect](#client-disconnects). Each time the client takes more data, the timer restarts, so a slow download can finish. The operating system reports this in steps, on Windows of up to 256 KB, so with the default timeout a client has to read at least 5 KB per second. Other active streams keep an HTTP/2 connection open, even when one of its downloads is paused.
 
-Before the middleware pipeline runs, ASP.RS checks the request headers, counting the name length, value length and four bytes of overhead per field. An excess returns **431**. A declared `Content-Length` above the effective body limit returns **413**. The incoming body stream also enforces the limit while it is read. [Per-route body limits](./routing.md#request-body-limit-per-route)
+Before the middleware pipeline runs, ASP.RS checks the request. An HTTP/1.1 request without exactly one valid `Host` header returns **400**. The header limit counts the name length, value length and four bytes of overhead per field, and an excess returns **431**. A declared `Content-Length` above the effective body limit returns **413**. The incoming body stream also enforces the limit while it is read. [Per-route body limits](./routing.md#request-body-limit-per-route)
 
 ## Upload timeouts
 

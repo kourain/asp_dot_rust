@@ -113,7 +113,7 @@ mod actions {
             let driver = tokio::spawn(conn);
             for path in ["/limited", "/timed/inherited"] {
                 client.ready().await.unwrap();
-                let response = client.send_request(Request::get(path).body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
+                let response = client.send_request(Request::get(path).header("host", "localhost").body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
                 assert_eq!(response.status(), 408, "{path}");
                 assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "Request Timeout");
             }
@@ -133,7 +133,7 @@ mod actions {
             let (server, socket, _) = start_with_builder(builder, |_| {}).await;
             let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
             let driver = tokio::spawn(conn);
-            let response = client.send_request(Request::get("/timed/unlimited").body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
+            let response = client.send_request(Request::get("/timed/unlimited").header("host", "localhost").body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
             assert_eq!(response.status(), 200);
             assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "finished");
             driver.abort();
@@ -161,7 +161,7 @@ mod actions {
             let socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
             let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
             let driver = tokio::spawn(conn);
-            let response = client.send_request(Request::get("/slow").body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
+            let response = client.send_request(Request::get("/slow").header("host", "localhost").body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
             assert_eq!(response.status(), 408);
             assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "Request Timeout");
             driver.abort();
@@ -187,7 +187,7 @@ async fn zero_action_timeout_allows_an_async_handler_to_finish() {
         .await;
         let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
         let driver = tokio::spawn(conn);
-        let response = client.send_request(Request::get("/").body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
+        let response = client.send_request(Request::get("/").header("host", "localhost").body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
         assert_eq!(response.status(), 200);
         assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "finished");
         driver.abort();
@@ -220,7 +220,7 @@ async fn stream_can_finish_after_disconnect_but_connected_action_still_has_its_o
         .await;
         let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
         let driver = tokio::spawn(conn);
-        let stream = || Request::get("/stream").body(Empty::<Bytes>::new()).unwrap();
+        let stream = || Request::get("/stream").header("host", "localhost").body(Empty::<Bytes>::new()).unwrap();
         let mut body = client.send_request(stream()).await.unwrap().into_body();
         assert_eq!(body.frame().await.unwrap().unwrap().into_data().unwrap(), "a");
         let (token, finished) = rx.recv().await.unwrap();
@@ -277,7 +277,7 @@ async fn disconnect_before_headers_allows_async_cleanup_and_keeps_the_slot() {
         let socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
         let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
         let driver = tokio::spawn(conn);
-        assert_eq!(client.send_request(Request::get("/ready").body(Empty::<Bytes>::new()).unwrap()).await.unwrap().status(), 503);
+        assert_eq!(client.send_request(Request::get("/ready").header("host", "localhost").body(Empty::<Bytes>::new()).unwrap()).await.unwrap().status(), 503);
         resume.send(()).unwrap();
         assert_eq!(finished.await.unwrap(), std::io::ErrorKind::BrokenPipe);
         wait_for_slot(&mut client).await;
@@ -331,6 +331,7 @@ async fn check_header_disconnect(path: &'static str) {
         let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
         let driver = tokio::spawn(conn);
         let req = if path == "/head" { Request::head(path) } else { Request::get(path) };
+        let req = req.header("host", "localhost");
         let response = client.send_request(req.body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
         assert_eq!(response.status(), if path == "/not-modified" { 304 } else { 200 });
         let mut body = response.into_body();
@@ -387,7 +388,7 @@ async fn disconnect_after_last_write_allows_cleanup_and_releases_the_slot() {
             .await;
             let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
             let driver = tokio::spawn(conn);
-            let response = client.send_request(Request::get(path).body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
+            let response = client.send_request(Request::get(path).header("host", "localhost").body(Empty::<Bytes>::new()).unwrap()).await.unwrap();
             assert_eq!(response.status(), 200);
             assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), if path == "/empty" { "" } else { "ab" });
             let (token, finished) = rx.recv().await.unwrap();
@@ -395,7 +396,7 @@ async fn disconnect_after_last_write_allows_cleanup_and_releases_the_slot() {
             let socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
             let (mut other, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
             let other_driver = tokio::spawn(conn);
-            assert_eq!(other.send_request(Request::get("/ready").body(Empty::<Bytes>::new()).unwrap()).await.unwrap().status(), 503);
+            assert_eq!(other.send_request(Request::get("/ready").header("host", "localhost").body(Empty::<Bytes>::new()).unwrap()).await.unwrap().status(), 503);
             driver.abort();
             token.cancelled().await;
             finished.await.unwrap();
@@ -429,7 +430,7 @@ async fn http2_disconnect_after_complete_allows_cleanup() {
         .await;
         let (mut client, conn) = http2::handshake(TokioExecutor::new(), TokioIo::new(socket)).await.unwrap();
         let driver = tokio::spawn(conn);
-        let request = Request::get(format!("http://127.0.0.1:{port}/done")).body(Empty::<Bytes>::new()).unwrap();
+        let request = Request::get(format!("http://127.0.0.1:{port}/done")).header("host", "localhost").body(Empty::<Bytes>::new()).unwrap();
         let response = client.send_request(request).await.unwrap();
         assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "done");
         let (token, finished) = rx.recv().await.unwrap();
@@ -451,7 +452,7 @@ async fn http2_disconnect_after_complete_allows_cleanup() {
 async fn wait_for_slot(client: &mut http1::SendRequest<Empty<Bytes>>) {
     loop {
         client.ready().await.unwrap();
-        let status = client.send_request(Request::get("/ready").body(Empty::new()).unwrap()).await.unwrap().status();
+        let status = client.send_request(Request::get("/ready").header("host", "localhost").body(Empty::new()).unwrap()).await.unwrap().status();
         if status != 503 {
             assert_eq!(status, 200);
             return;
@@ -482,7 +483,7 @@ async fn replacing_request_aborted_does_not_abort_a_successful_response() {
         let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
         let driver = tokio::spawn(conn);
         for method in [http::Method::GET, http::Method::HEAD] {
-            let req = Request::builder().method(method).uri("/").body(Empty::<Bytes>::new()).unwrap();
+            let req = Request::builder().method(method).uri("/").header("host", "localhost").body(Empty::<Bytes>::new()).unwrap();
             let response = client.send_request(req).await.unwrap();
             assert_eq!(response.status(), 200);
             response.into_body().collect().await.unwrap();
@@ -515,7 +516,7 @@ async fn cancellation_interrupts_pending_requests_and_streams_independently() {
         .await;
         let (mut client, conn) = http2::handshake(TokioExecutor::new(), TokioIo::new(socket)).await.unwrap();
         let driver = tokio::spawn(conn);
-        let request = |path| Request::get(format!("http://127.0.0.1:{port}/{path}")).body(Empty::<Bytes>::new()).unwrap();
+        let request = |path| Request::get(format!("http://127.0.0.1:{port}/{path}")).header("host", "localhost").body(Empty::<Bytes>::new()).unwrap();
         let mut body = client.send_request(request("stream")).await.unwrap().into_body();
         assert_eq!(body.frame().await.unwrap().unwrap().into_data().unwrap(), "first");
         let (stream, stream_dropped) = rx.recv().await.unwrap();
@@ -568,7 +569,7 @@ async fn cancelling_and_returning_in_one_poll_skips_the_endpoint_and_buffered_re
         .await;
         let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
         let driver = tokio::spawn(conn);
-        assert!(client.send_request(Request::get("/").body(Empty::<Bytes>::new()).unwrap()).await.is_err());
+        assert!(client.send_request(Request::get("/").header("host", "localhost").body(Empty::<Bytes>::new()).unwrap()).await.is_err());
         assert!(rx.recv().await.unwrap());
         assert!(rx.try_recv().is_err());
         driver.abort();
@@ -630,7 +631,7 @@ async fn shutdown_drops_a_streaming_handler_without_another_write() {
         .await;
         let (mut client, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
         let driver = tokio::spawn(conn);
-        let mut body = client.send_request(Request::get("/").body(Empty::<Bytes>::new()).unwrap()).await.unwrap().into_body();
+        let mut body = client.send_request(Request::get("/").header("host", "localhost").body(Empty::<Bytes>::new()).unwrap()).await.unwrap().into_body();
         assert!(body.frame().await.unwrap().is_ok());
         let (token, dropped) = rx.recv().await.unwrap();
         server.abort();
