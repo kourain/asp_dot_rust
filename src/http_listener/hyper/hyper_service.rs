@@ -66,6 +66,7 @@ pub(crate) async fn hyper_service<S>(
     io: S,
     client_socket_addr: SocketAddr,
     local_listen_socket_addr: SocketAddr,
+    scheme: http::uri::Scheme,
     service_provider: Arc<ServiceProviderScope>,
     middleware_pipeline: MiddlewareNext,
     routing_service: Serv<RoutingService>,
@@ -92,6 +93,7 @@ where
         let limits = limits.clone();
         let routing_service = routing_service.clone();
         let connection_id = connection_id.clone();
+        let scheme = scheme.clone();
         let routing_info = routing_service.resolve(req.uri(), req.method());
         async move {
             if overloaded {
@@ -108,6 +110,7 @@ where
                 return Ok(request.wrap_response(response, None));
             }
             let mut custom_req = HttpRequest::from_http(req, routing_info, max_body_size, client_socket_addr, local_listen_socket_addr, connection_id);
+            custom_req.scheme = scheme;
             custom_req.body.set_read_timeout(Duration::from_secs(limits.request_body_read_timeout));
             custom_req.body.set_min_read_rate(limits.min_request_body_data_rate, Duration::from_secs(limits.min_request_body_data_rate_grace_period));
 

@@ -7,6 +7,7 @@
 - An application can create the response to invalid parameters itself, with all invalid fields at once, for example `{"code":"INVALID","errors":{"age":["is not plausible"]}}`. Register an `InvalidModelStateResponseFactory`, as in ASP.NET Core. Without one, the response is the text of the first error as before. It needs [asp_dot_rust_macros 0.4.0](asp_dot_rust_macros/changelog.md#040). [Your own error response](docs/model_binding.md#your-own-error-response)
 - `BindError` names the field of a JSON, XML or form body that does not fit its type, such as `address.zip` or `items[1].price`.
 - `Validate::validate` can report several errors with `ModelState`. [DTO validation](docs/model_binding.md#dto-validation)
+- `ctx.request.scheme` tells whether a request came over HTTP or HTTPS. Middleware behind a proxy can replace it. [Request scheme](docs/middleware.md#request-scheme)
 
 ### 0.3.5 Breaking Change
 

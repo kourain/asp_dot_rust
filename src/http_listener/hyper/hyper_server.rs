@@ -21,7 +21,7 @@ fn is_disconnect(kind: std::io::ErrorKind) -> bool {
 
 pub(crate) async fn serve_listeners<S, F>(
     listeners: Vec<TcpListener>,
-    scheme: &'static str,
+    scheme: http::uri::Scheme,
     app_service_provider: Arc<ServiceProviderScope>,
     middleware_pipeline: MiddlewareNext,
     limits: &ServerLimits,
@@ -44,6 +44,7 @@ where
     futures::future::try_join_all(listeners.into_iter().map(|listener| {
         let prepare_stream = &prepare_stream;
         let shutdown = &shutdown;
+        let scheme = &scheme;
         let app_service_provider = app_service_provider.clone();
         let middleware_pipeline = middleware_pipeline.clone();
         let routing_service = routing_service.clone();
@@ -76,6 +77,7 @@ where
                         let routing_service = routing_service.clone();
                         let request_slots = limits.request_slots.clone();
                         let shutdown = shutdown.clone();
+                        let scheme = scheme.clone();
                         let stream = prepare_stream(stream);
                         connections.spawn(async move {
                             let timeout = Duration::from_secs(hypercfg.max_http_requests_per_socket_idle_timeout);
@@ -97,7 +99,7 @@ where
                                 }
                             };
                             if let Err(e) =
-                                super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots, shutdown).await
+                                super::hyper_service::hyper_service(stream, client_addr, local_addr, scheme.clone(), app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots, shutdown).await
                             {
                                 // The client disconnected, broke the protocol or was too slow.
                                 LOGGER::debug(format!("{scheme} connection from {client_addr} failed: {e}"));
