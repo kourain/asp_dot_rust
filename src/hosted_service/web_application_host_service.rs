@@ -6,7 +6,7 @@ use crate::{
     application::ApplicationRuntime,
     configuration::{HyperConfig, WebHostConfig},
     dependency_injection::Serv,
-    hosted_service::BackGroundService,
+    hosted_service::{ApplicationLifetime, BackGroundService, CancellationToken},
     http_listener::{http::start_http_listener, hyper::ServerLimits},
     services::configuration::ConfigurationService,
 };
@@ -14,12 +14,13 @@ use crate::{
 pub(crate) struct WebApplicationHostService {
     runtime: Serv<ApplicationRuntime>,
     configuration: Serv<ConfigurationService>,
+    lifetime: Serv<ApplicationLifetime>,
 }
 
 #[asp_dot_rust_macros::inject]
 impl WebApplicationHostService {
-    fn new(runtime: Serv<ApplicationRuntime>, configuration: Serv<ConfigurationService>) -> Self {
-        Self { runtime, configuration }
+    fn new(runtime: Serv<ApplicationRuntime>, configuration: Serv<ConfigurationService>, lifetime: Serv<ApplicationLifetime>) -> Self {
+        Self { runtime, configuration, lifetime }
     }
 }
 
@@ -44,7 +45,9 @@ impl WebApplicationHostService {
 
 #[async_trait]
 impl BackGroundService for WebApplicationHostService {
-    async fn invoke_async(&mut self) {
+    /// The token is cancelled when this service returns. The listeners stop with `ApplicationLifetime::stopping`.
+    async fn invoke_with_token_async(&mut self, _: CancellationToken) {
+        let _stopped = self.lifetime.web_host_stopped.clone().drop_guard();
         if let Err(error) = self.serve().await {
             panic!("{}: {error}", type_name::<Self>());
         }

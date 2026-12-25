@@ -57,7 +57,7 @@ The listener applies separate rules for [client disconnects](#client-disconnects
 
 When the listener detects a disconnect, it signals [`ctx.request_aborted`](./middleware.md#request-cancellation) immediately. The handler and middleware can finish outstanding work for up to `disconnect_timeout` seconds. For example, a handler that has already run for 20 seconds still has 15 seconds by default. The listener drops unfinished work at the deadline and skips sending the response. Setting the limit to zero stops the pipeline on disconnect.
 
-An explicit `ctx.abort()` or listener shutdown stops the pipeline even during cleanup. An earlier action or middleware deadline still applies.
+An explicit `ctx.abort()` or the end of the [shutdown timeout](./dependency_injection.md#stopping-the-application) stops the pipeline even during cleanup. An earlier action or middleware deadline still applies.
 
 ## Action timeouts
 

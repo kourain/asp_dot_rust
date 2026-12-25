@@ -61,6 +61,13 @@ impl Application {
         drop(configuration);
         service_provider
     }
+    /// Runs the web host and the background services until the application stops: on Ctrl+C, SIGTERM, or
+    /// `ApplicationLifetime::stop`. It then accepts no new connections, finishes the running requests, tells the
+    /// background services to stop, and returns. `HostBuilder.shutdown_timeout` limits the whole shutdown, and a
+    /// second signal ends it at once.
+    ///
+    /// # Panics
+    /// When a port cannot be opened, or a background service panics.
     pub async fn run(self) {
         let Self {
             service_provider,

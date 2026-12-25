@@ -1,5 +1,6 @@
-use super::{ServerLimits, connection::ClientSocket};
+use super::{ServerLimits, connection::ClientSocket, shutdown::Shutdown};
 use crate::{
+    hosted_service::ApplicationLifetime,
     logging::LOGGER,
     middleware::MiddlewareNext,
     services::{configuration::ConfigurationService, routing::RoutingService, service_provider::ServiceProviderScope},
@@ -7,8 +8,8 @@ use crate::{
 use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
-use tokio::task::JoinSet;
-use tokio_util::sync::CancellationToken;
+use tokio::task::{JoinError, JoinSet};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 /// Pause after a failed accept, so an exhausted resource does not spin the loop.
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
@@ -33,8 +34,12 @@ where
     #[cfg(panic = "unwind")]
     super::super::handle_error::HandleError::install_request_panic_hook();
     // Streaming pipelines and upgraded sockets can outlive Hyper's connection future.
-    let shutdown = CancellationToken::new();
-    let _cancel_on_drop = shutdown.clone().drop_guard();
+    let shutdown = Shutdown {
+        stopping: app_service_provider.get_service::<ApplicationLifetime>().await.stopping(),
+        abort: CancellationToken::new(),
+        requests: TaskTracker::new(),
+    };
+    let _abort_on_drop = shutdown.abort.clone().drop_guard();
     futures::future::try_join_all(listeners.into_iter().map(|listener| {
         let prepare_stream = &prepare_stream;
         let shutdown = &shutdown;
@@ -45,13 +50,17 @@ where
         async move {
             // Dropping the listener future aborts its connections, so a stopped host closes them.
             let mut connections = JoinSet::new();
+            let report = |completed: Result<(), JoinError>| {
+                if let Err(error) = completed {
+                    LOGGER::error(format!("{scheme} connection task failed: {error}"));
+                }
+            };
             loop {
                 let accepted = tokio::select! {
+                    () = shutdown.stopping.cancelled() => break,
                     accepted = listener.accept() => accepted,
-                    completed = connections.join_next(), if !connections.is_empty() => {
-                        if let Some(Err(error)) = completed {
-                            LOGGER::error(format!("{scheme} connection task failed: {error}"));
-                        }
+                    Some(completed) = connections.join_next() => {
+                        report(completed);
                         continue;
                     }
                 };
@@ -74,10 +83,16 @@ where
                         let stream = prepare_stream(stream);
                         connections.spawn(async move {
                             let timeout = Duration::from_secs(hypercfg.max_http_requests_per_socket_idle_timeout);
-                            let prepared = if timeout.is_zero() {
-                                stream.await
-                            } else {
+                            let prepared = async {
+                                if timeout.is_zero() {
+                                    return stream.await;
+                                }
                                 tokio::time::timeout(timeout, stream).await.unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
+                            };
+                            let prepared = tokio::select! {
+                                biased;
+                                prepared = prepared => prepared,
+                                () = shutdown.stopping.cancelled() => return,
                             };
                             let stream = match prepared {
                                 Ok(stream) => stream,
@@ -108,10 +123,15 @@ where
                     }
                 }
             }
-            #[allow(unreachable_code)]
+            drop(listener);
+            while let Some(completed) = connections.join_next().await {
+                report(completed);
+            }
             Ok::<(), std::io::Error>(())
         }
     }))
     .await?;
+    shutdown.requests.close();
+    shutdown.requests.wait().await;
     Ok(())
 }

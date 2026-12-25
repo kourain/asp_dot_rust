@@ -145,8 +145,9 @@ tokio::spawn(async move {
 - The built-in access-log line does not include `request_id`/`connection_id`
   (see above) — only the error and panic lines do.
 - The console task writes in the background. The Tokio runtime writes the queued entries when it shuts
-  down, for example when `main` returns or panics. `std::process::exit`, a build with `panic = "abort"`
-  and Ctrl+C end the process without that step, so the last entries can be missing.
+  down, for example when `main` returns after a [shutdown](./dependency_injection.md#stopping-the-application) or panics.
+  `std::process::exit` and a panic in a build with `panic = "abort"` end the process without that step,
+  so the last entries can be missing.
 - `disable_default_logger()` updates the console flag immediately. The console task checks it after waking to receive a command. A write already in progress can finish.
 - No file rotation or file output built in — plug in your own sink (see
   above) if you need that.

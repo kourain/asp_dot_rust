@@ -15,11 +15,10 @@ use hyper_util::server::conn::auto as auto_conn;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Semaphore;
-use tokio_util::sync::CancellationToken;
 use ulid::Ulid;
 
 use super::super::handle_error::HandleError;
-use super::{activity::Activity, http_context_wrapper::RequestGuard};
+use super::{activity::Activity, http_context_wrapper::RequestGuard, shutdown::Shutdown};
 
 /// Size of the headers: name + value + 4 bytes (`: ` and CRLF) for each of them.
 fn headers_size(headers: &http::HeaderMap) -> usize {
@@ -95,7 +94,7 @@ pub(crate) async fn hyper_service<S>(
     routing_service: Serv<RoutingService>,
     hypercfg: CfgRequire<HyperConfig>,
     request_slots: Arc<Semaphore>,
-    shutdown: CancellationToken,
+    shutdown: Shutdown,
     activity: Arc<Activity>,
 ) -> std::io::Result<()>
 where
@@ -108,6 +107,7 @@ where
     // The TLS handshake has its own timeout.
     activity.record_progress();
     let requests = activity.clone();
+    let stopping = shutdown.stopping.clone();
     let hyper_service = service_fn(move |req: http::Request<hyper::body::Incoming>| {
         let request_slots = request_slots.clone();
         let shutdown = shutdown.clone();
@@ -123,8 +123,8 @@ where
             // Never queue: a request over the server limit is refused at once.
             let slot = request_slots.try_acquire_owned().ok();
             let overloaded = slot.is_none();
-            let abort = shutdown.child_token();
-            let request = RequestGuard::start(&requests, slot, &abort, Duration::from_secs(limits.disconnect_timeout));
+            let abort = shutdown.abort.child_token();
+            let request = RequestGuard::start(&requests, slot, &shutdown, &abort, Duration::from_secs(limits.disconnect_timeout));
             requests.set_has_upload(req.version() <= http::Version::HTTP_11 && !req.body().is_end_stream());
             let routing_info = routing_service.resolve(req.uri(), req.method());
             if overloaded {
@@ -191,21 +191,24 @@ where
     #[cfg(not(feature = "websocket"))]
     let connection = builder.serve_connection(io, hyper_service);
     let idle = Duration::from_secs(hypercfg.max_http_requests_per_socket_idle_timeout);
-    if idle.is_zero() {
-        return connection.await.map_err(std::io::Error::other);
-    }
+    let idle_for = async |duration: Duration| match duration.is_zero() {
+        true => std::future::pending().await,
+        false => activity.idle_for(duration).await,
+    };
     tokio::pin!(connection);
     tokio::select! {
         biased;
         result = &mut connection => return result.map_err(std::io::Error::other),
-        () = activity.idle_for(idle) => connection.as_mut().graceful_shutdown(),
+        () = stopping.cancelled() => {}
+        () = idle_for(idle) => {}
     }
+    connection.as_mut().graceful_shutdown();
     // Responses in flight can finish while their clients read them.
     let idle = idle.saturating_mul(2);
     tokio::select! {
         biased;
         result = connection => result.map_err(std::io::Error::other),
-        () = activity.idle_for(idle) => Err(std::io::Error::new(
+        () = idle_for(idle) => Err(std::io::Error::new(
             std::io::ErrorKind::TimedOut,
             format!("{client_socket_addr} read nothing for {} seconds, connection closed", idle.as_secs()),
         )),

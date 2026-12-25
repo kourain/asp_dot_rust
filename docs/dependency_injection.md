@@ -436,6 +436,15 @@ Calling `ServiceProviderScope::check_dependency_cycles()` explicitly checks the 
 
 Implement `BackGroundService` and register it with `builder.add_hosted_service::<T>()` before `build()`. The root provider supplies constructor dependencies. Create a child scope for each operation that needs scoped services.
 
+Implement one of its two methods:
+
+| Method | When the application stops |
+| --- | --- |
+| `invoke_async(&mut self)` | The service is dropped at its next `.await`. Use it for work that can end at any time. |
+| `invoke_with_token_async(&mut self, stopping: CancellationToken)` | The token is cancelled, and the service can finish its work and return. |
+
+A service that implements neither panics at startup.
+
 ```rust
 use asp_dot_rust::{
     ApplicationBuilder, hosted_service::BackGroundService,
@@ -457,7 +466,65 @@ fn register(builder: &mut ApplicationBuilder) {
 }
 ```
 
+A service that writes its data before it ends takes the token.
+
+```rust
+use asp_dot_rust::hosted_service::{BackGroundService, CancellationToken};
+
+#[async_trait::async_trait]
+impl BackGroundService for MailQueue {
+    async fn invoke_with_token_async(&mut self, stopping: CancellationToken) {
+        loop {
+            tokio::select! {
+                mail = self.receiver.recv() => self.send(mail).await,
+                () = stopping.cancelled() => break,
+            }
+        }
+        self.save_unsent_mail().await;
+    }
+}
+```
+
 The web host and configuration watcher run alongside user services. Their tasks can start in any order. A service that returns normally leaves the others running. With `panic = "unwind"`, a panic in a hosted task cancels the other services, closes the listeners and aborts their tracked connections before the application resumes the panic. [Request panics](./logging.md#built-in-request-logging) are handled separately.
+
+## Stopping the application
+
+Ctrl+C, SIGTERM on Unix, and Ctrl+Break, a closed console or a system shutdown on Windows stop the application in this order:
+
+1. `ApplicationLifetime::stopping()` is cancelled. The listeners close, and so do connections without a running request.
+2. Running requests finish, including event streams and WebSockets.
+3. The tokens of the background services are cancelled, and the services finish.
+4. `Application::run()` returns.
+
+All steps share `HostBuilder.shutdown_timeout`, 30 seconds by default. When it is over, or on a second signal, the server aborts the remaining requests, drops the remaining services and logs their names.
+
+After `run()` has started, Ctrl+C no longer ends the process by itself. Code after `run()` has to end on its own.
+
+```rust
+use asp_dot_rust::configuration::HostBuilder;
+use std::time::Duration;
+
+builder.configuration.update::<HostBuilder>(|host| host.shutdown_timeout = Duration::from_secs(10));
+```
+
+`build()` registers `ApplicationLifetime` as a singleton. Its `stop()` method stops the application from code. A request that would not end by itself has to watch `stopping()`, otherwise it holds up the shutdown until the timeout.
+
+```rust
+use asp_dot_rust::hosted_service::ApplicationLifetime;
+
+app.map("/ticks", async |ctx| {
+    let stopping = ctx.service_provider.get_service::<ApplicationLifetime>().await.stopping();
+    while !stopping.is_cancelled() {
+        if ctx.response.write_async("tick\n").await.is_err() {
+            break;
+        }
+        tokio::select! {
+            () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
+            () = stopping.cancelled() => {}
+        }
+    }
+});
+```
 
 ## Known limitations
 
