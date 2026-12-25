@@ -201,7 +201,15 @@ app.use_authorize_bearer();
 app.map_get("/health", health).with_metadata("anonymous", true);
 ```
 
-On a controller, put `#[attr(anonymous = true)]` on an action, or on the `impl` for all its actions. `#[attr(anonymous = false)]` makes a single action private again.
+On a controller, put `#[allow_anonymous]` on an action, or on the `impl` for all its actions:
+
+```rust
+#[post("/login")]
+#[allow_anonymous]
+async fn login(&self, login: Body<Login>) -> impl ActionResult { /* ... */ }
+```
+
+It is short for `#[attr(anonymous = true)]`. When it is on the `impl`, `#[attr(anonymous = false)]` makes a single action private again.
 
 - Valid credentials still store the `AuthUser`. Without them, the endpoint runs and there is no user in the request context.
 - The metadata counts only for the path and the HTTP method of the endpoint. A request that matches no endpoint needs credentials.

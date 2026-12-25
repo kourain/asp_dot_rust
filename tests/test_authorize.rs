@@ -4,10 +4,10 @@ mod ports;
 use asp_dot_rust::{
     ApplicationBuilder, api_controller,
     configuration::JwtAuthConfiguration,
-    controller::{ActionResult, attr, get, results},
+    controller::{ActionResult, allow_anonymous, attr, get, results},
     http_context::{HttpContext, USER_CONTEXT_KEY},
     logging::LOGGER,
-    macros::{controller_inject, controller_route},
+    macros::{controller, controller_inject, controller_route},
     middleware::AuthUser,
     third_party::http::StatusCode,
 };
@@ -35,16 +35,22 @@ impl AuthController {
     }
 
     #[get("/public")]
-    #[attr(anonymous = true)]
+    #[allow_anonymous]
     pub async fn public(&mut self) -> impl ActionResult {
+        results::ok(user_of(&self.http_context))
+    }
+
+    // the long form of #[allow_anonymous]
+    #[get("/public/attr")]
+    #[attr(anonymous = true)]
+    pub async fn public_attr(&mut self) -> impl ActionResult {
         results::ok(user_of(&self.http_context))
     }
 }
 
 api_controller!(pub PublicController {});
-#[controller_route("open")]
-#[attr(anonymous = true)]
-#[controller_inject]
+#[controller("open")]
+#[allow_anonymous]
 impl PublicController {
     fn new(http_context: HttpContext) -> Self {
         Self { http_context }
@@ -237,7 +243,7 @@ async fn anonymous_endpoints_answer_without_valid_credentials() {
         tokio::spawn(app.run());
         wait_ready(port);
 
-        for path in ["/health", "/any", "/public", "/open/whoami"] {
+        for path in ["/health", "/any", "/public", "/public/attr", "/open/whoami"] {
             for authorization in [None, Some("Basic !!!"), Some("Bearer not-a-jwt"), Some("Digest x")] {
                 let answer = http_get_with_challenge(port, path, authorization);
                 assert_eq!(answer, (200, None, "none".to_string()), "{path} {authorization:?}");

@@ -5,5 +5,5 @@ pub const MAX_BODY_SIZE_ATTRIBUTE: &str = "max_body_size";
 pub const ACTION_TIMEOUT_ATTRIBUTE: &str = "action_timeout";
 
 /// Key of the attribute that lets requests without valid credentials pass `use_authorize_basic` and `use_authorize_bearer`
-/// to reach a route. Its value is a `bool`.
+/// to reach a route (`#[allow_anonymous]` sets it). Its value is a `bool`.
 pub const ANONYMOUS_ATTRIBUTE: &str = "anonymous";

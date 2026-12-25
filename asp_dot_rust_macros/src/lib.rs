@@ -85,7 +85,7 @@ pub fn route(_args: TokenStream, item: TokenStream) -> TokenStream {
 /// The controller default uses `i32` because the literal `100` has no suffix.
 #[proc_macro_attribute]
 pub fn attr(_args: TokenStream, item: TokenStream) -> TokenStream {
-    controller::attribute::attr(&_args, item, "attr")
+    controller::attribute::attr(&_args, item, "attr(...)")
 }
 
 for_each_attr_alias!(define_attr_alias_macros);

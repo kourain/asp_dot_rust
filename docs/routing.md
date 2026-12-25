@@ -307,9 +307,9 @@ impl FilesController {
 - `#[attr]` on the impl has to be below `#[controller_route]`; above it, it is a compile error.
 - Use `request.get_endpoint()` or `http_context.get_endpoint()` to access the matched route. Both return `None` for an unmatched request. Read a value with `endpoint.metadata.get::<u8>("rate_limit")`.
 - `get::<T>` returns `None` when the key is missing or the value was stored as another type: a number is never converted (`5` is not found as a `u8`).
-- `#[max_body_size(..)]` is a built-in attribute macro: `#[name(value)]` is `#[attr(name = value)]` with the value typed as the macro declares, and it needs no import of `attr`. They are all declared in `for_each_attr_alias!` in `asp_dot_rust_macros/src/controller/extra_attribute.rs`: a new one is one more entry there (`name: type`, with its doc comment) and nothing else. If you want it in `asp_dot_rust::controller`, add its name to the `pub use` of `src/controller/mod.rs`.
+- `#[max_body_size(..)]` is a built-in attribute macro: `#[name(value)]` is `#[attr(name = value)]` with the value typed as the macro declares, and it needs no import of `attr`. They are all declared in `for_each_attr_alias!` in `asp_dot_rust_macros/src/controller/extra_attribute.rs`: a new one is one more entry there (`name: type`, or `name => key = value` for one without a value, with its doc comment) and nothing else. If you want it in `asp_dot_rust::controller`, add its name to the `pub use` of `src/controller/mod.rs`.
 - The key `max_body_size` is the request body limit of the route, see below.
-- The key `anonymous` lets requests without credentials reach the route. [Public endpoints](./middleware.md#public-endpoints)
+- `#[allow_anonymous]` is `#[attr(anonymous = true)]` and lets requests without credentials reach the route. [Public endpoints](./middleware.md#public-endpoints)
 
 ## Action timeout per route
 

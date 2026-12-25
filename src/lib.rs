@@ -27,7 +27,7 @@ pub mod prelude {
         action_timeout, bind, controller_inject, controller_route, delete, get, head, options, patch, post, put, query, results, results::RouteResult, validate,
     };
     #[cfg(feature = "controller")]
-    pub use crate::controller::{InvalidModelStateResponseFactory, ModelState};
+    pub use crate::controller::{InvalidModelStateResponseFactory, ModelState, allow_anonymous};
     #[allow(deprecated)]
     pub use crate::dependency_injection::Cfg;
     pub use crate::dependency_injection::{CfgOption, CfgReload, CfgRequire, Serv, Servs};

@@ -1,11 +1,11 @@
-//! Built-in typed aliases for `#[attr(name = value)]`.
+//! Built-in aliases for `#[attr(key = value)]`.
 
-use super::attribute::AttrAlias;
+use super::attribute::{AliasValue, AttrAlias};
 
 /// Defines the built-in attribute macros of `controller::extra_attribute`, where the list is. They are defined here because a
 /// `#[proc_macro_attribute]` has to be at the root of the crate.
 macro_rules! define_attr_alias_macros {
-    ($( $(#[$meta:meta])* $name:ident : $ty:ty ),* $(,)?) => {
+    ($( $(#[$meta:meta])* $name:ident $(: $ty:ty)? $(=> $key:ident = $value:literal)? ),* $(,)?) => {
         $(
             $(#[$meta])*
             #[proc_macro_attribute]
@@ -17,14 +17,19 @@ macro_rules! define_attr_alias_macros {
 }
 
 macro_rules! define_attr_alias_table {
-    ($( $(#[$meta:meta])* $name:ident : $ty:ty ),* $(,)?) => {
+    ($( $(#[$meta:meta])* $name:ident $(: $ty:ty)? $(=> $key:ident = $value:literal)? ),* $(,)?) => {
         pub(crate) const ATTR_ALIASES: &[AttrAlias] = &[
-            $( AttrAlias { name: stringify!($name), ty: stringify!($ty) } ),*
+            $(
+                $( AttrAlias { name: stringify!($name), key: stringify!($name), value: AliasValue::Argument(stringify!($ty)) } )?
+                $( AttrAlias { name: stringify!($name), key: stringify!($key), value: AliasValue::Fixed(stringify!($value)) } )?
+            ),*
         ];
     };
 }
 for_each_attr_alias!(define_attr_alias_table);
 
+/// `name: type` declares `#[name(value)]` for `#[attr(name = value)]`.
+/// `name => key = value` declares `#[name]` for `#[attr(key = value)]`.
 macro_rules! for_each_attr_alias {
     ($callback:ident) => {
         $callback! {
@@ -41,6 +46,14 @@ macro_rules! for_each_attr_alias {
             /// An action can override that default or `HyperConfig::action_timeout`.
             /// Use `#[action_timeout(0)]` to disable the action deadline.
             action_timeout: u64,
+
+            /// Lets requests without valid credentials pass `use_authorize_basic()` and `use_authorize_bearer()`.
+            /// It is short for `#[attr(anonymous = true)]`.
+            ///
+            /// Place `#[allow_anonymous]` on an action such as a login, or below `#[controller_route]` to open every
+            /// action of the controller. `#[attr(anonymous = false)]` makes a single action private again.
+            /// A mapped endpoint uses `app.map_get(..).with_metadata("anonymous", true)` instead.
+            allow_anonymous => anonymous = true,
         }
     };
 }
