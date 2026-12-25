@@ -43,8 +43,8 @@ impl RunningServices {
 
 impl Application {
     pub(crate) async fn run_hosted_services(hosted_services: ApplicationHostedService, service_provider: &ServiceProviderScope) {
-        let lifetime = service_provider.get_service::<ApplicationLifetime>().await;
-        let configuration = service_provider.get_service::<ConfigurationService>().await;
+        let lifetime = service_provider.get_required_service::<ApplicationLifetime>().await;
+        let configuration = service_provider.get_required_service::<ConfigurationService>().await;
         let shutdown_timeout = configuration.get::<HostBuilder>().capture().unwrap().shutdown_timeout;
         let services = futures::future::join_all(hosted_services.into_iter().map(|(name, factory)| async move { (name, factory(service_provider).await) })).await;
 

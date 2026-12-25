@@ -155,21 +155,41 @@ impl ServiceProviderScope {
         !self.select_bindings(&TypeId::of::<T>(), Some(key)).is_empty()
     }
 
-    pub async fn get_service<T: ?Sized + Send + Sync + 'static>(&self) -> Serv<T> {
-        match self.registration_id(&TypeId::of::<T>()) {
-            Some(id) => Serv(self.registrations[id].resolve(self, id).await),
+    /// Returns the last registration of `T`, or `None` when it is not registered, like `GetService` in ASP.NET Core.
+    pub async fn get_service<T: ?Sized + Send + Sync + 'static>(&self) -> Option<Serv<T>> {
+        let id = self.registration_id(&TypeId::of::<T>())?;
+        Some(Serv(self.registrations[id].resolve(self, id).await))
+    }
+
+    /// Returns the last registration of `T`, like `GetRequiredService` in ASP.NET Core.
+    ///
+    /// # Panics
+    /// When `T` is not registered.
+    pub async fn get_required_service<T: ?Sized + Send + Sync + 'static>(&self) -> Serv<T> {
+        match self.get_service().await {
+            Some(service) => service,
             None => panic!("Service {} not found in scope, did you forget to register it?", type_name::<T>()),
         }
     }
 
-    pub async fn get_keyed_service<T: ?Sized + Send + Sync + 'static>(&self, key: &str) -> Serv<T> {
-        let id = self
-            .select_bindings(&TypeId::of::<T>(), Some(key))
-            .last()
-            .unwrap_or_else(|| panic!("Service {} with key {key:?} not found in scope, did you forget to register it?", type_name::<T>()));
-        Serv(self.registrations[*id].resolve(self, *id).await)
+    /// Returns the last registration of `T` under `key`, or `None` when there is none.
+    pub async fn get_keyed_service<T: ?Sized + Send + Sync + 'static>(&self, key: &str) -> Option<Serv<T>> {
+        let id = *self.select_bindings(&TypeId::of::<T>(), Some(key)).last()?;
+        Some(Serv(self.registrations[id].resolve(self, id).await))
     }
 
+    /// Returns the last registration of `T` under `key`.
+    ///
+    /// # Panics
+    /// When `T` is not registered under `key`.
+    pub async fn get_required_keyed_service<T: ?Sized + Send + Sync + 'static>(&self, key: &str) -> Serv<T> {
+        match self.get_keyed_service(key).await {
+            Some(service) => service,
+            None => panic!("Service {} with key {key:?} not found in scope, did you forget to register it?", type_name::<T>()),
+        }
+    }
+
+    /// Returns all registrations of the trait `T` in their order, empty when there is none.
     pub async fn get_services<T: ?Sized + Send + Sync + 'static>(&self) -> Servs<T> {
         self.resolve_all(None).await
     }

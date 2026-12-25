@@ -71,7 +71,7 @@ async fn a_generic_service_is_registered_once_per_type() {
     builder.service.add_singleton::<Repository<Order, 20>>();
     builder.service.add_singleton::<Reports>();
     let app = builder.build();
-    let reports = app.service_provider.get_service::<Reports>().await;
+    let reports = app.service_provider.get_required_service::<Reports>().await;
     assert_eq!(reports.users.query(), "select * from users limit 10");
     assert_eq!(reports.orders.query(), "select * from orders limit 20");
     assert!(std::sync::Arc::ptr_eq(&reports.users.database, &reports.orders.database));

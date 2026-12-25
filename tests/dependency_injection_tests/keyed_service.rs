@@ -27,8 +27,8 @@ async fn macro_forwarded_trait_type_keeps_its_key_and_arc_identity() {
     builder.service.add_keyed_singleton_as::<dyn Notifier, SmsNotifier>("sms", |service| service);
 
     builder.service.check_dependency_cycles();
-    let consumer = builder.service.get_service::<ForwardedConsumer>().await;
-    let direct = builder.service.get_keyed_service::<dyn Notifier>("sms").await;
+    let consumer = builder.service.get_required_service::<ForwardedConsumer>().await;
+    let direct = builder.service.get_required_keyed_service::<dyn Notifier>("sms").await;
     let owned: Arc<dyn Notifier> = consumer.notifier.clone().unwrap();
     assert!(Arc::ptr_eq(&owned, &direct));
 }
@@ -72,8 +72,8 @@ async fn new_bindings_in_a_child_scope_do_not_change_its_parent_or_sibling() {
     child.add_keyed_singleton_as::<dyn Notifier, SmsNotifier>("send", |service| service);
     child.add_singleton_as::<dyn Notifier, PushNotifier>(|service| service);
 
-    assert_eq!(child.get_keyed_service::<dyn Notifier>("send").await.channel(), "sms");
-    assert_eq!(child.get_service::<dyn Notifier>().await.channel(), "push");
+    assert_eq!(child.get_required_keyed_service::<dyn Notifier>("send").await.channel(), "sms");
+    assert_eq!(child.get_required_service::<dyn Notifier>().await.channel(), "push");
     let inherited = child.get_keyed_services::<dyn Notifier>("send").await;
     assert_eq!(channels(&inherited), ["email", "sms"]);
     for scope in [&*root, &sibling] {
@@ -91,7 +91,7 @@ async fn single_resolution_returns_the_last_binding() {
     builder.service.add_singleton_as::<dyn Notifier, SmsNotifier>(|service| service);
     builder.service.add_singleton_as::<dyn Notifier, PushNotifier>(|service| service);
 
-    assert_eq!(builder.service.get_service::<dyn Notifier>().await.channel(), "push");
+    assert_eq!(builder.service.get_required_service::<dyn Notifier>().await.channel(), "push");
 }
 
 #[tokio::test]
@@ -118,8 +118,8 @@ async fn keyed_resolution_returns_the_binding_of_that_key() {
     builder.service.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("email", |service| service);
     builder.service.add_keyed_singleton_as::<dyn Notifier, SmsNotifier>("sms", |service| service);
 
-    assert_eq!(builder.service.get_keyed_service::<dyn Notifier>("email").await.channel(), "email");
-    assert_eq!(builder.service.get_keyed_service::<dyn Notifier>("sms").await.channel(), "sms");
+    assert_eq!(builder.service.get_required_keyed_service::<dyn Notifier>("email").await.channel(), "email");
+    assert_eq!(builder.service.get_required_keyed_service::<dyn Notifier>("sms").await.channel(), "sms");
     assert!(builder.service.contains_keyed_trait::<dyn Notifier>("sms"));
     assert!(!builder.service.contains_keyed_trait::<dyn Notifier>("push"));
 }
@@ -134,7 +134,7 @@ async fn keyed_all_resolution_returns_only_bindings_of_that_key() {
     let group = builder.service.get_keyed_services::<dyn Notifier>("group").await;
     assert_eq!(channels(&group), vec!["email", "sms"]);
     // last binding of the key wins for a single resolution
-    assert_eq!(builder.service.get_keyed_service::<dyn Notifier>("group").await.channel(), "sms");
+    assert_eq!(builder.service.get_required_keyed_service::<dyn Notifier>("group").await.channel(), "sms");
 }
 
 #[tokio::test]
@@ -143,7 +143,7 @@ async fn keyed_and_non_keyed_bindings_are_separate() {
     builder.service.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("email", |service| service);
     builder.service.add_singleton_as::<dyn Notifier, PushNotifier>(|service| service);
 
-    assert_eq!(builder.service.get_service::<dyn Notifier>().await.channel(), "push");
+    assert_eq!(builder.service.get_required_service::<dyn Notifier>().await.channel(), "push");
     assert_eq!(channels(&builder.service.get_services::<dyn Notifier>().await), vec!["push"]);
     assert_eq!(channels(&builder.service.get_keyed_services::<dyn Notifier>("email").await), vec!["email"]);
     assert!(builder.service.contains_trait::<dyn Notifier>());
@@ -154,7 +154,7 @@ async fn keyed_and_non_keyed_bindings_are_separate() {
 async fn non_keyed_resolution_panics_when_only_keyed_bindings_exist() {
     let mut builder = ApplicationBuilder::new("TestOnlyKeyed");
     builder.service.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("email", |service| service);
-    let _ = builder.service.get_service::<dyn Notifier>().await;
+    let _ = builder.service.get_required_service::<dyn Notifier>().await;
 }
 
 #[tokio::test]
@@ -162,7 +162,7 @@ async fn non_keyed_resolution_panics_when_only_keyed_bindings_exist() {
 async fn keyed_resolution_panics_when_the_key_is_unknown() {
     let mut builder = ApplicationBuilder::new("TestMissingKey");
     builder.service.add_keyed_singleton_as::<dyn Notifier, EmailNotifier>("email", |service| service);
-    let _ = builder.service.get_keyed_service::<dyn Notifier>("missing").await;
+    let _ = builder.service.get_required_keyed_service::<dyn Notifier>("missing").await;
 }
 
 #[tokio::test]
@@ -172,7 +172,7 @@ async fn singleton_instances_are_shared_between_all_and_single_resolution() {
     builder.service.add_singleton_as::<dyn Notifier, SmsNotifier>(|service| service);
 
     let all = builder.service.get_services::<dyn Notifier>().await;
-    let last = builder.service.get_service::<dyn Notifier>().await;
+    let last = builder.service.get_required_service::<dyn Notifier>().await;
     assert!(Arc::ptr_eq(&*all[1], &*last), "Singleton must be the same instance however it is resolved");
 }
 
@@ -184,7 +184,7 @@ async fn derive_injects_keyed_default_and_all() {
     builder.service.add_singleton_as::<dyn Notifier, PushNotifier>(|service| service);
     builder.service.add_singleton::<NotifierConsumer>();
 
-    let consumer = builder.service.get_service::<NotifierConsumer>().await;
+    let consumer = builder.service.get_required_service::<NotifierConsumer>().await;
     assert_eq!(consumer.sms.channel(), "sms");
     assert_eq!(consumer.default.channel(), "push");
     assert_eq!(channels(&consumer.all), vec!["email", "push"]);
@@ -199,7 +199,7 @@ async fn inject_attribute_injects_keyed_parameters() {
     builder.service.add_keyed_singleton_as::<dyn Notifier, PushNotifier>("all", |service| service);
     builder.service.add_singleton::<InjectNotifierConsumer>();
 
-    let consumer = builder.service.get_service::<InjectNotifierConsumer>().await;
+    let consumer = builder.service.get_required_service::<InjectNotifierConsumer>().await;
     assert_eq!(consumer.email.channel(), "email");
     assert_eq!(channels(&consumer.all_keyed), vec!["sms", "push"]);
 }
@@ -212,7 +212,7 @@ async fn decorator_depending_on_the_same_trait_is_valid_when_it_is_not_the_last_
     builder.service.add_singleton_as::<dyn Logger, ConsoleLogger>(|service| service);
 
     // Serv<dyn Logger> resolves to the last binding (ConsoleLogger), so there is no cycle
-    assert_eq!(builder.service.get_service::<DecoratedLogger>().await.log(), "decorated(console)");
+    assert_eq!(builder.service.get_required_service::<DecoratedLogger>().await.log(), "decorated(console)");
     builder.service.check_dependency_cycles();
 }
 
@@ -284,7 +284,7 @@ async fn servs_without_bindings_is_valid() {
     let mut builder = ApplicationBuilder::new("TestServsEmpty");
     builder.service.add_singleton::<AllCycleOwner>();
 
-    let owner = builder.service.get_service::<AllCycleOwner>().await;
+    let owner = builder.service.get_required_service::<AllCycleOwner>().await;
     assert!(owner.all.is_empty());
     builder.service.check_dependency_cycles();
 }
@@ -296,12 +296,31 @@ async fn keys_can_register_the_same_implementation_with_different_lifetimes() {
     root.add_keyed_singleton_as::<dyn Identified, CounterService>("global", |service| service);
     root.add_keyed_scoped_as::<dyn Identified, CounterService>("local", |service| service);
     let child = root.create_scope();
-    let global = root.get_keyed_service::<dyn Identified>("global").await.identity();
+    let global = root.get_required_keyed_service::<dyn Identified>("global").await.identity();
     let first_scope = root.create_scope();
-    let local = first_scope.get_keyed_service::<dyn Identified>("local").await.identity();
+    let local = first_scope.get_required_keyed_service::<dyn Identified>("local").await.identity();
     assert_ne!(global, local);
-    assert_eq!(global, child.get_keyed_service::<dyn Identified>("global").await.identity());
-    assert_eq!(local, first_scope.get_keyed_service::<dyn Identified>("local").await.identity());
-    assert_ne!(local, child.get_keyed_service::<dyn Identified>("local").await.identity());
+    assert_eq!(global, child.get_required_keyed_service::<dyn Identified>("global").await.identity());
+    assert_eq!(local, first_scope.get_required_keyed_service::<dyn Identified>("local").await.identity());
+    assert_ne!(local, child.get_required_keyed_service::<dyn Identified>("local").await.identity());
     assert!(!root.contains_service::<CounterService>());
+}
+
+#[tokio::test]
+async fn an_optional_lookup_returns_none_for_a_missing_service() {
+    let mut builder = ApplicationBuilder::new("OptionalLookup");
+    builder.service.add_singleton::<CounterService>();
+    builder.service.add_keyed_singleton_as::<dyn Notifier, SmsNotifier>("sms", |service| service);
+    let services = &builder.service;
+
+    let optional = services.get_service::<CounterService>().await.expect("the service is registered");
+    let required = services.get_required_service::<CounterService>().await;
+    assert!(Arc::ptr_eq(&optional, &required));
+    assert!(services.get_keyed_service::<dyn Notifier>("sms").await.is_some());
+
+    assert!(services.get_service::<SmsNotifier>().await.is_none());
+    // A keyed registration is found only by its key.
+    assert!(services.get_service::<dyn Notifier>().await.is_none());
+    assert!(services.get_keyed_service::<dyn Notifier>("mail").await.is_none());
+    assert_eq!(services.get_services::<dyn Notifier>().await.len(), 0);
 }

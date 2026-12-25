@@ -10,8 +10,8 @@ async fn singleton_resolved_by_trait_is_independent_of_the_concrete_one() {
     builder.service.add_singleton::<CounterService>();
     builder.service.add_singleton_as::<dyn Identified, CounterService>(|service| service);
 
-    let by_trait = builder.service.get_service::<dyn Identified>().await;
-    let concrete = builder.service.get_service::<CounterService>().await;
+    let by_trait = builder.service.get_required_service::<dyn Identified>().await;
+    let concrete = builder.service.get_required_service::<CounterService>().await;
 
     assert_ne!(by_trait.identity(), concrete.id);
 }
@@ -22,7 +22,7 @@ async fn serv_dyn_trait_field_is_injected_through_the_binding() {
     builder.service.add_singleton_as::<dyn Greeter, EnglishGreeter>(|service| service);
     builder.service.add_singleton::<GreeterConsumer>();
 
-    let consumer = builder.service.get_service::<GreeterConsumer>().await;
+    let consumer = builder.service.get_required_service::<GreeterConsumer>().await;
     assert_eq!(consumer.greeter.greet(), "hello");
     // must not panic: GreeterConsumer -> dyn Greeter -> EnglishGreeter has no cycle
     builder.service.check_dependency_cycles();
@@ -33,8 +33,8 @@ async fn transient_bound_to_trait_creates_a_new_instance_on_every_call() {
     let mut builder = ApplicationBuilder::new("TestTraitTransient");
     builder.service.add_transient_as::<dyn Identified, CounterService>(|service| service);
 
-    let first = builder.service.get_service::<dyn Identified>().await;
-    let second = builder.service.get_service::<dyn Identified>().await;
+    let first = builder.service.get_required_service::<dyn Identified>().await;
+    let second = builder.service.get_required_service::<dyn Identified>().await;
 
     assert_ne!(first.identity(), second.identity(), "Transient must construct a fresh instance every time");
 }
@@ -45,12 +45,12 @@ async fn scope_bound_to_trait_is_shared_inside_one_scope_only() {
     builder.service.add_scoped_as::<dyn Identified, CounterService>(|service| service);
 
     let first_scope = builder.service.create_scope();
-    let root_first = first_scope.get_service::<dyn Identified>().await;
-    let root_second = first_scope.get_service::<dyn Identified>().await;
+    let root_first = first_scope.get_required_service::<dyn Identified>().await;
+    let root_second = first_scope.get_required_service::<dyn Identified>().await;
     assert!(Arc::ptr_eq(&*root_first, &*root_second), "Scope must share the instance within the same scope");
 
     let child_scope = builder.service.create_scope();
-    let child = child_scope.get_service::<dyn Identified>().await;
+    let child = child_scope.get_required_service::<dyn Identified>().await;
     assert_ne!(root_first.identity(), child.identity(), "A new scope must not reuse the instance of another scope");
 }
 
@@ -67,7 +67,7 @@ async fn contains_trait_reflects_binding_state() {
 #[should_panic(expected = "not found in scope")]
 async fn get_service_panics_when_the_trait_was_never_bound() {
     let builder = ApplicationBuilder::new("TestUnboundTrait");
-    let _ = builder.service.get_service::<dyn Greeter>().await;
+    let _ = builder.service.get_required_service::<dyn Greeter>().await;
 }
 
 #[tokio::test]
@@ -106,7 +106,7 @@ async fn dyn_trait_with_extra_auto_traits_is_a_different_type_and_is_not_bound()
     builder.service.add_singleton_as::<dyn Greeter, EnglishGreeter>(|service| service);
 
     // `dyn Greeter + Send + Sync` has a different TypeId from `dyn Greeter`
-    let _ = builder.service.get_service::<dyn Greeter + Send + Sync>().await;
+    let _ = builder.service.get_required_service::<dyn Greeter + Send + Sync>().await;
 }
 
 #[tokio::test]
@@ -123,10 +123,10 @@ async fn single_resolution_prefers_trait_map_and_collection_excludes_concrete_re
     let mut builder = ApplicationBuilder::new("LookupOrder");
     let scope = &mut builder.service;
     scope.add_singleton::<CounterService>();
-    let concrete = scope.get_service::<CounterService>().await;
+    let concrete = scope.get_required_service::<CounterService>().await;
     assert!(scope.get_services::<CounterService>().await.is_empty());
     scope.add_singleton_as::<CounterService, CounterService>(|service| service);
-    let preferred = scope.get_service::<CounterService>().await;
+    let preferred = scope.get_required_service::<CounterService>().await;
     let all = scope.get_services::<CounterService>().await;
     assert_ne!(concrete.id, preferred.id);
     assert_eq!(all.len(), 1);
@@ -149,8 +149,8 @@ async fn transient_can_resolve_a_scoped_dependency_in_a_child_scope() {
     builder.service.add_scoped::<CounterService>();
     builder.service.check_dependency_cycles();
     let child = builder.service.create_scope();
-    let wrapper = child.get_service::<WrapperService>().await;
-    assert!(Arc::ptr_eq(&wrapper.inner, &*child.get_service::<CounterService>().await));
+    let wrapper = child.get_required_service::<WrapperService>().await;
+    assert!(Arc::ptr_eq(&wrapper.inner, &*child.get_required_service::<CounterService>().await));
 }
 
 #[tokio::test]
@@ -161,7 +161,7 @@ async fn transient_cannot_resolve_a_scoped_dependency_from_root() {
     builder.service.add_transient::<WrapperService>();
     builder.service.add_scoped::<CounterService>();
     builder.service.check_dependency_cycles();
-    builder.service.get_service::<WrapperService>().await;
+    builder.service.get_required_service::<WrapperService>().await;
 }
 
 #[test]

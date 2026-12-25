@@ -10,6 +10,13 @@
 - `ctx.request.scheme` tells whether a request came over HTTP or HTTPS. Middleware behind a proxy can replace it. [Request scheme](docs/middleware.md#request-scheme)
 - `use_static_files()` sends `ETag` and `Last-Modified`, and answers 304 when the client has the current file. It also supports `If-Match`, `If-Unmodified-Since` and `If-Range`. [Static file caching](docs/middleware.md#static-file-caching)
 
+### 0.4.0 Breaking Change
+
+| Old | New | Note |
+| --- | --- | --- |
+| `get_service::<T>()` returned `Serv<T>` and panicked when `T` was not registered | It returns `Option<Serv<T>>` | Rename the call to `get_required_service::<T>()` to keep the old behavior. The names now match ASP.NET Core. [Looking up a service](docs/dependency_injection.md#looking-up-a-service) |
+| `get_keyed_service::<T>(key)` returned `Serv<T>` | It returns `Option<Serv<T>>` | Rename the call to `get_required_keyed_service::<T>(key)`. |
+
 ### 0.4.0 Change
 
 | Old | New | Note |

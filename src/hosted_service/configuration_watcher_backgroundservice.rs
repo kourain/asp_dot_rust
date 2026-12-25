@@ -29,7 +29,7 @@ impl DependencyInjectableService for ConfigurationWatcherBackgroundService {
     }
     async fn inject(service_scope: &ServiceProviderScope) -> Self {
         Self {
-            configuration: service_scope.get_service::<ConfigurationService>().await,
+            configuration: service_scope.get_required_service::<ConfigurationService>().await,
         }
     }
 }

@@ -52,7 +52,7 @@ impl Application {
         mut routing_builder: RoutingServiceBuilder,
         middleware_builder: &ApplicationMiddlewaresBuilder,
     ) -> ServiceProviderScope {
-        let configuration = service_provider.get_service::<ConfigurationService>().await;
+        let configuration = service_provider.get_required_service::<ConfigurationService>().await;
         let controllers = std::mem::take(&mut routing_builder.dependencies);
         let (routing_sv, open_api_sv) = routing_builder.build();
         service_provider.store_instance(Arc::new(routing_sv));

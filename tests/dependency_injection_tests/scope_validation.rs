@@ -73,9 +73,9 @@ async fn host_builder_updates_compose_and_defer_build_validation() {
     builder.configuration.update::<HostBuilder>(|host| host.service_provider.validate_on_build = false);
     let app = builder.build();
     assert!(!app.service_provider.scope_validation_enabled());
-    let host = app.service_provider.get_service::<asp_dot_rust::services::configuration::ConfigurationService>().await.get::<HostBuilder>().capture().unwrap();
+    let host = app.service_provider.get_required_service::<asp_dot_rust::services::configuration::ConfigurationService>().await.get::<HostBuilder>().capture().unwrap();
     assert!(!host.service_provider.validate_scopes && !host.service_provider.validate_on_build);
-    app.service_provider.get_service::<CounterService>().await;
+    app.service_provider.get_required_service::<CounterService>().await;
 }
 
 #[tokio::test]
@@ -86,7 +86,7 @@ async fn scope_validation_rejects_captive_singleton_at_resolution_without_build_
     builder.service.add_scoped::<CounterService>();
     builder.service.add_singleton::<WrapperService>();
     let child = builder.build().service_provider.create_scope();
-    child.get_service::<WrapperService>().await;
+    child.get_required_service::<WrapperService>().await;
 }
 
 #[tokio::test]
@@ -97,7 +97,7 @@ async fn scope_validation_rejects_indirect_captive_singleton_registered_after_bu
     builder.service.add_transient::<WrapperService>();
     let mut child = builder.build().service_provider.create_scope();
     child.add_singleton::<WrapperOwnerService>();
-    child.get_service::<WrapperOwnerService>().await;
+    child.get_required_service::<WrapperOwnerService>().await;
 }
 
 #[tokio::test]
@@ -110,8 +110,8 @@ async fn disabling_both_checks_allows_singleton_first_resolved_in_a_child() {
     builder.service.add_scoped::<CounterService>();
     builder.service.add_singleton::<WrapperService>();
     let child = builder.build().service_provider.create_scope();
-    let wrapper = child.get_service::<WrapperService>().await;
-    assert!(Arc::ptr_eq(&wrapper.inner, &*child.get_service::<CounterService>().await));
+    let wrapper = child.get_required_service::<WrapperService>().await;
+    assert!(Arc::ptr_eq(&wrapper.inner, &*child.get_required_service::<CounterService>().await));
 }
 
 #[tokio::test]
@@ -120,7 +120,7 @@ async fn build_checks_singletons_already_created_by_a_child() {
     let mut builder = ApplicationBuilder::new("early_child");
     builder.service.add_scoped::<CounterService>();
     builder.service.add_singleton::<WrapperService>();
-    builder.service.create_scope().get_service::<WrapperService>().await;
+    builder.service.create_scope().get_required_service::<WrapperService>().await;
     builder.build();
 }
 
@@ -135,8 +135,8 @@ async fn build_validation_can_run_without_scope_validation() {
     builder.service.add_scoped::<CounterService>();
     builder.service.add_singleton::<WrapperService>();
     let app = builder.build();
-    let wrapper = app.service_provider.get_service::<WrapperService>().await;
-    assert!(Arc::ptr_eq(&wrapper.inner, &*app.service_provider.get_service::<CounterService>().await));
+    let wrapper = app.service_provider.get_required_service::<WrapperService>().await;
+    assert!(Arc::ptr_eq(&wrapper.inner, &*app.service_provider.get_required_service::<CounterService>().await));
 }
 
 #[tokio::test]
@@ -148,13 +148,13 @@ async fn production_can_explicitly_disable_scope_validation() {
     builder.service.add_singleton::<WrapperService>();
     let root = builder.build().service_provider;
     root.check_dependency_cycles();
-    let first = root.get_service::<CounterService>().await;
-    assert!(Arc::ptr_eq(&first, &*root.get_service::<CounterService>().await));
-    assert!(Arc::ptr_eq(&first, &root.get_service::<WrapperService>().await.inner));
+    let first = root.get_required_service::<CounterService>().await;
+    assert!(Arc::ptr_eq(&first, &*root.get_required_service::<CounterService>().await));
+    assert!(Arc::ptr_eq(&first, &root.get_required_service::<WrapperService>().await.inner));
     let child = root.create_scope();
-    let local = child.get_service::<CounterService>().await;
+    let local = child.get_required_service::<CounterService>().await;
     assert!(!Arc::ptr_eq(&first, &local));
-    assert!(Arc::ptr_eq(&local, &*child.get_service::<CounterService>().await));
+    assert!(Arc::ptr_eq(&local, &*child.get_required_service::<CounterService>().await));
 }
 
 #[tokio::test]
@@ -162,7 +162,7 @@ async fn production_can_explicitly_disable_scope_validation() {
 async fn root_rejects_prebuilt_scoped_instances() {
     let mut builder = ApplicationBuilder::new("root");
     builder.service.add_instance(Arc::new(CounterService::new()), ServiceType::Scoped);
-    builder.build().service_provider.get_service::<CounterService>().await;
+    builder.build().service_provider.get_required_service::<CounterService>().await;
 }
 
 #[tokio::test]
@@ -170,7 +170,7 @@ async fn child_can_resolve_its_own_prebuilt_scoped_instance() {
     let mut child = ApplicationBuilder::new("child").build().service_provider.create_scope();
     let instance = Arc::new(CounterService::new());
     child.add_instance(instance.clone(), ServiceType::Scoped);
-    assert!(Arc::ptr_eq(&instance, &*child.get_service::<CounterService>().await));
+    assert!(Arc::ptr_eq(&instance, &*child.get_required_service::<CounterService>().await));
 }
 
 #[tokio::test]
@@ -178,10 +178,10 @@ async fn prebuilt_singleton_does_not_require_constructor_registrations() {
     let mut builder = ApplicationBuilder::new("prebuilt_singleton");
     let mut child = builder.service.create_scope();
     child.add_scoped::<CounterService>();
-    let instance = Arc::new(WrapperService { inner: child.get_service::<CounterService>().await });
+    let instance = Arc::new(WrapperService { inner: child.get_required_service::<CounterService>().await });
     builder.service.add_instance(instance.clone(), ServiceType::Singleton);
     let root = builder.build().service_provider;
-    assert!(Arc::ptr_eq(&instance, &*root.get_service::<WrapperService>().await));
+    assert!(Arc::ptr_eq(&instance, &*root.get_required_service::<WrapperService>().await));
 }
 
 #[tokio::test]
@@ -191,8 +191,8 @@ async fn root_can_resolve_prebuilt_scoped_instances_with_validation_disabled() {
     let supplied = Arc::new(CounterService::new());
     builder.service.add_instance(supplied.clone(), ServiceType::Scoped);
     let root = builder.build().service_provider;
-    assert!(Arc::ptr_eq(&supplied, &*root.get_service::<CounterService>().await));
-    assert!(!Arc::ptr_eq(&supplied, &*root.create_scope().get_service::<CounterService>().await));
+    assert!(Arc::ptr_eq(&supplied, &*root.get_required_service::<CounterService>().await));
+    assert!(!Arc::ptr_eq(&supplied, &*root.create_scope().get_required_service::<CounterService>().await));
 }
 
 #[test]

@@ -54,7 +54,7 @@ async fn derive_injects_every_configuration_wrapper() {
     builder.service.add_singleton::<DerivedConfigService>();
     let app = builder.build();
 
-    let service = app.service_provider.get_service::<DerivedConfigService>().await;
+    let service = app.service_provider.get_required_service::<DerivedConfigService>().await;
     assert!(service.option.has_value());
     assert_eq!(service.option.clone().unwrap().app_name, "inserted");
     assert_eq!(service.required.max_connections, 3);
@@ -71,7 +71,7 @@ async fn inject_attribute_injects_every_configuration_wrapper() {
     builder.service.add_singleton::<InjectedConfigService>();
     let app = builder.build();
 
-    let service = app.service_provider.get_service::<InjectedConfigService>().await;
+    let service = app.service_provider.get_required_service::<InjectedConfigService>().await;
     assert_eq!(service.option.clone().unwrap().max_connections, 4);
     assert_eq!(service.required.app_name, "inserted");
     assert!(service.reload.capture().has_value());
@@ -85,9 +85,9 @@ async fn configuration_is_available_to_injected_wrappers_immediately_after_build
     builder.service.add_singleton::<ReloadOnlyService>();
     let app = builder.build();
 
-    let handle_service = app.service_provider.get_service::<ReloadOnlyService>().await;
+    let handle_service = app.service_provider.get_required_service::<ReloadOnlyService>().await;
     assert_eq!(handle_service.reload.capture().unwrap().max_connections, 128);
-    let after = app.service_provider.create_scope().get_service::<OptionalConfigService>().await;
+    let after = app.service_provider.create_scope().get_required_service::<OptionalConfigService>().await;
     assert_eq!(after.option.clone().unwrap().app_name, "asp_dot_rust demo");
 }
 
@@ -100,5 +100,5 @@ async fn a_required_configuration_without_a_value_panics_when_the_service_is_bui
     let app = builder.build();
 
     // nothing loaded the configuration
-    app.service_provider.get_service::<DerivedConfigService>().await;
+    app.service_provider.get_required_service::<DerivedConfigService>().await;
 }

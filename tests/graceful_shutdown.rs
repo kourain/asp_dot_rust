@@ -54,7 +54,7 @@ impl App {
         configure(&mut builder);
         let mut app = builder.build();
         setup(&mut app);
-        let lifetime = app.service_provider.get_service::<ApplicationLifetime>().await;
+        let lifetime = app.service_provider.get_required_service::<ApplicationLifetime>().await;
         let run = tokio::spawn(app.run());
         let socket = loop {
             match TcpStream::connect(("127.0.0.1", port)).await {
@@ -264,7 +264,7 @@ async fn a_web_socket_can_say_goodbye() {
         |app| {
             app.use_web_sockets();
             app.map("/ws", async |ctx| {
-                let stopping = ctx.service_provider.get_service::<ApplicationLifetime>().await.stopping();
+                let stopping = ctx.service_provider.get_required_service::<ApplicationLifetime>().await.stopping();
                 let mut ws = ctx.web_sockets().accept_web_socket_async().await.unwrap();
                 ws.send_async(Message::text("ready")).await.unwrap();
                 stopping.cancelled().await;

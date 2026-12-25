@@ -39,7 +39,7 @@ fn environment_with(values: &[(&str, &str)]) -> Environment {
 
 async fn web_host(builder: ApplicationBuilder) -> WebHostConfig {
     let app = builder.build();
-    let configuration = app.service_provider.get_service::<ConfigurationService>().await;
+    let configuration = app.service_provider.get_required_service::<ConfigurationService>().await;
     (**configuration.get::<WebHostConfig>().capture().unwrap()).clone()
 }
 

@@ -27,16 +27,16 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     F: Future<Output = std::io::Result<S>> + Send + 'static,
 {
-    let routing_service = app_service_provider.get_service::<RoutingService>().await;
+    let routing_service = app_service_provider.get_required_service::<RoutingService>().await;
     let hypercfg = {
-        let configuration_service = app_service_provider.get_service::<ConfigurationService>().await;
+        let configuration_service = app_service_provider.get_required_service::<ConfigurationService>().await;
         configuration_service.get::<crate::configuration::HyperConfig>()
     };
     #[cfg(panic = "unwind")]
     super::super::handle_error::HandleError::install_request_panic_hook();
     // Streaming pipelines and upgraded sockets can outlive Hyper's connection future.
     let shutdown = Shutdown {
-        stopping: app_service_provider.get_service::<ApplicationLifetime>().await.stopping(),
+        stopping: app_service_provider.get_required_service::<ApplicationLifetime>().await.stopping(),
         abort: CancellationToken::new(),
         requests: TaskTracker::new(),
     };

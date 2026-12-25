@@ -43,7 +43,7 @@ async fn start() -> Server {
         let scheme = ctx.request.scheme.to_string();
         ctx.response.write_async(scheme).await.unwrap();
     });
-    let lifetime = app.service_provider.get_service::<ApplicationLifetime>().await;
+    let lifetime = app.service_provider.get_required_service::<ApplicationLifetime>().await;
     let run = tokio::spawn(app.run());
     for port in [http, https] {
         while TcpStream::connect(("127.0.0.1", port)).await.is_err() {
