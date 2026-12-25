@@ -31,7 +31,7 @@ After `accept()` fails with `ConnectionAborted`, `ConnectionReset` or `BrokenPip
 
 The connection idle timer runs independently of the HTTP/1 header timeout and HTTP/2 keep-alive PINGs. When the idle timer expires, Hyper begins graceful shutdown. Active responses, including streams, keep the connection busy. HTTP/2 streams already in flight can finish during shutdown. A second idle interval bounds the wait once the connection is idle again.
 
-Before the middleware pipeline runs, ASP.RS checks the request headers, counting the name length, value length and four bytes of overhead per field. An excess returns **431**. A declared `Content-Length` above the effective body limit returns **413**. The incoming body stream also enforces the limit while it is read. [Per-route body limits](./routing.md#request-body-limit-per-route)
+Before the middleware pipeline runs, ASP.RS checks the request. An HTTP/1.x request with several `Host` headers or an invalid one returns **400**. A request without the header is served. The header limit counts the name length, value length and four bytes of overhead per field, and an excess returns **431**. A declared `Content-Length` above the effective body limit returns **413**. The incoming body stream also enforces the limit while it is read. [Per-route body limits](./routing.md#request-body-limit-per-route)
 
 ## Upload timeouts
 
