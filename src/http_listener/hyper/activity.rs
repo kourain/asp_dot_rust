@@ -1,5 +1,5 @@
 use std::{
-    sync::atomic::{AtomicU64, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     time::Duration,
 };
 use tokio::time::Instant;
@@ -12,6 +12,8 @@ pub(crate) struct Activity {
     last_progress: AtomicU64,
     /// Requests that wait for the application. A request that waits until its client reads does not count.
     busy: AtomicUsize,
+    /// The last HTTP/1.x request has a body, which the application may not have read to its end.
+    has_upload: AtomicBool,
     /// Cancelled when Hyper is done with the connection.
     pub(super) closed: CancellationToken,
 }
@@ -22,8 +24,17 @@ impl Activity {
             opened: Instant::now(),
             last_progress: AtomicU64::new(0),
             busy: AtomicUsize::new(0),
+            has_upload: AtomicBool::new(false),
             closed: CancellationToken::new(),
         }
+    }
+
+    pub(super) fn set_has_upload(&self, has_upload: bool) {
+        self.has_upload.store(has_upload, Ordering::Release);
+    }
+
+    pub(super) fn has_upload(&self) -> bool {
+        self.has_upload.load(Ordering::Acquire)
     }
 
     pub(super) fn begin_work(&self) {
