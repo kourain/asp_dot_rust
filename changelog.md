@@ -12,6 +12,7 @@
 - A client that stops reading a response is disconnected after twice `max_http_requests_per_socket_idle_timeout`, by default 60 seconds. It used to keep its request slot and the buffered response for as long as it liked. A slow client that keeps reading is no longer cut off at the end of a response. [Connection handling](docs/hyper_server.md#connection-and-request-handling)
 - Models are sent as JSON to a client that accepts `*/*`, as in ASP.NET Core. Browsers rank `application/xml` above `*/*`, so they used to get XML, or a 500 for a model that XML cannot represent. [Action results](docs/routing.md#action-results)
 - An action result that fails to serialize logs an error. It returned 500 without a trace in release builds.
+- `Raw`, `Json`, `Xml` and models keep a `Content-Type` that the action sets, such as `image/png` or `application/problem+json`. They used to replace it. [Action results](docs/routing.md#action-results)
 
 ### 0.3.4 Change
 
@@ -21,6 +22,7 @@
 | `use_static_files()` served dot files, and hidden files on Windows | They continue down the pipeline, which usually ends in a 404 | Rename a file that must be public, or serve it from an endpoint. |
 | A paused download stayed open | It is closed after 60 seconds by default | Clients can resume with a `Range` request. Raise the idle timeout, or set it to `0` to disable the limit. |
 | `Accept: application/xml, */*;q=0.1` selected XML | It selects JSON | Leave out `*/*` to get XML. |
+| `Raw`, `Json` and `Xml` always sent their own `Content-Type` | A type set earlier in the pipeline is kept | Remove a `Content-Type` that middleware sets before the action when it does not describe the result. |
 
 ## 0.3.3
 

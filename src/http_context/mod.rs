@@ -12,7 +12,7 @@ pub use crate::middleware::web_sockets::{WEB_SOCKET_MANAGER_CONTEXT_KEY, WebSock
 pub use http_header::HttpHeaderExt;
 pub(crate) use http_header::append_vary;
 #[cfg(feature = "controller")]
-pub(crate) use http_header::content_type_media;
+pub(crate) use http_header::{BodyFormat, content_type_media};
 pub use http_request::HttpRequest;
 pub(crate) use http_request::resolve_dot_segments;
 pub use http_response::HttpResponse;
