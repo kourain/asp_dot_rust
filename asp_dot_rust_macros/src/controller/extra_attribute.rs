@@ -52,6 +52,7 @@ macro_rules! for_each_attr_alias {
             ///
             /// Place `#[allow_anonymous]` on an action such as a login, or below `#[controller_route]` to open every
             /// action of the controller. `#[attr(anonymous = false)]` makes a single action private again.
+            /// A mapped endpoint uses `app.map_get(..).with_metadata("anonymous", true)` instead.
             allow_anonymous => anonymous = true,
         }
     };

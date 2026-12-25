@@ -142,18 +142,22 @@ async fn anonymous_endpoints_answer_without_valid_credentials() {
         builder.add_controllers();
         let mut app = builder.build();
         if is_basic { app.use_authorize_basic() } else { app.use_authorize_bearer() };
-        app.map("/plain", whoami);
+        app.map_get("/health", whoami).with_metadata("anonymous", true);
+        app.map("/any", whoami).with_metadata("anonymous", true);
+        app.map_get("/off", whoami).with_metadata("anonymous", false);
+        app.map_get("/text", whoami).with_metadata("anonymous", "true");
+        app.map_get("/plain", whoami);
         tokio::spawn(app.run());
         wait_ready(port);
 
-        for path in ["/public", "/public/attr", "/open/whoami"] {
+        for path in ["/health", "/any", "/public", "/public/attr", "/open/whoami"] {
             for authorization in [None, Some("Basic !!!"), Some("Bearer not-a-jwt"), Some("Digest x")] {
                 let answer = http_get_with_challenge(port, path, authorization);
                 assert_eq!(answer, (200, None, "none".to_string()), "{path} {authorization:?}");
             }
             assert_eq!(http_get(port, path, Some(&valid)), (200, user.to_string()), "{path}");
         }
-        for path in ["/plain", "/whoami", "/open/private"] {
+        for path in ["/off", "/text", "/plain", "/whoami", "/open/private"] {
             let (status, challenge, _) = http_get_with_challenge(port, path, None);
             assert!(status == 401 && challenge.is_some(), "{path}: {status} {challenge:?}");
             assert_eq!(http_get(port, path, Some(&valid)), (200, user.to_string()), "{path}");

@@ -10,6 +10,7 @@
 - `ctx.request.scheme` tells whether a request came over HTTP or HTTPS. Middleware behind a proxy can replace it. [Request scheme](docs/middleware.md#request-scheme)
 - `app.map_get()`, `map_post()`, `map_put()`, `map_patch()`, `map_delete()` and `map_methods()` register a handler for certain HTTP methods. They can share a path with each other and with controller actions. [Endpoints for one HTTP method](docs/routing.md#endpoints-for-one-http-method)
 - `with_metadata(key, value)` after `app.map()` or `map_get()` attaches a value that middleware can read, like `#[attr]` on a controller action. The keys `max_body_size` and `action_timeout` set the limits of the endpoint.
+- `use_authorize_basic()` and `use_authorize_bearer()` let requests without valid credentials reach a mapped endpoint with the metadata `anonymous = true`, such as `app.map_get("/health", health).with_metadata("anonymous", true)`. [Public endpoints](docs/middleware.md#public-endpoints)
 
 ### 0.3.5 Breaking Change
 

@@ -133,7 +133,7 @@ async fn health(ctx: &mut HttpContext) {
     ctx.response.body = b"ok".to_vec();
 }
 
-app.map_get("/health", health);
+app.map_get("/health", health).with_metadata("anonymous", true);
 app.map_put("/files/{name}", save_file).with_metadata("max_body_size", 10_000_000usize);
 ```
 
@@ -150,6 +150,7 @@ Unlike `map`, the others can share a path with each other and with controller ac
 
 | Key | Type | Meaning |
 | --- | --- | --- |
+| `anonymous` | `bool` | `true` lets requests without credentials reach the endpoint. [Public endpoints](./middleware.md#public-endpoints) |
 | `max_body_size` | `usize` | [Request body limit](#request-body-limit-per-route) in bytes |
 | `action_timeout` | `u64` | [Action timeout](#action-timeout-per-route) in seconds |
 
