@@ -33,6 +33,8 @@ A connection is busy while the application works on a request, including a strea
 
 Before the middleware pipeline runs, ASP.RS checks the request. An HTTP/1.1 request without exactly one valid `Host` header returns **400**. The header limit counts the name length, value length and four bytes of overhead per field, and an excess returns **431**. A declared `Content-Length` above the effective body limit returns **413**. The incoming body stream also enforces the limit while it is read. [Per-route body limits](./routing.md#request-body-limit-per-route)
 
+An HTTP/1.x response can be complete before the client has sent the whole request body, for example a 413. The server then closes the connection, but first discards what the client still sends, for up to 5 seconds, so that the client can read the response. The socket counts toward `max_socket_connections` until then.
+
 ## Upload timeouts
 
 The listener enforces `request_body_read_timeout` for every request. All reads of the same request share the limit, including body and form binders. Each wait for a new frame counts, even if the handler cancels the read and retries. Receiving a chunk does not restart the timer. Time spent processing chunks or replaying buffered bytes is excluded.

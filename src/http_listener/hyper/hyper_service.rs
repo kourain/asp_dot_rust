@@ -125,6 +125,7 @@ where
             let overloaded = slot.is_none();
             let abort = shutdown.child_token();
             let request = RequestGuard::start(&requests, slot, &abort, Duration::from_secs(limits.disconnect_timeout));
+            requests.set_has_upload(req.version() <= http::Version::HTTP_11 && !req.body().is_end_stream());
             let routing_info = routing_service.resolve(req.uri(), req.method());
             if overloaded {
                 // Keep an HTTP/1.x connection reusable when there is no unread body.

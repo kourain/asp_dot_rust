@@ -19,6 +19,7 @@
 - An HTTP/1.1 request with a missing, repeated or invalid `Host` header gets 400, as RFC 9112 requires. [Connection handling](docs/hyper_server.md#connection-and-request-handling)
 - `#[derive(DependencyInjectableService)]` accepts generic structs, such as `Repository<T>`. It used to fail to compile. Needs `asp_dot_rust_macros` 0.3.3. [Generic services](docs/dependency_injection.md#generic-services)
 - A CORS preflight for a path without a route lists the methods of the policy. The list was empty, so browsers blocked requests that static files or other middleware answer. [Resolving a request](docs/routing.md#resolving-a-request-found--notfound--methodnotallowed)
+- A client that still uploads can read an early response, such as 413 or 401. The server closed the connection at once, which often destroyed the response on its way. [Connection handling](docs/hyper_server.md#connection-and-request-handling)
 
 ### 0.3.4 Change
 
