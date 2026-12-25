@@ -26,7 +26,7 @@ impl DependencyInjectableService for MemoryCacheCleanerBackgroundService {
         Dependency { constructor: vec![DependencyEdge::service::<MemoryCacheService>()], ..Default::default() }
     }
     async fn inject(service_scope: &ServiceProviderScope) -> Self {
-        let memcache = service_scope.get_service::<MemoryCacheService>().await;
+        let memcache = service_scope.get_required_service::<MemoryCacheService>().await;
         MemoryCacheCleanerBackgroundService {
             memcache,
             release_after_seconds: AtomicU64::new(60),

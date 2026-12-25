@@ -115,7 +115,7 @@ async fn environment_flag_selects_the_environment_before_and_after_build() {
         assert_eq!(builder.environment(), expected, "{flag} {value}");
         let app = builder.build();
         assert_eq!(app.environment(), expected);
-        let configuration = app.service_provider.get_service::<ConfigurationService>().await;
+        let configuration = app.service_provider.get_required_service::<ConfigurationService>().await;
         assert_eq!(**configuration.get::<Environment>().capture().unwrap(), expected);
     }
 }
@@ -142,7 +142,7 @@ async fn with_environment_wins_over_flags() {
     assert_eq!(builder.environment(), Environment::Production);
     let app = builder.build();
     assert_eq!(app.environment(), Environment::Production);
-    let configuration = app.service_provider.get_service::<ConfigurationService>().await;
+    let configuration = app.service_provider.get_required_service::<ConfigurationService>().await;
     assert_eq!(**configuration.get::<Environment>().capture().unwrap(), Environment::Production);
 }
 

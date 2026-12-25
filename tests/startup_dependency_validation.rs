@@ -394,7 +394,7 @@ async fn startup_checks_request_registrations_before_resolving_arguments() {
         let mut app = builder.build();
         assert!(app.service_provider.contains_service::<RoutingService>());
         // Startup must replace an already cached empty router with the compiled routes.
-        let empty_routing = app.service_provider.get_service::<RoutingService>().await;
+        let empty_routing = app.service_provider.get_required_service::<RoutingService>().await;
         assert!(empty_routing.get_allowed_methods("/registration-check").is_none());
         if with_middleware {
             app.use_middleware::<RequestMiddleware>();
@@ -509,7 +509,7 @@ impl DependencyInjectableService for ManualA {
     }
 
     async fn inject(scope: &asp_dot_rust::services::service_provider::ServiceProviderScope) -> Self {
-        scope.get_service::<ManualB>().await;
+        scope.get_required_service::<ManualB>().await;
         Self
     }
 }
@@ -525,7 +525,7 @@ impl DependencyInjectableService for ManualB {
     }
 
     async fn inject(scope: &asp_dot_rust::services::service_provider::ServiceProviderScope) -> Self {
-        scope.get_service::<ManualA>().await;
+        scope.get_required_service::<ManualA>().await;
         Self
     }
 }

@@ -112,7 +112,7 @@ builder
     .configure::<JwtAuthConfiguration>("jwt");
 
 let app = builder.build();
-let configuration = app.service_provider.get_service::<asp_dot_rust::services::configuration::ConfigurationService>().await;
+let configuration = app.service_provider.get_required_service::<asp_dot_rust::services::configuration::ConfigurationService>().await;
 
 let rate_limit = configuration.get::<RateLimitConfiguration>().capture().unwrap();
 assert_eq!(rate_limit.max_requests, 100);

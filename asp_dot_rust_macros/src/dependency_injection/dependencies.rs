@@ -55,8 +55,8 @@ impl Dependencies {
         } else {
             let all = wrapper == "Servs";
             let expression = match (all, key.as_deref()) {
-                (false, None) => quote! { service_scope.get_service::<#inner>().await },
-                (false, Some(key)) => quote! { service_scope.get_keyed_service::<#inner>(#key).await },
+                (false, None) => quote! { service_scope.get_required_service::<#inner>().await },
+                (false, Some(key)) => quote! { service_scope.get_required_keyed_service::<#inner>(#key).await },
                 (true, None) => quote! { service_scope.get_services::<#inner>().await },
                 (true, Some(key)) => quote! { service_scope.get_keyed_services::<#inner>(#key).await },
             };
@@ -64,7 +64,7 @@ impl Dependencies {
             return Ok(Some(expression));
         }
         let expression = match wrapper.as_str() {
-            "Serv" => quote! { service_scope.get_service::<#inner>().await },
+            "Serv" => quote! { service_scope.get_required_service::<#inner>().await },
             "Cfg" | "CfgOption" => quote! { configuration_service.get::<#inner>().capture() },
             "CfgRequire" => quote! { configuration_service.get::<#inner>().capture().unwrap() },
             "CfgReload" => quote! { configuration_service.get::<#inner>() },
@@ -81,7 +81,7 @@ impl Dependencies {
     pub(super) fn configuration_binding(&self, main_crate: &TokenStream) -> TokenStream {
         if !self.configurations.is_empty() {
             quote! {
-                let configuration_service = service_scope.get_service::<#main_crate::services::configuration::ConfigurationService>().await;
+                let configuration_service = service_scope.get_required_service::<#main_crate::services::configuration::ConfigurationService>().await;
             }
         } else {
             TokenStream::new()

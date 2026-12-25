@@ -25,9 +25,9 @@ where
     S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     F: Future<Output = std::io::Result<S>> + Send + 'static,
 {
-    let routing_service = app_service_provider.get_service::<RoutingService>().await;
+    let routing_service = app_service_provider.get_required_service::<RoutingService>().await;
     let hypercfg = {
-        let configuration_service = app_service_provider.get_service::<ConfigurationService>().await;
+        let configuration_service = app_service_provider.get_required_service::<ConfigurationService>().await;
         configuration_service.get::<crate::configuration::HyperConfig>()
     };
     #[cfg(panic = "unwind")]

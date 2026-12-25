@@ -74,7 +74,7 @@ macro_rules! define_service_wrapper {
     };
 }
 define_service_wrapper!(
-    /// Injected service: resolved via `ServiceProviderScope::get_service::<T>()`.
+    /// Injected service: resolved via `ServiceProviderScope::get_required_service::<T>()`.
     pub struct Serv(Arc);
 );
 

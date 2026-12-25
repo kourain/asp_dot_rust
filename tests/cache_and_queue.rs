@@ -86,8 +86,8 @@ async fn shared_queue_retains_the_first_item_and_dequeues_in_fifo_order() {
 
     let mut builder = ApplicationBuilder::new("AppQueueTest");
     builder.add_app_queue();
-    let producer = builder.service.get_service::<AppQueueService>().await;
-    let consumer = builder.service.get_service::<AppQueueService>().await;
+    let producer = builder.service.get_required_service::<AppQueueService>().await;
+    let consumer = builder.service.get_required_service::<AppQueueService>().await;
     producer.add_queue_async::<Jobs, _>(10_u32).await;
     producer.add_queue_async::<OtherJobs, _>(99_u32).await;
     producer.add_queue_async::<Jobs, _>("message").await;
