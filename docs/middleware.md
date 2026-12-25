@@ -73,6 +73,35 @@ Before headers are sent, `ctx.abort()` closes the HTTP/1 connection or resets th
 
 Middleware can assign `ctx.request_aborted = ctx.request_aborted.child_token();` to give downstream operations a separate cancellation scope. The child inherits disconnects and aborts. Cancelling only the child leaves the HTTP pipeline running. See [request cancellation](./hyper_server.md#request-cancellation) for when the listener stops the pipeline after cancellation of the original token.
 
+## Request scheme
+
+`ctx.request.scheme` is `http` or `https`, depending on the listener that accepted the connection. Its type is `http::uri::Scheme`. The scheme that a client writes into the request line has no effect.
+
+Behind a proxy that ends TLS, every request arrives as `http`. Let a middleware take the scheme from the proxy, and register it first. Clients can send the same header, so check that the request comes from the proxy.
+
+```rust
+use asp_dot_rust::third_party::http::{HeaderValue, StatusCode, header, uri::Scheme};
+
+app.Use(async |ctx, next| {
+    if ctx.request.client_socket_addr.ip().is_loopback()
+        && let Some(scheme) = ctx.request.headers.get("X-Forwarded-Proto").and_then(|value| Scheme::try_from(value.as_bytes()).ok())
+    {
+        ctx.request.scheme = scheme;
+    }
+    next(ctx).await
+});
+
+app.Use(async |ctx, next| {
+    if ctx.request.scheme == Scheme::HTTP {
+        let location = format!("https://www.example.com{}", ctx.request.uri.path_and_query().map_or("/", |target| target.as_str()));
+        ctx.response.status_code = StatusCode::PERMANENT_REDIRECT;
+        ctx.response.headers.insert(header::LOCATION, HeaderValue::from_str(&location)?);
+        return Ok(());
+    }
+    next(ctx).await
+});
+```
+
 ## Dependency injection
 
 - `#[derive(DependencyInjectableMiddleware)]` fills one `MiddlewareNext` field and resolves fields typed `Serv<T>`, `CfgOption<T>`, `CfgRequire<T>`, and `CfgReload<T>` when the pipeline is built. Mark fields that use `Default::default()` with `#[di(default)]`.

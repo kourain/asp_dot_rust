@@ -12,6 +12,9 @@ pub struct HttpRequest {
     pub request_id: ReadOnlyInternal<Ulid>,
     pub http_version: http::Version,
     pub method: http::Method,
+    /// `http` or `https`, as the server received the request. Middleware behind a trusted proxy can replace it
+    /// with the scheme that the client used.
+    pub scheme: http::uri::Scheme,
     pub uri: Uri,
     pub extensions: http::Extensions,
     pub headers: HeaderMap<http::HeaderValue>,
@@ -38,6 +41,7 @@ impl HttpRequest {
             connection_id,
             request_id: ReadOnlyInternal::new(Ulid::generate()),
             method: part.method,
+            scheme: http::uri::Scheme::HTTP,
             uri: part.uri,
             http_version: part.version,
             body: BufferStream::new(Limited::new(body, max_body_size)),

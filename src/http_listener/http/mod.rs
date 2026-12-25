@@ -14,5 +14,5 @@ pub(crate) async fn start_http_listener(
     limits: &ServerLimits,
 ) -> std::io::Result<()> {
     let listeners = bind_listeners(ips, http_ports, "HTTP").await?;
-    serve_listeners(listeners, "HTTP", app_service_provider, middleware_pipeline, limits, |stream| std::future::ready(Ok(stream))).await
+    serve_listeners(listeners, http::uri::Scheme::HTTP, app_service_provider, middleware_pipeline, limits, |stream| std::future::ready(Ok(stream))).await
 }

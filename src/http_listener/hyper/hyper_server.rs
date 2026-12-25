@@ -5,6 +5,7 @@ use crate::{
     middleware::MiddlewareNext,
     services::{configuration::ConfigurationService, routing::RoutingService, service_provider::ServiceProviderScope},
 };
+use http::uri::Scheme;
 use std::{sync::Arc, time::Duration};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
@@ -16,7 +17,7 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
 pub(crate) async fn serve_listeners<S, F>(
     listeners: Vec<TcpListener>,
-    scheme: &'static str,
+    scheme: Scheme,
     app_service_provider: Arc<ServiceProviderScope>,
     middleware_pipeline: MiddlewareNext,
     limits: &ServerLimits,
@@ -43,6 +44,7 @@ where
     futures::future::try_join_all(listeners.into_iter().map(|listener| {
         let prepare_stream = &prepare_stream;
         let shutdown = &shutdown;
+        let scheme = &scheme;
         let app_service_provider = app_service_provider.clone();
         let middleware_pipeline = middleware_pipeline.clone();
         let routing_service = routing_service.clone();
@@ -79,6 +81,7 @@ where
                         let routing_service = routing_service.clone();
                         let request_slots = limits.request_slots.clone();
                         let shutdown = shutdown.clone();
+                        let scheme = scheme.clone();
                         let activity = stream.activity.clone();
                         let stream = prepare_stream(stream);
                         connections.spawn(async move {
@@ -102,7 +105,7 @@ where
                                 }
                             };
                             if let Err(e) =
-                                super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots, shutdown, activity).await
+                                super::hyper_service::hyper_service(stream, client_addr, local_addr, scheme.clone(), app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots, shutdown, activity).await
                             {
                                 // The client disconnected, broke the protocol or was too slow.
                                 LOGGER::debug(format!("{scheme} connection from {client_addr} failed: {e}"));

@@ -22,5 +22,5 @@ pub(crate) async fn start_https_listener(
     let acceptor = TlsAcceptor::from(tls_config);
 
     let listeners = bind_listeners(ips, https_ports, "HTTPS").await?;
-    serve_listeners(listeners, "HTTPS", app_service_provider, middleware_pipeline, limits, |stream| acceptor.accept(stream)).await
+    serve_listeners(listeners, http::uri::Scheme::HTTPS, app_service_provider, middleware_pipeline, limits, |stream| acceptor.accept(stream)).await
 }

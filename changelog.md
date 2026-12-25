@@ -7,6 +7,7 @@
 - The application stops in order on Ctrl+C, SIGTERM, or `ApplicationLifetime::stop()`. The listeners close, running requests finish, and then the background services end. `HostBuilder.shutdown_timeout` limits this to 30 seconds by default. [Stopping the application](docs/dependency_injection.md#stopping-the-application)
 - `ApplicationLifetime::stopping()` returns a `CancellationToken` that tells event streams and WebSockets to end. Inject it with `Serv<ApplicationLifetime>`.
 - A `BackGroundService` can implement `invoke_with_token_async(&mut self, stopping: CancellationToken)` to finish its work when the application stops. One that implements `invoke_async(&mut self)` needs no change and ends at its next `.await`. [Hosted services](docs/dependency_injection.md#hosted-services)
+- `ctx.request.scheme` tells whether a request came over HTTP or HTTPS. Middleware behind a proxy can replace it. [Request scheme](docs/middleware.md#request-scheme)
 
 ### 0.4.0 Change
 
