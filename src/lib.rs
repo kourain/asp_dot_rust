@@ -26,6 +26,8 @@ pub mod prelude {
         ActionResult, BindError, Body, ControllerActionFieldValidate, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromQuery, FromRoute, Validate, ValidationError,
         action_timeout, bind, controller_inject, controller_route, delete, get, head, options, patch, post, put, query, results, results::RouteResult, validate,
     };
+    #[cfg(feature = "controller")]
+    pub use crate::controller::{InvalidModelStateResponseFactory, ModelState};
     #[allow(deprecated)]
     pub use crate::dependency_injection::Cfg;
     pub use crate::dependency_injection::{CfgOption, CfgReload, CfgRequire, Serv, Servs};

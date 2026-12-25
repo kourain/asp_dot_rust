@@ -127,6 +127,25 @@ For `Body<T>`, the serde path accepts `application/json`, `text/json`, `applicat
 
 Implement `Validate` on a DTO to run its rules in every controller action that accepts it through `Body<T>` or `Form<T>`. The router calls `validate()` after deserialization and before invoking the action. A DTO with only `Deserialize` proceeds directly to the action. Calling `bind_serde` directly performs deserialization alone.
 
+`validate()` can return the first error with `?`, or collect all of them in a `ModelState`. The [response of your application](#your-own-error-response) then contains every broken rule. The text response shows only the first one.
+
+```rust
+use asp_dot_rust::prelude::*;
+
+impl Validate for CreateUser {
+    fn validate(&self) -> Result<(), ValidationError> {
+        let mut model_state = ModelState::default();
+        model_state.check(ControllerActionFieldValidate::length(&self.name, "name", (1, 80)));
+        if self.age > 150 {
+            model_state.add_model_error("age", "is not plausible");
+        }
+        model_state.into_result()
+    }
+}
+```
+
+Name the field of a nested model with its path, such as `address.zip`. Pass the result of its own `validate()` to `check`. An empty name stands for the whole model.
+
 ## Example
 
 ```rust
@@ -185,11 +204,52 @@ impl UsersController {
 
 ## Errors
 
-The router writes the `BindError` message as `text/plain`. Route parameter errors return 404. Invalid query, body or form values normally return 422.
+Binding ends at the first error, and the router writes its `BindError` message as `text/plain`. Route parameter errors return 404. Invalid query, body or form values normally return 422. To change the format, or to report all errors, [create the response yourself](#your-own-error-response).
 
 When a body or form binder reads past the [request body limit](./routing.md#request-body-limit-per-route), it returns `BindError::PayloadTooLarge` (413). This includes chunked uploads without a declared length. Exceeding the [body read timeout](./hyper_server.md#upload-timeouts) returns `BindError::RequestTimeout` (408). Other read failures, such as a dropped connection, map to `BindError::BodyRead` (400).
 
 For a matched HTTP `QUERY` action, the router returns 400 before binding if the media type is missing or empty. An unsupported media type reported by a binder on `QUERY` returns 415.
+
+### Your own error response
+
+Implement `InvalidModelStateResponseFactory`, the counterpart of `ApiBehaviorOptions.InvalidModelStateResponseFactory` in ASP.NET Core, and register it before `build()`.
+
+```rust
+use asp_dot_rust::{controller::results::Json, macros::DependencyInjectableService, prelude::*};
+
+#[derive(serde::Serialize)]
+struct ErrorBody {
+    code: &'static str,
+    errors: ModelState,
+}
+
+#[derive(DependencyInjectableService)]
+struct ApiErrors;
+
+impl InvalidModelStateResponseFactory for ApiErrors {
+    fn create(&self, _: &HttpContext, model_state: ModelState) -> Box<dyn ActionResult> {
+        results::bad_request(Json(ErrorBody { code: "INVALID", errors: model_state })).into()
+    }
+}
+
+builder.service.add_singleton_as::<dyn InvalidModelStateResponseFactory, ApiErrors>(|service| service);
+```
+
+A request with two wrong values then gets one response:
+
+```json
+{"code":"INVALID","errors":{"name":["length must be between 1 and 80"],"age":["is not plausible"]}}
+```
+
+The factory is an ordinary service, so it can use other services. It also receives the request. `ModelState` serializes as an object with the messages of each field. For your own messages, read `errors()`: each `BindError` has a `field()` and a `message()`, and its variant tells what is wrong. `status_code()` is the status that the router would send. Wrap the body in `Json`, because a field name such as `items[1].price` is not valid in XML.
+
+With a factory, the router binds and checks every parameter of the action, so it reads the body even when a query value is already wrong. These rules apply to the names and the number of errors:
+
+- A field of `Body<T>`, `Form<T>` or `FromBody<T>` is named by its path in the document, such as `address.zip` or `items[1].price`.
+- One body reports one value with a wrong type, because serde stops there. `validate()` runs only when all types are right. The `FromBody<T>` parameters of an action are read separately, so each one can report an error.
+- The name is empty for a body that is malformed or has an unsupported media type. It can also be empty for a type with `#[serde(flatten)]`, `#[serde(tag = "...")]` or `#[serde(untagged)]`, which hide their fields.
+
+A body that is too large, too slow or cut off is a failure of the request, not an invalid value. The factory does not see it.
 
 ## Body buffering (multiple reads)
 

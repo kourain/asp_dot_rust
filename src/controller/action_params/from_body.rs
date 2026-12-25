@@ -1,11 +1,13 @@
 use std::fmt;
 
 use serde::de::{self, DeserializeOwned, Deserializer, IgnoredAny, MapAccess, Visitor};
+use serde_path_to_error::{Path, Track};
 
 use crate::http_context::{BodyFormat, HttpContext};
 
 use super::{
     body::body_format,
+    body_error::{body_error, is_malformed_json, is_malformed_xml},
     body_reader::read_body_for_binding,
     error::BindError,
 };
@@ -33,23 +35,26 @@ impl<T: DeserializeOwned> FromBody<T> {
     pub async fn bind_with_default(name: &str, http_context: &mut HttpContext, default: Option<impl FnOnce() -> T>) -> Result<(Self, bool), BindError> {
         let format = body_format(http_context)?;
         let bytes = read_body_for_binding(&mut http_context.request).await?;
-        let mut value = None;
-        let field = NamedField { name, value: &mut value };
+        let mut field = NamedField { name, value: None, is_reading: false };
         // An empty body has no fields: optional fields bind None and required fields are missing.
         let empty = bytes.iter().all(u8::is_ascii_whitespace);
         match format {
             _ if empty => {}
             BodyFormat::Json => {
                 let mut json = serde_json::Deserializer::from_slice(bytes);
-                json.deserialize_map(field).and_then(|()| json.end()).map_err(|e| BindError::Deserialize(e.to_string()))?;
+                if let Err(error) = json.deserialize_map(&mut field).and_then(|()| json.end()) {
+                    let path = if is_malformed_json(&error) { None } else { field.failed_at(&mut serde_json::Deserializer::from_slice(bytes)) };
+                    return Err(body_error(field.reading(), path, error.to_string()));
+                }
             }
             BodyFormat::Xml => {
-                quick_xml::de::Deserializer::from_reader(bytes)
-                    .deserialize_map(field)
-                    .map_err(|e| BindError::Deserialize(e.to_string()))?;
+                if let Err(error) = quick_xml::de::Deserializer::from_reader(bytes).deserialize_map(&mut field) {
+                    let path = if is_malformed_xml(&error) { None } else { field.failed_at(&mut quick_xml::de::Deserializer::from_reader(bytes)) };
+                    return Err(body_error(field.reading(), path, error.to_string()));
+                }
             }
         }
-        match (value, default) {
+        match (field.value, default) {
             (Some(value), _) => Ok((Self(value), false)),
             (None, Some(default)) => Ok((Self(default()), true)),
             (None, None) => T::deserialize(MissingField)
@@ -83,10 +88,26 @@ impl<'de> Deserializer<'de> for MissingField {
 /// Deserialize the named member in its original format, skipping unrelated values of any type.
 struct NamedField<'a, T> {
     name: &'a str,
-    value: &'a mut Option<T>,
+    value: Option<T>,
+    /// The named member is being read, so an error belongs to it.
+    is_reading: bool,
 }
 
-impl<'de, T: de::Deserialize<'de>> Visitor<'de> for NamedField<'_, T> {
+impl<'de, T: de::Deserialize<'de>> NamedField<'_, T> {
+    fn reading(&self) -> Option<&str> {
+        self.is_reading.then_some(self.name)
+    }
+
+    /// Reads the member once more and returns the place where that fails.
+    fn failed_at(&self, deserializer: impl Deserializer<'de>) -> Option<Path> {
+        let mut track = Track::new();
+        let mut field = NamedField::<T> { name: self.name, value: None, is_reading: false };
+        serde_path_to_error::Deserializer::new(deserializer, &mut track).deserialize_map(&mut field).err()?;
+        Some(track.path())
+    }
+}
+
+impl<'de, T: de::Deserialize<'de>> Visitor<'de> for &mut NamedField<'_, T> {
     type Value = ();
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
@@ -96,7 +117,9 @@ impl<'de, T: de::Deserialize<'de>> Visitor<'de> for NamedField<'_, T> {
     fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
         while let Some(key) = map.next_key::<String>()? {
             if key == self.name {
-                *self.value = Some(map.next_value().map_err(|e| de::Error::custom(format!("field `{}`: {e}", self.name)))?);
+                self.is_reading = true;
+                self.value = Some(map.next_value()?);
+                self.is_reading = false;
             } else {
                 map.next_value::<IgnoredAny>()?;
             }

@@ -67,6 +67,28 @@ impl<T> RequiredFieldValue for FieldValue<'_, T> {
 }
 
 /// Implement on a request DTO to validate it after a controller action binds its body or form.
+///
+/// Return the first error with `?`, or collect all of them in a [`ModelState`](super::ModelState):
+///
+/// ```
+/// use asp_dot_rust::controller::{ControllerActionFieldValidate as Rule, ModelState, Validate, ValidationError};
+///
+/// struct NewUser { name: String, age: u32 }
+///
+/// impl Validate for NewUser {
+///     fn validate(&self) -> Result<(), ValidationError> {
+///         let mut model_state = ModelState::default();
+///         model_state.check(Rule::length(&self.name, "name", (1, 80)));
+///         if self.age > 150 {
+///             model_state.add_model_error("age", "is not plausible");
+///         }
+///         model_state.into_result()
+///     }
+/// }
+///
+/// let user = NewUser { name: String::new(), age: 200 };
+/// assert_eq!(user.validate().unwrap_err().to_string(), "name: length must be between 1 and 80");
+/// ```
 pub trait Validate {
     fn validate(&self) -> Result<(), ValidationError>;
 }
@@ -76,6 +98,8 @@ pub trait Validate {
 pub struct ValidationError {
     pub field: String,
     pub message: String,
+    /// The errors after this one, from `ModelState::into_result`.
+    others: Vec<ValidationError>,
 }
 
 impl ValidationError {
@@ -83,7 +107,18 @@ impl ValidationError {
         Self {
             field: field.into(),
             message: message.into(),
+            others: Vec::new(),
         }
+    }
+
+    pub(super) fn with_others(self, others: Vec<ValidationError>) -> Self {
+        Self { others, ..self }
+    }
+
+    /// This error and the ones after it, each on its own.
+    pub(super) fn into_list(mut self) -> impl Iterator<Item = ValidationError> {
+        let others = std::mem::take(&mut self.others);
+        std::iter::once(self).chain(others)
     }
 }
 
