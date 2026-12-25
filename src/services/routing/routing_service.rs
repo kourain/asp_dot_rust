@@ -1,7 +1,6 @@
 use crate::http_context::resolve_dot_segments;
-use crate::services::routing::{DecodableValue, RouteType, RoutingResult, query_string::parse_query_string, routing_result::ResolvedRoute};
+use crate::services::routing::{DecodableValue, RouteTable, RouteType, RoutingResult, query_string::parse_query_string, routing_result::ResolvedRoute};
 use crate::macros::DependencyInjectableService;
-use matchit::Router;
 use std::{borrow::Cow, collections::HashSet};
 
 /// Percent-encodes non-ASCII characters in uppercase hex, so the route `/café` and the request
@@ -44,7 +43,7 @@ pub(super) fn encode_non_ascii(path: &str, is_pattern: bool) -> Cow<'_, str> {
 #[derive(DependencyInjectableService)]
 pub struct RoutingService {
     #[di(default)]
-    pub(crate) _router: Router<RouteType>,
+    pub(crate) _router: RouteTable,
 }
 
 impl RoutingService {
@@ -52,10 +51,10 @@ impl RoutingService {
         let query_params = uri.query().map(parse_query_string).unwrap_or_default();
         let mut resolved = ResolvedRoute { query_values: query_params, ..Default::default() };
         let path = Self::normalize_path(uri.path());
-        let Ok(matched) = self._router.at(&path) else {
+        let Some((route, params)) = self._router.at(&path) else {
             return resolved;
         };
-        let route = match matched.value {
+        let route = match route {
             RouteType::MappedEnpoint(route) => route,
             #[cfg(feature = "controller")]
             RouteType::ControllerEndpoint(methods) => {
@@ -73,7 +72,7 @@ impl RoutingService {
 
         resolved.route_info = RoutingResult::Found(route.clone());
         // Decode after matching so an encoded slash stays inside its path segment.
-        for (name, raw) in matched.params.iter() {
+        for (name, raw) in params.iter() {
             let decoded = urlencoding::decode(raw).ok().map(std::borrow::Cow::into_owned);
             resolved.route_values.insert(name.to_owned(), DecodableValue::from_decoded(raw, decoded));
         }
@@ -93,11 +92,10 @@ impl RoutingService {
     /// means the endpoint accepts any HTTP method. A nonempty set contains the
     /// explicitly registered methods and omits implicit HEAD-to-GET fallback.
     pub fn get_allowed_methods(&self, path: &str) -> Option<HashSet<http::Method>> {
-        match self._router.at(&Self::normalize_path(path)).map(|matched| matched.value) {
+        match self._router.at(&Self::normalize_path(path))?.0 {
             #[cfg(feature = "controller")]
-            Ok(RouteType::ControllerEndpoint(methods)) => Some(methods.keys().cloned().collect()),
-            Ok(RouteType::MappedEnpoint(_)) => Some(HashSet::new()),
-            Err(_) => None,
+            RouteType::ControllerEndpoint(methods) => Some(methods.keys().cloned().collect()),
+            RouteType::MappedEnpoint(_) => Some(HashSet::new()),
         }
     }
 }

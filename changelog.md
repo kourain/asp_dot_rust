@@ -36,6 +36,10 @@
 | Browsers asked for a static file each time | They may use a cached file for some time, because it has `Last-Modified` | Set `Cache-Control: no-cache` to make them ask. [Static file caching](docs/middleware.md#static-file-caching) |
 | `use_compression()` removed a strong `ETag` | It becomes a weak one, such as `W/"1"` | Clients can reuse a compressed response after a 304. |
 
+### 0.4.0 Fix
+
+- Several HTTP methods can share a path that has text on both sides of a parameter, such as `/report-{id}.pdf`. Startup could panic with a conflict between routes that did not conflict.
+
 ## 0.3.4
 
 ### 0.3.4 Fix
