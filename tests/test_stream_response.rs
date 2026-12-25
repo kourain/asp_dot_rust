@@ -496,6 +496,9 @@ async fn negotiates_the_model_from_accept() {
         vec![("Accept", " , ")],
         vec![("Accept", "application/json; charset=utf-8")],
         vec![("Accept", "application/json;")],
+        // Chrome and Firefox
+        vec![("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")],
+        vec![("Accept", "application/xml, */*;q=0.1")],
         vec![("Accept", "application/xml;q=0.5, application/json; Charset=\"utf-8\";q=0.9")],
         vec![("Content-Type", "application/xml")],
     ] {
@@ -509,6 +512,8 @@ async fn negotiates_the_model_from_accept() {
     for headers in [
         vec![("Accept", "application/json;q=0.2, application/xml;q=0.9")],
         vec![("Accept", "application/json;q=0"), ("Accept", "application/*")],
+        vec![("Accept", "application/json;q=0, */*")],
+        vec![("Accept", "application/xml, */*;q=0")],
         vec![("Accept", "application/json;charset=utf-8;q=0.2, application/xml;charset=utf-8")],
     ] {
         let (head, body) = conn.get("/complete/model", &headers).await;
