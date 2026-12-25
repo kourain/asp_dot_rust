@@ -11,6 +11,7 @@
 - `use_static_files()` no longer serves files and folders whose name starts with a dot, such as `.env` or `.git`. `/.well-known/` stays public. On Windows it also skips hidden and system files, alternate data streams, and names that end in a dot or a space. [Static file paths](docs/middleware.md#static-file-paths)
 - A client that stops reading a response is disconnected after twice `max_http_requests_per_socket_idle_timeout`, by default 60 seconds. It used to keep its request slot and the buffered response for as long as it liked. A slow client that keeps reading is no longer cut off at the end of a response. [Connection handling](docs/hyper_server.md#connection-and-request-handling)
 - Models are sent as JSON to a client that accepts `*/*`, as in ASP.NET Core. Browsers rank `application/xml` above `*/*`, so they used to get XML, or a 500 for a model that XML cannot represent. [Action results](docs/routing.md#action-results)
+- An action result that fails to serialize logs an error. It returned 500 without a trace in release builds.
 
 ### 0.3.4 Change
 

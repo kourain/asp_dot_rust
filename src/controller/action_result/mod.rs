@@ -47,7 +47,12 @@ pub(crate) async fn write_result(request_headers: &HeaderMap, response: &mut Htt
     let written = result.write_body_async(request_headers, response).await;
     drop(result);
     if let Err(error) = written {
-        LOGGER::debug(format!("Action result body not fully written: {error}"));
+        let message = format!("Action result not written: {error}");
+        // A broken pipe means that the client is gone.
+        match error.kind() {
+            io::ErrorKind::BrokenPipe => LOGGER::debug(message),
+            _ => LOGGER::error(message),
+        }
         if response.has_started() {
             response.abort();
         } else {
