@@ -48,9 +48,9 @@ impl CorsMiddleware {
                 if origin.to_str().is_ok_and(|origin| self.configuration.is_origin_allowed(origin)) {
                     let policy = &self.configuration.allowed_methods;
                     let methods = match self.routing_service.get_allowed_methods(http_context.request.raw_path()) {
-                        None => Vec::new(),
-                        Some(methods) if methods.is_empty() => policy.iter().map(|m| m.as_str()).collect(),
-                        Some(methods) => policy.iter().filter(|m| methods.contains(*m)).map(|m| m.as_str()).collect(),
+                        Some(methods) if !methods.is_empty() => policy.iter().filter(|m| methods.contains(*m)).map(|m| m.as_str()).collect(),
+                        // An endpoint for any method, or a path that middleware can serve.
+                        _ => policy.iter().map(|m| m.as_str()).collect::<Vec<_>>(),
                     };
                     // Browsers read "*" literally for credentialed requests and never let it cover Authorization,
                     // so a wildcard policy answers a preflight with the headers it asks for.
