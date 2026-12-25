@@ -12,6 +12,7 @@ pub(crate) fn derive_injectable_service(item: TokenStream) -> TokenStream {
     }
     let ident = &input.ident;
     let ident_str = ident.to_string();
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let mut dependencies = Dependencies::default();
 
     let data = match &input.data {
@@ -25,7 +26,7 @@ pub(crate) fn derive_injectable_service(item: TokenStream) -> TokenStream {
             let registration = dependencies.constructor_metadata(&main_crate_path);
             return quote! {
                 #[#main_crate_path::third_party::async_trait::async_trait]
-                impl #main_crate_path::dependency_injection::DependencyInjectableService for #ident {
+                impl #impl_generics #main_crate_path::dependency_injection::DependencyInjectableService for #ident #ty_generics #where_clause {
                 #registration
                     async fn inject(_service_scope: &#main_crate_path::services::service_provider::ServiceProviderScope) -> Self {
                         Self
@@ -78,7 +79,7 @@ pub(crate) fn derive_injectable_service(item: TokenStream) -> TokenStream {
     let registration = dependencies.constructor_metadata(&main_crate_path);
     quote! {
         #[#main_crate_path::third_party::async_trait::async_trait]
-        impl #main_crate_path::dependency_injection::DependencyInjectableService for #ident {
+        impl #impl_generics #main_crate_path::dependency_injection::DependencyInjectableService for #ident #ty_generics #where_clause {
             #registration
             async fn inject(service_scope: &#main_crate_path::services::service_provider::ServiceProviderScope) -> Self {
                 #configuration

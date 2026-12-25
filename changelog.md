@@ -17,6 +17,7 @@
 - `Body` and `FromBody` read `application/*+json` and `application/*+xml` bodies, such as `application/cloudevents+json`. They used to answer 422.
 - The 400, 401, 404, 405, 429 and unhandled 500 responses of the framework have the `Content-Type` `text/plain; charset=utf-8`. Browsers had to guess the type. Binding errors now name the charset too.
 - An HTTP/1.1 request with a missing, repeated or invalid `Host` header gets 400, as RFC 9112 requires. [Connection handling](docs/hyper_server.md#connection-and-request-handling)
+- `#[derive(DependencyInjectableService)]` accepts generic structs, such as `Repository<T>`. It used to fail to compile. Needs `asp_dot_rust_macros` 0.3.3. [Generic services](docs/dependency_injection.md#generic-services)
 
 ### 0.3.4 Change
 

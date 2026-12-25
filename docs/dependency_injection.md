@@ -166,6 +166,27 @@ On a recognized DI wrapper, injection takes precedence even if the field carries
 If the field needs real construction logic rather than just a default, use
 `#[inject]` on a hand-written `fn new` instead.
 
+### Generic services
+
+A service can have type parameters. Each one needs the bounds `Send + Sync + 'static`, and each concrete type is a service of its own that you register separately.
+
+```rust
+use asp_dot_rust::{dependency_injection::Serv, macros::DependencyInjectableService};
+use std::marker::PhantomData;
+
+#[derive(DependencyInjectableService)]
+pub struct Repository<T: Send + Sync + 'static> {
+    database: Serv<Database>,
+    #[di(default)]
+    entity: PhantomData<T>,
+}
+
+builder.service.add_scoped::<Repository<User>>();
+builder.service.add_scoped::<Repository<Order>>();
+```
+
+There is no registration for every `T` at once, like `AddScoped(typeof(Repository<>))` in ASP.NET Core. The container finds a service by its `TypeId`, which only a concrete type has.
+
 ## Injecting configuration
 
 Register `T` on `builder.configuration` with `insert::<T>()` or `configure::<T>()` before `build()`. The three wrappers read the resulting `ConfigurationService` singleton. The builder already registers [`Environment` and `WebHostConfig`](./appsettings.md).

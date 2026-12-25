@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3
+
+Companion macro release for `asp_dot_rust` 0.3.4.
+
+- `#[derive(DependencyInjectableService)]` accepts generic structs. Bound each type parameter with `Send + Sync + 'static`.
+
 ## 0.3.2
 
 Companion macro release for `asp_dot_rust` 0.3.3.
