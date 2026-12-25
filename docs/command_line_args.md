@@ -46,6 +46,16 @@ During `build()` the builder reads these keys from the registered configuration.
 
 The three TLS flags require the `https` or `full` Cargo feature. For a valid `--https-port`, a missing certificate or key path logs a warning and skips that listener. A malformed or unreadable certificate or key causes a panic during `build()`. See [HTTPS and TLS](./hyper_server.md#https--tls). The port and TLS settings can also come from [environment variables](./appsettings.md#web-application-configuration).
 
+## Arguments for configuration entries
+
+An argument with a dotted key sets one value of an entry that `configure::<T>(key)` binds. It replaces the value of a TOML file, and `update::<T>()` in code replaces the argument. [Configuration sources](./appsettings.md#configuration-sources)
+
+```bash
+my_app --mail.smtp.port 587 --mail.smtp.tls --hyper_server.max_concurrent_requests=100
+```
+
+The names are case-sensitive, like the keys in the TOML file.
+
 Other flags such as `--verbose` and `--worker-threads 4` are available to your code. See [Environment](./appsettings.md#environment) for how `--environment` combines with the environment variables.
 
 ## Reading flags in an injectable service

@@ -1,5 +1,5 @@
-use super::{CfgEntry, ConfigurationServiceBuilder, builder::default_file, entry::get_entry, toml_error::describe_syntax_error};
-use crate::{dependency_injection::CfgReload, logging::{LOGGER, LogLevel}};
+use super::{CfgEntry, ConfigurationServiceBuilder, builder::default_file, entry::get_entry, layers::Layers, toml_error::describe_syntax_error};
+use crate::{configuration::StartupArgsConfiguration, dependency_injection::CfgReload, logging::{LOGGER, LogLevel}};
 use asp_dot_rust_macros::inject;
 use std::{
     any::TypeId,
@@ -12,16 +12,22 @@ pub struct ConfigurationService {
     _inner: HashMap<TypeId, CfgEntry>,
     /// files in the order they were added, the flag tells if a change of the file reloads the configuration
     _toml_file_path: Vec<(PathBuf, bool)>,
+    layers: Layers,
 }
 
 impl ConfigurationService {
     pub(super) fn from_entries(entries: HashMap<TypeId, CfgEntry>, files: Vec<(PathBuf, bool)>) -> Self {
+        let arguments = entries.get(&TypeId::of::<StartupArgsConfiguration>()).map(|entry| entry.downcast::<StartupArgsConfiguration>().capture());
         let service = Self {
+            layers: Layers::new(arguments.as_ref().and_then(|arguments| arguments.as_deref())),
             _inner: entries,
             _toml_file_path: files,
         };
         for (priority, (path, _)) in service._toml_file_path.iter().enumerate() {
             service.apply_toml_file(priority, path, std::fs::read_to_string(path), true);
+        }
+        for entry in service._inner.values() {
+            entry.update_without_file(&service.layers);
         }
         service
     }
@@ -78,7 +84,7 @@ impl ConfigurationService {
             Ok(toml_content) => match toml::from_str::<toml::Value>(&toml_content) {
                 Ok(toml_value) => {
                     for entry in self._inner.values() {
-                        entry.update_from_toml(priority, &toml_value, file_path.to_str().unwrap_or_default(), is_firsttime);
+                        entry.update_from_toml(priority, &toml_value, &self.layers, file_path.to_str().unwrap_or_default(), is_firsttime);
                     }
                 }
                 Err(e) => LOGGER::error(format!("Skipped {}: failed to parse ({})", file_path.display(), describe_syntax_error(&e, &toml_content))),

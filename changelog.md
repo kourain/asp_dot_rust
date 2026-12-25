@@ -9,6 +9,8 @@
 - A `BackGroundService` can implement `invoke_with_token_async(&mut self, stopping: CancellationToken)` to finish its work when the application stops. One that implements `invoke_async(&mut self)` needs no change and ends at its next `.await`. [Hosted services](docs/dependency_injection.md#hosted-services)
 - `ctx.request.scheme` tells whether a request came over HTTP or HTTPS. Middleware behind a proxy can replace it. [Request scheme](docs/middleware.md#request-scheme)
 - `use_static_files()` sends `ETag` and `Last-Modified`, and answers 304 when the client has the current file. It also supports `If-Match`, `If-Unmodified-Since` and `If-Range`. [Static file caching](docs/middleware.md#static-file-caching)
+- Environment variables such as `ASP_RS_MAIL__SMTP__PORT` and startup arguments such as `--mail.smtp.port` supply values for any bound configuration entry. The order is variables, TOML files, arguments, code, and the later source wins. [Configuration sources](docs/appsettings.md#configuration-sources)
+- `configure::<T>("mail.smtp")` binds a nested table.
 
 ### 0.4.0 Breaking Change
 
@@ -16,6 +18,7 @@
 | --- | --- | --- |
 | `get_service::<T>()` returned `Serv<T>` and panicked when `T` was not registered | It returns `Option<Serv<T>>` | Rename the call to `get_required_service::<T>()` to keep the old behavior. The names now match ASP.NET Core. [Looking up a service](docs/dependency_injection.md#looking-up-a-service) |
 | `get_keyed_service::<T>(key)` returned `Serv<T>` | It returns `Option<Serv<T>>` | Rename the call to `get_required_keyed_service::<T>(key)`. |
+| `configure::<T>("a.b")` bound the TOML key `"a.b"` | It binds the key `b` of the table `a` | Rename a key that contains a dot. |
 
 ### 0.4.0 Change
 
