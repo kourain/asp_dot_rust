@@ -245,7 +245,7 @@ The CORS middleware uses this result to build `Access-Control-Allow-Methods`.
 
 | Result | Route | Methods advertised by CORS |
 | --- | --- | --- |
-| `None` | No matching path | None |
+| `None` | No matching path. Middleware such as static files can still serve it. | All methods allowed by the CORS policy |
 | `Some(empty_set)` | An endpoint registered with `app.map` accepts any method | All methods allowed by the CORS policy |
 | `Some(nonempty_set)` | The route has explicitly registered methods | Registered methods allowed by the CORS policy |
 

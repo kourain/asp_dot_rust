@@ -271,7 +271,7 @@ async fn cors_preserves_vary_and_routes_ordinary_options() {
             .collect();
         assert!(vary.contains(&"Accept-Language") && vary.contains(&"Origin"), "{response}");
     }
-    for (path, methods) in [("/any-method", "GET"), ("/missing-route", "")] {
+    for (path, methods) in [("/any-method", "GET"), ("/missing-route", "GET")] {
         let response = raw_request(port, "OPTIONS", path, "Origin: https://example.test\r\nAccess-Control-Request-Method: GET\r\n").await;
         assert_eq!(status_of(&response), 204);
         assert_eq!(header_of(&response, "access-control-allow-methods").as_deref(), Some(methods));

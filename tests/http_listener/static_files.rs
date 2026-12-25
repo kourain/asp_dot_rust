@@ -81,6 +81,8 @@ async fn static_files_serve_single_byte_ranges_and_forward_other_methods() {
     let preflight = raw_request(port, "OPTIONS", "/sample.txt", "Origin: https://example.test\r\nAccess-Control-Request-Method: GET\r\n").await;
     assert_eq!(status_of(&preflight), 204);
     assert_eq!(header_of(&preflight, "access-control-allow-origin").as_deref(), Some("https://example.test"));
+    let methods = header_of(&preflight, "access-control-allow-methods").unwrap();
+    assert!(methods.split(", ").any(|method| method == "GET"), "{methods:?}");
     fs::remove_dir_all(root).unwrap();
 }
 

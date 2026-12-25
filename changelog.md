@@ -18,6 +18,7 @@
 - The 400, 401, 404, 405, 429 and unhandled 500 responses of the framework have the `Content-Type` `text/plain; charset=utf-8`. Browsers had to guess the type. Binding errors now name the charset too.
 - An HTTP/1.1 request with a missing, repeated or invalid `Host` header gets 400, as RFC 9112 requires. [Connection handling](docs/hyper_server.md#connection-and-request-handling)
 - `#[derive(DependencyInjectableService)]` accepts generic structs, such as `Repository<T>`. It used to fail to compile. Needs `asp_dot_rust_macros` 0.3.3. [Generic services](docs/dependency_injection.md#generic-services)
+- A CORS preflight for a path without a route lists the methods of the policy. The list was empty, so browsers blocked requests that static files or other middleware answer. [Resolving a request](docs/routing.md#resolving-a-request-found--notfound--methodnotallowed)
 
 ### 0.3.4 Change
 
