@@ -36,7 +36,8 @@ impl ConfigurationServiceBuilder {
         );
         _self
     }
-    /// Bind the configuration of type T to the section `key`, it is updated from any file.
+    /// Bind the configuration of type T to the section `key`, such as `mail` or `mail.smtp`. From the lowest
+    /// priority to the highest, it is made of environment variables, any file, startup arguments, and `update`.
     /// Nothing is read here, the value is `None` until the builder is consumed.
     pub fn configure<T>(&mut self, key: &'static str) -> &mut Self
     where

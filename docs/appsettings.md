@@ -73,12 +73,54 @@ let hosts: Vec<String> = Environment::gets("ALLOWED_HOSTS");
 
 `Environment` is a static configuration entry. TOML reloads leave it unchanged. The built-in `hyper_server` binding reads only the default `appsettings.toml` unless you [change its file policy](./hyper_server.md#configure-the-listener).
 
+## Configuration sources
+
+An entry bound with `configure::<T>(key)` is made of four sources. Each one replaces the values of the sources above it, key by key:
+
+| Order | Source | `port` in the entry `mail.smtp` |
+| --- | --- | --- |
+| 1 | Environment variables | `ASP_RS_MAIL__SMTP__PORT=25`, or `ASP_DOT_RUST_MAIL__SMTP__PORT=25` with a lower priority |
+| 2 | TOML files | `port = 25` below `[mail.smtp]` |
+| 3 | [Startup arguments](./command_line_args.md#arguments-for-configuration-entries) | `--mail.smtp.port 25` |
+| 4 | Code | `builder.configuration.update::<SmtpConfiguration>(\|smtp\| smtp.port = 25)` |
+
+> This differs from ASP.NET Core, where an environment variable replaces a value in `appsettings.json`. Here a TOML file replaces the variable. Leave a key out of the files when a variable supplies it, for example a password.
+
+A dot in a key separates the levels of nested tables, as in a TOML header. `configure::<SmtpConfiguration>("mail.smtp")` binds the table `[mail.smtp]`, and another entry can bind the whole table `mail`.
+
+```toml
+[mail.smtp]
+host = "smtp.example.com"
+port = 587
+```
+
+```rust
+#[derive(Clone, Default, serde::Deserialize)]
+struct SmtpConfiguration {
+    host: String,
+    port: u16,
+    // ASP_RS_MAIL__SMTP__PASSWORD
+    password: String,
+}
+
+builder.configuration.configure::<SmtpConfiguration>("mail.smtp");
+```
+
+The names of variables follow these rules:
+
+- Two underscores separate the levels. A single underscore belongs to a name, so `ASP_RS_HYPER_SERVER__MAX_HTTP2_REQUESTS_PER_SOCKET` sets `max_http2_requests_per_socket` in the entry `hyper_server`.
+- A part in upper case means the same name in lower case. Write any other name exactly, such as `ASP_RS_CACHE__maxSize`.
+
+The text of a variable or an argument becomes the type of its field. A `String` keeps the text, a number or `bool` is parsed, and a list is separated by `;` or `,`. Tables and lists of tables need a TOML file.
+
+Variables and arguments are read once, by `build()`. A reload of a file combines the new content with the same variables, arguments and code. Entries made by `insert::<T>()` read none of these sources.
+
 ## Core concepts
 
 | Concept | API | Purpose |
 | ------- | --- | ------- |
 | File | `add_toml_file(path, watch_file_change)` | Adds a TOML file. Nothing is read yet. `watch_file_change` tells if a change of the file reloads the configuration. |
-| Entry | `configure::<T>(key)` | Binds the top-level value at `key` to `T`. The entry has no value until a file loads it. |
+| Entry | `configure::<T>(key)` | Binds the value at `key`, such as `mail` or `mail.smtp`, to `T`. The entry has no value until one of its [sources](#configuration-sources) supplies it. |
 | Entry with a policy | `configure_entry::<T>(key, allow_file)` | Same as `configure`, `allow_file` tells which files may update the entry. |
 | Static entry | `insert::<T>(\|cfg\| ...)` | Builds `T` from `T::default()` and the closure, no file changes it. |
 | Load | `build()` | `ApplicationBuilder::build()` loads files synchronously in registration order. `Application::run()` later builds the middleware pipeline and starts the listeners. |
@@ -179,19 +221,20 @@ impl RateLimiterService {
 
 - A missing or invalid file is logged as an error and skipped. The default `appsettings.toml` is optional, so its absence is only logged as information. If the parent directory is watched, creating or fixing the file can trigger a reload.
 - A missing or invalid section preserves the current value. An entry created with `configure()` starts empty. One created with `configure_default_entry()` starts with `T::default()`.
-- A deserialization failure logs the file, the type, the key and what the type expects, such as `mail.port: expected u16`. A syntax error logs the line and column. The log never contains the configured value, because it can be a secret.
+- A deserialization failure logs the source, the type, the key and what the type expects, such as `mail.port: expected u16`. A syntax error logs the line and column. The log never contains the configured value, because it can be a secret.
 - Use `capture().has_value()` to check an entry that may be empty.
 
 ## Known limitations
 
-- Lookup uses one literal top-level key. Its value can be a scalar, array or table that deserializes into `T`. A key such as `"Section:SubSection"` is looked up literally. Environment variables do not override TOML keys.
+- A TOML key that contains a dot, such as `"a.b" = 1`, cannot be bound.
+- When several files supply the same entry, the [last one](#hot-reload) supplies all of it. Files are not merged key by key.
 
 ## API summary
 
 | Method | On | Description |
 | ------ | -- | ----------- |
 | `add_toml_file(path, watch_file_change)` | `ConfigurationServiceBuilder` | Add a TOML file, nothing is read. |
-| `configure::<T>(key)` | `ConfigurationServiceBuilder` | Bind `key` to `T`, updated from any file. |
+| `configure::<T>(key)` | `ConfigurationServiceBuilder` | Bind `key` to `T`, updated from variables, any file and startup arguments. |
 | `configure_entry::<T>(key, allow_file)` | `ConfigurationServiceBuilder` | Same as `configure`, with a `CfgEntryAllowReloadFile` policy. |
 | `configure_default_entry::<T>(key, policy)` | `ConfigurationServiceBuilder` | Bind a key with an initial `T::default()` and a file policy. |
 | `insert::<T>(custom)` | `ConfigurationServiceBuilder` | Replace the entry with a static value made from `T::default()` and `custom`. |

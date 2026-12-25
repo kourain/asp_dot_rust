@@ -1,4 +1,7 @@
-use super::toml_error::describe_type_error;
+use super::{
+    layers::Layers,
+    value::{KEY_SEPARATOR, Value},
+};
 use crate::{ArcAny, dependency_injection::CfgReload, logging::LOGGER};
 use std::any::Any;
 use arc_swap::ArcSwapOption;
@@ -47,23 +50,24 @@ impl CfgEntryAllowReloadFile {
     }
 }
 
-/// A change made in code, applied again after every value read from a file.
+/// A change made in code, applied again after every value read from the other sources.
 type PostConfigure = Box<dyn Fn(&mut dyn Any) + Send + Sync>;
 
-/// Reads an entry from the priority, the content and the path of a file.
-type Updator = Box<dyn Fn(usize, &toml::Value, &str, &[PostConfigure]) + Send + Sync>;
+/// Reads an entry from the priority of its file, if it has one, the value, and the name of its source.
+type Updator = Box<dyn Fn(Option<usize>, Value, &str, &[PostConfigure]) + Send + Sync>;
 
 pub struct CfgEntry {
     /// an `EntryValue<T>` of the type the entry was made for
     value: ArcAny,
     type_name: &'static str,
+    key: &'static str,
     updator: Option<Updator>,
     allow_file: CfgEntryAllowReloadFile,
     post_configures: Vec<PostConfigure>,
 }
 
 impl CfgEntry {
-    /// An entry bound to the section `toml_key`, its value is `None` until a file loads it.
+    /// An entry bound to the section `toml_key`, its value is `None` until a file or another source loads it.
     pub(crate) fn create_new<T>(toml_key: &'static str, allow_file: CfgEntryAllowReloadFile, default_value: EntryValue<T>) -> Self
     where
         T: DeserializeOwned + Send + Sync + 'static,
@@ -71,29 +75,26 @@ impl CfgEntry {
         let target = default_value.clone();
         // Missing or invalid sections retain the last successful value and its priority.
         let winning_file = std::sync::Mutex::new(None);
-        let updator: Updator = Box::new(move |priority, toml_value, file, post_configures| {
-            // a section that is not in this file keeps the current value
-            let Some(section) = toml_value.get(toml_key) else {
-                return;
-            };
+        let updator: Updator = Box::new(move |priority, value, source, post_configures| {
             let mut winner = winning_file.lock().unwrap();
-            if winner.is_some_and(|index| index > priority) {
+            if *winner > priority {
                 return;
             }
-            match section.clone().try_into::<T>() {
+            match value.read::<T>() {
                 Ok(mut new_value) => {
                     for post_configure in post_configures {
                         post_configure(&mut new_value);
                     }
-                    *winner = Some(priority);
+                    *winner = priority;
                     target.store(Some(Arc::new(new_value)));
                 }
-                Err(e) => LOGGER::warn(format!("Failed to parse [{toml_key}] of {file} as {}: {}", std::any::type_name::<T>(), describe_type_error(&e, toml_key))),
+                Err(error) => LOGGER::warn(format!("Failed to parse [{toml_key}] of {source} as {}: {}", std::any::type_name::<T>(), error.describe(toml_key))),
             }
         });
         Self {
             value: default_value as ArcAny,
             type_name: std::any::type_name::<T>(),
+            key: toml_key,
             updator: Some(updator),
             allow_file,
             post_configures: Vec::new(),
@@ -113,7 +114,7 @@ impl CfgEntry {
         let value: EntryValue<T> = Arc::new(ArcSwapOption::new(Some(Arc::new(T::default()))));
         Self::create_new(toml_key, allow_file, value)
     }
-    /// An entry with a value that no file changes.
+    /// An entry with a value that no other source changes.
     pub fn from_static_entry<T>(value: T) -> Self
     where
         T: Send + Sync + 'static,
@@ -122,6 +123,7 @@ impl CfgEntry {
         Self {
             value: value as ArcAny,
             type_name: std::any::type_name::<T>(),
+            key: "",
             updator: None,
             allow_file: CfgEntryAllowReloadFile::NotAllowed,
             post_configures: Vec::new(),
@@ -141,11 +143,26 @@ impl CfgEntry {
         }));
     }
 
-    pub(crate) fn update_from_toml(&self, priority: usize, toml_value: &toml::Value, full_path_file: &str, is_first_time: bool) {
-        if let Some(updatetor) = &self.updator
+    /// A section that is not in this file keeps the current value.
+    pub(super) fn update_from_toml(&self, priority: usize, toml_value: &toml::Value, layers: &Layers, full_path_file: &str, is_first_time: bool) {
+        if let Some(updator) = &self.updator
             && (self.allow_file.is_allow(full_path_file) || (is_first_time && self.allow_file.is_not_allowed()))
+            && let Some(section) = self.key.split(KEY_SEPARATOR).try_fold(toml_value, |table, key| table.get(key))
+            && let Some(value) = layers.merge(self.key, Some(section.clone().into()))
         {
-            updatetor(priority, toml_value, full_path_file, &self.post_configures);
+            match layers.contains(self.key) {
+                true => updator(Some(priority), value, &format!("{full_path_file}, environment variables and startup arguments"), &self.post_configures),
+                false => updator(Some(priority), value, full_path_file, &self.post_configures),
+            }
+        }
+    }
+
+    /// Reads an entry that no file has supplied.
+    pub(super) fn update_without_file(&self, layers: &Layers) {
+        if let Some(updator) = &self.updator
+            && let Some(value) = layers.merge(self.key, None)
+        {
+            updator(None, value, "environment variables and startup arguments", &self.post_configures);
         }
     }
 
