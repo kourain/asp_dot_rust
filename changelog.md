@@ -14,6 +14,7 @@
 - An action result that fails to serialize logs an error. It returned 500 without a trace in release builds.
 - `Raw`, `Json`, `Xml` and models keep a `Content-Type` that the action sets, such as `image/png` or `application/problem+json`. They used to replace it. [Action results](docs/routing.md#action-results)
 - `Set-Cookie` and `Vary` headers of an action result or an error response are added to the ones that middleware has set. They used to replace them, so a session cookie could get lost.
+- `Body` and `FromBody` read `application/*+json` and `application/*+xml` bodies, such as `application/cloudevents+json`. They used to answer 422.
 
 ### 0.3.4 Change
 

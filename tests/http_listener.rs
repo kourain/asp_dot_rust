@@ -674,6 +674,9 @@ async fn controller_validates_only_dtos_that_implement_validate() {
     for (method, path, media, body, status, expected) in [
         ("POST", "/search-form", form, "term=hello", 200, "hello"),
         ("QUERY", "/search", json, r#"{"term":"hello"}"#, 200, "hello"),
+        ("QUERY", "/search", "application/cloudevents+json; charset=utf-8", r#"{"term":"hello"}"#, 200, "hello"),
+        ("QUERY", "/search", "Application/SOAP+XML", "<root><term>hello</term></root>", 200, "hello"),
+        ("QUERY", "/search", "text/x+json", r#"{"term":"hello"}"#, 415, "unsupported Content-Type: text/x+json"),
         ("POST", "/limited-form", form, "term=abc", 200, "abc"),
         ("POST", "/limited-form", form, "term=abcd", 422, error),
         ("POST", "/limited-body", json, r#"{"term":"abc"}"#, 200, "abc"),

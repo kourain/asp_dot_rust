@@ -63,6 +63,8 @@ async fn from_body_binds_single_fields_of_json_and_xml() {
         (json, r#"{"name":"a","age":1,"nick":null,"tags":["t"]}"#, r#"a 1 None ["t"]"#),
         (json, r#"{"name":"a","age":1,"age":2,"tags":[]}"#, "a 2 None []"),
         (xml, "<user><name>Ada</name><age>36</age><tags>x</tags></user>", r#"Ada 36 None ["x"]"#),
+        ("application/merge-patch+json", r#"{"name":"Ada","age":36,"tags":[]}"#, "Ada 36 None []"),
+        ("application/atom+xml", "<user><name>Ada</name><age>36</age><tags>x</tags></user>", r#"Ada 36 None ["x"]"#),
     ] {
         let response = post_with(port, "/fields-body", media, body).await;
         assert_eq!(status_of(&response), 200, "{body}: {response}");
@@ -104,7 +106,7 @@ async fn body_binders_rewind_so_whole_and_field_binders_can_share_a_body() {
         assert_eq!(body_of(&response), "hello world");
     }
     let json = r#"{"term":"t"}"#;
-    for media in ["application/json", ";charset=utf-8"] {
+    for media in ["application/json", ";charset=utf-8", "application/cloudevents+json"] {
         let response = post_with(port, "/field-then-raw-body", media, json).await;
         assert_eq!(status_of(&response), 200, "{response}");
         assert_eq!(body_of(&response), format!("t|{json}"));
