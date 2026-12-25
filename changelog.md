@@ -20,6 +20,7 @@
 ### 0.3.5 Fix
 
 - `Body` and `FromBody` read `application/*+json` and `application/*+xml` bodies, such as `application/cloudevents+json`. They used to answer 422.
+- Several HTTP methods can share a path that has text on both sides of a parameter, such as `/report-{id}.pdf`. Startup could panic with a conflict between routes that did not conflict.
 
 ## 0.3.4
 
