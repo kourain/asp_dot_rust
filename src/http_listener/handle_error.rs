@@ -156,8 +156,11 @@ impl HandleError {
                 http_context.request.uri,
                 start.elapsed().as_secs_f64() * 1000.0
             ));
+            let already_finished = http_context.response.has_finished();
             if let Err(error) = http_context.response.complete_async().await {
-                LOGGER::error(format!("Response not fully written: {error}"));
+                let message = format!("Response not fully written: {error}");
+                // The client is gone, unless the application added a body to a finished response.
+                if already_finished { LOGGER::error(message) } else { LOGGER::debug(message) }
             }
         };
 

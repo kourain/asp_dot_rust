@@ -1,6 +1,6 @@
 use asp_dot_rust::{
     ApplicationBuilder,
-    logging::{LOGGER, LogCommand},
+    logging::{LOGGER, LogCommand, LogLevel},
 };
 use serde::Deserialize;
 
@@ -66,4 +66,25 @@ async fn configuration_errors_name_the_place_but_not_the_value() {
 
     let missing = message_for("[account]\nretries = 3\n");
     assert!(missing.contains("missing field `password`"), "{missing}");
+}
+
+#[tokio::test]
+async fn only_a_missing_file_that_was_added_is_an_error() {
+    let name = format!("asp-config-{}.toml", uuid::Uuid::now_v7());
+    let mut logs = LOGGER::spawn_log_receiver();
+    let mut builder = ApplicationBuilder::new("TestTomlMissingFiles");
+    builder.configuration.add_toml_file(&name, false);
+    builder.configuration.build();
+    let mut levels = Vec::new();
+    while let Ok(command) = logs.try_recv() {
+        if let LogCommand::Log(log) = command
+            && log.message.contains("does not exist")
+            && (log.message.contains(&name) || log.message.contains("appsettings.toml"))
+        {
+            levels.push((log.message.contains(&name), log.level));
+        }
+    }
+    assert!(levels.contains(&(false, LogLevel::Info)), "{levels:?}");
+    assert!(levels.contains(&(true, LogLevel::Error)), "{levels:?}");
+    assert!(!levels.contains(&(false, LogLevel::Error)), "{levels:?}");
 }

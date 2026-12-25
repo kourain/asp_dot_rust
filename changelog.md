@@ -21,6 +21,7 @@
 - A CORS preflight for a path without a route lists the methods of the policy. The list was empty, so browsers blocked requests that static files or other middleware answer. [Resolving a request](docs/routing.md#resolving-a-request-found--notfound--methodnotallowed)
 - A client that still uploads can read an early response, such as 413 or 401. The server closed the connection at once, which often destroyed the response on its way. [Connection handling](docs/hyper_server.md#connection-and-request-handling)
 - Entries logged just before the process ends are written to the console, also when startup panics. They could get lost, for example the reason why a configuration file was skipped. [Logging](docs/logging.md#known-limitations)
+- Connections that a client breaks are logged at the Debug level with the client address, and a missing default `appsettings.toml` as information. Both used to be errors. [Logging](docs/logging.md#built-in-request-logging)
 
 ### 0.3.4 Change
 

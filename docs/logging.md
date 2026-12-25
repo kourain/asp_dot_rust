@@ -70,7 +70,7 @@ repeatedly; logging resumes correctly after a prior `disable()`.
 
 ## Built-in request logging
 
-Requests that finish the middleware pipeline produce an Info access log with the remote address, method, HTTP version, response status, URI and elapsed time. A request that the framework refuses for its `Host`, header size or declared body length (400, 431 or 413) logs a warning and returns before reaching this pipeline. A 503 from the [concurrent request limit](./hyper_server.md) also bypasses the pipeline and its access log.
+Requests that finish the middleware pipeline produce an Info access log with the remote address, method, HTTP version, response status, URI and elapsed time. A request that the framework refuses for its `Host`, header size or declared body length (400, 431 or 413) logs a warning and returns before reaching this pipeline. A 503 from the [concurrent request limit](./hyper_server.md) also bypasses the pipeline and its access log. A connection that fails because its client disconnects, breaks the protocol or reads too slowly is logged at the Debug level with the client address.
 
 ```txt
 [INF] 2026-10-04 12:00:00 127.0.0.1:51514 GET HTTP/1.1 200 OK /users/42 in 1.230 ms

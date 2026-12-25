@@ -899,6 +899,20 @@ async fn an_error_that_carries_its_response_is_handled_without_a_log() {
     .expect("the request was not logged");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn client_faults_are_not_logged_as_errors() {
+    let mut logs = LOGGER::spawn_log_receiver();
+    let port = start_server(|_| {}).await;
+    for bytes in [b"no HTTP at all\r\n\r\n".as_slice(), b"GET /complete/text HTTP/1.1\r\nHost: loc"] {
+        let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let client = socket.local_addr().unwrap().to_string();
+        socket.write_all(bytes).await.unwrap();
+        drop(socket);
+        let log = wait_for_log(&mut logs, &format!("connection from {client} failed")).await;
+        assert_eq!(log.level, LogLevel::Debug, "{}", log.message);
+    }
+}
+
 async fn wait_for_log(logs: &mut asp_dot_rust::logging::LogReceiver, needle: &str) -> asp_dot_rust::logging::LogInfo {
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {

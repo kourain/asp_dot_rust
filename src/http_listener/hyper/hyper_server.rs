@@ -15,7 +15,7 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
 pub(crate) async fn serve_listeners<S, F>(
     listeners: Vec<TcpListener>,
-    scheme: &str,
+    scheme: &'static str,
     app_service_provider: Arc<ServiceProviderScope>,
     middleware_pipeline: MiddlewareNext,
     limits: &ServerLimits,
@@ -89,7 +89,8 @@ where
                             if let Err(e) =
                                 super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots, shutdown, activity).await
                             {
-                                LOGGER::error(format!("Error occurred: {}", e));
+                                // The client disconnected, broke the protocol or was too slow.
+                                LOGGER::debug(format!("{scheme} connection from {client_addr} failed: {e}"));
                             }
                         });
                     }
