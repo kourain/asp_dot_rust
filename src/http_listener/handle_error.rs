@@ -1,7 +1,7 @@
 #[cfg(panic = "abort")]
 use crate::http_context::HttpHeaderExt;
 use crate::{
-    http_context::{HttpContext, HttpResponse, ResponseHead},
+    http_context::{HttpContext, HttpResponse, ResponseHead, merge_headers},
     logging::LOGGER,
     middleware::MiddlewareNext,
 };
@@ -128,7 +128,7 @@ impl HandleError {
                     let error_response = error.into_response().unwrap_or_default();
                     response.reset_error(error_response.status_code);
                     response.headers.remove(header::CONTENT_TYPE);
-                    response.headers.extend(error_response.headers);
+                    merge_headers(&mut response.headers, error_response.headers);
                     response.body = error_response.body;
                     for name in [header::CONTENT_LENGTH, header::TRANSFER_ENCODING, header::TRAILER] {
                         response.headers.remove(name);
