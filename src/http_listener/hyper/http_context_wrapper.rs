@@ -10,7 +10,9 @@ use std::{
     time::Duration,
 };
 use tokio::sync::OwnedSemaphorePermit;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::task_tracker::TaskTrackerToken};
+
+use super::shutdown::Shutdown;
 
 /// Keep an open connection busy until both middleware and the response body finish.
 pub(crate) struct RequestGuard {
@@ -23,10 +25,12 @@ pub(crate) struct RequestGuard {
     action_timed_out: AtomicBool,
     #[cfg(feature = "websocket")]
     upgraded: AtomicBool,
+    /// The host waits for this request when it stops.
+    _running: TaskTrackerToken,
 }
 
 impl RequestGuard {
-    pub(super) fn start(activity: &Arc<Activity>, slot: Option<OwnedSemaphorePermit>, abort: &CancellationToken, disconnect_timeout: Duration) -> Arc<Self> {
+    pub(super) fn start(activity: &Arc<Activity>, slot: Option<OwnedSemaphorePermit>, shutdown: &Shutdown, abort: &CancellationToken, disconnect_timeout: Duration) -> Arc<Self> {
         activity.begin_work();
         // Shutdown and ctx.abort() interrupt cleanup. A transport disconnect only
         // signals the public token, leaving the parent available for a hard stop.
@@ -40,6 +44,7 @@ impl RequestGuard {
             action_timed_out: AtomicBool::new(false),
             #[cfg(feature = "websocket")]
             upgraded: AtomicBool::new(false),
+            _running: shutdown.requests.token(),
         })
     }
 

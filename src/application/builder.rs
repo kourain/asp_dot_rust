@@ -1,7 +1,7 @@
 use crate::{
     Application,
     configuration::{Environment, HostBuilder, WebHostConfig},
-    hosted_service::{ApplicationHostedService, ConfigurationWatcherBackgroundService, WebApplicationHostService},
+    hosted_service::{ApplicationHostedService, ApplicationLifetime, ConfigurationWatcherBackgroundService, WebApplicationHostService},
     logging::LOGGER,
     middleware::app_middlewares::ApplicationMiddlewaresBuilder,
     services::{
@@ -171,6 +171,7 @@ impl ApplicationBuilder {
         service.options = self.configuration.get::<HostBuilder>().capture().unwrap().service_provider;
         let configuration = Arc::new(self.configuration.build());
         service.add_instance::<ConfigurationService>(configuration.clone(), ServiceType::Singleton);
+        service.add_instance(Arc::new(ApplicationLifetime::default()), ServiceType::Singleton);
         service.add_singleton::<RoutingService>();
         if service.options.validate_on_build {
             service.validate_registered_services(&configuration);
