@@ -81,7 +81,7 @@ Stop the server with Ctrl+C. To use another port, call `builder.with_http_port(3
 - [Middleware](docs/middleware.md), [dependency injection](docs/dependency_injection.md) and [logging](docs/logging.md)
 - [Configuration and environment](docs/appsettings.md), [command-line arguments](docs/command_line_args.md) and [server limits and TLS](docs/hyper_server.md)
 - [Streaming responses](docs/stream_response.md), [compression](docs/compression.md) and [WebSockets](docs/web_sockets.md)
-- [Upgrading to 0.3.2](changelog.md#032-breaking-change) and [macro changes](asp_dot_rust_macros/changelog.md#031)
+- [Upgrading to 0.3.3](changelog.md#033-breaking-change) and [macro changes](asp_dot_rust_macros/changelog.md#032)
 
 ## License
 

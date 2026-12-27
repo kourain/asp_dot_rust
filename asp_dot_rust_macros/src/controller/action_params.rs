@@ -4,7 +4,7 @@ use syn::{FnArg, Pat, PatType, Type, ext::IdentExt, spanned::Spanned};
 
 use super::{attribute::attr_named, bind::BindOptions, validation::ControllerActionValidation};
 use crate::utils::compiler_error::create_compiler_error;
-use crate::utils::extract_type::type_name;
+use crate::utils::extract_type::{extract_wrapper_inner, type_name};
 use crate::utils::find_crate::asp_dot_rust_crate_path;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -169,4 +169,40 @@ pub fn generate_bind_code(params: &[ActionParam]) -> (TokenStream2, Vec<TokenStr
     }
 
     (quote! { #(#lets)* }, args)
+}
+
+/// `ActionRoute` calls that document the parameters in the OpenAPI document: route and query
+/// parameters, the body or form fields, or the whole body. A type without `JsonSchema` gets an empty schema.
+pub fn generate_doc_calls(params: &[ActionParam]) -> Vec<TokenStream2> {
+    let main = asp_dot_rust_crate_path();
+    let doc = quote!(#main::controller::openapi);
+    params
+        .iter()
+        .filter(|param| param.kind != BinderKind::CancellationToken)
+        .filter_map(|param| {
+            let wrapper_name = type_name(&param.wrapper)?.to_string();
+            let inner = extract_wrapper_inner(&param.wrapper, &wrapper_name)?;
+            // FromOptionQuery<T> and FromQuery<Option<T>> are optional, the schema is the one of T.
+            let (inner, optional) = match extract_wrapper_inner(&inner, "Option") {
+                Some(value) => (value, true),
+                None => (inner, wrapper_name.starts_with("FromOption")),
+            };
+            let required = !optional && param.bind.default.is_none();
+            let name = param.bind.name.as_ref().map_or_else(|| param.name.unraw().to_string(), syn::LitStr::value);
+            let schema = quote! {{
+                #[allow(unused_imports)]
+                use #doc::{SchemaFallback as _, SchemaFromJsonSchema as _};
+                (&&#doc::SchemaOf::<#inner>::new()).schema()
+            }};
+            Some(match param.kind {
+                BinderKind::FromRoute => quote! { .with_parameter(#doc::ParameterDoc::new(#name, #doc::ParameterLocation::Path, true, #schema)) },
+                BinderKind::FromQuery => quote! { .with_parameter(#doc::ParameterDoc::new(#name, #doc::ParameterLocation::Query, #required, #schema)) },
+                BinderKind::FromBody => quote! { .with_body_field(#doc::BodyEncoding::Serialized, #name, #required, #schema) },
+                BinderKind::FromForm => quote! { .with_body_field(#doc::BodyEncoding::Form, #name, #required, #schema) },
+                BinderKind::Body => quote! { .with_request_body(#doc::BodyEncoding::Serialized, #required, #schema) },
+                BinderKind::Form => quote! { .with_request_body(#doc::BodyEncoding::Form, #required, #schema) },
+                BinderKind::CancellationToken => return None,
+            })
+        })
+        .collect()
 }

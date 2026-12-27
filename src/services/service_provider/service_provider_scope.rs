@@ -114,6 +114,7 @@ impl ServiceProviderScope {
         }
     }
 
+    #[cfg(feature = "openapi")]
     pub(crate) fn store_instace_if_exist<T: DependencyInjectableService>(&mut self, service: Arc<T>) {
         if self.instance_map.contains_key(&TypeId::of::<T>()) {
             self.store_instance(service);

@@ -4,8 +4,9 @@ use quote::{ToTokens, quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Attribute, Expr, ExprLit, ImplItem, ItemImpl, Lit, LitStr, Meta, Token, parse::ParseStream, parse_macro_input, punctuated::Punctuated};
 
-use crate::controller::action_params::{generate_bind_code, parse_action_params};
+use crate::controller::action_params::{generate_bind_code, generate_doc_calls, parse_action_params};
 use crate::controller::attribute::{attr_name, attr_named, attr_path_named, is_attr_attr, merged_attribute_calls, parse_attr_entries};
+use crate::controller::produces::{is_produces_attr, parse_produces, produces_calls};
 use crate::utils::compiler_error::create_compiler_error;
 use crate::utils::find_crate::asp_dot_rust_crate_path;
 use crate::utils::macros::{ok_or_error, some_or_error};
@@ -240,6 +241,10 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
         Ok(entries) => entries,
         Err(error) => return error,
     };
+    let impl_produces = match parse_produces(&input_impl.attrs, "the controller impl") {
+        Ok(produces) => produces,
+        Err(error) => return error,
+    };
     let mut route_registration = RouteRegistration {
         match_route: Vec::new(),
         registrations: Vec::new(),
@@ -249,7 +254,7 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
     // Attribute macros disappear after expansion. Keep their source identifiers on
     // macro references so IDEs can resolve hover independently of registration spans.
     let mut attribute_names: Vec<_> = input_impl.attrs.iter()
-        .filter(|attr| is_attr_attr(attr) || attr_named(attr, "controller_inject"))
+        .filter(|attr| is_attr_attr(attr) || is_produces_attr(attr) || attr_named(attr, "controller_inject"))
         .filter_map(|attr| attr_name(attr).cloned())
         .collect();
     for impl_item in &mut input_impl.items {
@@ -264,7 +269,7 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
             }
         }
         attribute_names.extend(impl_method.attrs.iter()
-            .filter(|attr| is_route_path(attr.path()) || is_attr_attr(attr))
+            .filter(|attr| is_route_path(attr.path()) || is_attr_attr(attr) || is_produces_attr(attr))
             .filter_map(|attr| attr_name(attr).cloned()));
         let method_name_lit = LitStr::new(&method_name.to_string(), method_name.span());
         let cfg_attrs: Vec<_> = impl_method.attrs.iter().filter(|attr| attr.path().is_ident("cfg")).collect();
@@ -273,7 +278,25 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
             Ok(entries) => entries,
             Err(error) => return error,
         };
-        let attribute_calls = merged_attribute_calls(&impl_entries, &method_entries);
+        let method_produces = match parse_produces(&impl_method.attrs, &format!("`{}`", method_name)) {
+            Ok(produces) => produces,
+            Err(error) => return error,
+        };
+        let mut attribute_calls = merged_attribute_calls(&impl_entries, &method_entries);
+        attribute_calls.extend(produces_calls(&impl_produces, &method_produces));
+        // The parameters are documented on each route, so they are read before the routes are registered.
+        let params = if impl_method.attrs.iter().any(|attr| is_route_path(attr.path())) {
+            if &method_name.to_string() == "new" {
+                return create_compiler_error(method_name, "fn `new` is DependencyInjectFn, cann't use as a route");
+            }
+            match parse_action_params(&mut impl_method.sig.inputs, method_name) {
+                Ok(params) => params,
+                Err(error) => return error,
+            }
+        } else {
+            Vec::new()
+        };
+        attribute_calls.extend(generate_doc_calls(&params));
         let mut is_route = false;
 
         for attr in impl_method.attrs.iter().filter(|attr| is_route_path(attr.path())) {
@@ -316,13 +339,6 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
             };
         }
         if is_route {
-            if &method_name.to_string() == "new" {
-                return create_compiler_error(method_name, "fn `new` is DependencyInjectFn, cann't use as a route");
-            }
-            let params = match parse_action_params(&mut impl_method.sig.inputs, method_name) {
-                Ok(p) => p,
-                Err(e) => return e,
-            };
             let (bind_lets, bind_args) = generate_bind_code(&params);
             route_registration.push_match_route(&method_name_lit, method_name, &impl_method.sig, bind_lets, &bind_args, &cfg_attrs);
             if let syn::ReturnType::Type(_, ty) = &mut impl_method.sig.output {
@@ -331,8 +347,8 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
         }
     }
 
-    // the #[attr] of the impl are consumed here, left in the output they would expand on the impl and fail
-    input_impl.attrs.retain(|attr| !is_attr_attr(attr));
+    // the #[attr] and #[produces] of the impl are consumed here, left in the output they would expand on the impl and fail
+    input_impl.attrs.retain(|attr| !is_attr_attr(attr) && !is_produces_attr(attr));
 
     let match_routes = route_registration.match_route;
     let action_route_registrations = route_registration.registrations;

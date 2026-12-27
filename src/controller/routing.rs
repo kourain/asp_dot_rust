@@ -3,8 +3,12 @@ use std::collections::HashMap;
 use crate::{
     AspError, AspResult,
     controller::{ActionResult, BindError, results},
+    controller::openapi::{BodyEncoding, ParameterDoc, ProducesResponse, SchemaFn},
     services::routing::RouteAttributeMap,
 };
+
+#[cfg(feature = "openapi")]
+use crate::controller::openapi::{ActionDoc, BodyFieldDoc, RequestBodyContent, RequestBodyDoc};
 
 #[deprecated(note = "Routing will be removed, use Controller instead")]
 pub use crate::controller::Controller as Routing;
@@ -53,6 +57,9 @@ pub struct ActionRoute {
     pub method: Vec<&'static str>,
     pub route: &'static str,
     pub route_attribute_map: RouteAttributeMap,
+    /// What the OpenAPI document shows for this action.
+    #[cfg(feature = "openapi")]
+    pub(crate) doc: ActionDoc,
 }
 
 impl ActionRoute {
@@ -62,6 +69,8 @@ impl ActionRoute {
             method,
             route,
             route_attribute_map: HashMap::default(),
+            #[cfg(feature = "openapi")]
+            doc: ActionDoc::default(),
         }
     }
 
@@ -69,6 +78,44 @@ impl ActionRoute {
     /// Read the value with `EndpointMetadata::get::<T>` using its exact stored type.
     pub fn with_attribute<V: std::any::Any + Send + Sync + 'static>(mut self, key: &'static str, value: V) -> Self {
         self.route_attribute_map.insert(key, Box::new(value));
+        self
+    }
+
+    /// Documents a response. A response with the same status is replaced, so an action
+    /// overrides what its controller declares. `#[produces(status, Type)]` calls it.
+    #[cfg_attr(not(feature = "openapi"), allow(unused_mut, unused_variables))]
+    pub fn with_produces(mut self, response: ProducesResponse) -> Self {
+        #[cfg(feature = "openapi")]
+        self.doc.add_produces(response);
+        self
+    }
+
+    /// Documents a route or query parameter. `#[controller_route]` calls it for each binder.
+    #[doc(hidden)]
+    #[cfg_attr(not(feature = "openapi"), allow(unused_mut, unused_variables))]
+    pub fn with_parameter(mut self, parameter: ParameterDoc) -> Self {
+        #[cfg(feature = "openapi")]
+        self.doc.parameters.push(parameter);
+        self
+    }
+
+    /// Documents the whole request body, read with `Body<T>` or `Form<T>`.
+    #[doc(hidden)]
+    #[cfg_attr(not(feature = "openapi"), allow(unused_mut, unused_variables))]
+    pub fn with_request_body(mut self, encoding: BodyEncoding, required: bool, schema: Option<SchemaFn>) -> Self {
+        #[cfg(feature = "openapi")]
+        {
+            self.doc.request_body = Some(RequestBodyDoc { encoding, required, content: RequestBodyContent::Whole(schema) });
+        }
+        self
+    }
+
+    /// Documents one field of the request body, read with `FromBody<T>` or `FromForm<T>`.
+    #[doc(hidden)]
+    #[cfg_attr(not(feature = "openapi"), allow(unused_mut, unused_variables))]
+    pub fn with_body_field(mut self, encoding: BodyEncoding, name: &'static str, required: bool, schema: Option<SchemaFn>) -> Self {
+        #[cfg(feature = "openapi")]
+        self.doc.add_body_field(encoding, BodyFieldDoc { name, required, schema });
         self
     }
 }

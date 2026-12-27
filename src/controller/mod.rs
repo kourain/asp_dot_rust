@@ -30,11 +30,12 @@
 pub mod action_params;
 mod action_result;
 pub mod macro_rules;
+pub mod openapi;
 pub(crate) mod routing;
 pub mod validation;
 
 use crate::dependency_injection::DependencyInjectableController;
-pub use crate::macros::{action_timeout, attr, bind, controller_inject, controller_route, delete, get, head, max_body_size, options, patch, post, put, query, route, validate};
+pub use crate::macros::{action_timeout, attr, bind, controller_inject, controller_route, delete, get, head, max_body_size, options, patch, post, produces, put, query, route, validate};
 pub use action_params::{
     BindError, Body, FieldError, Form, FromBody, FromForm, FromOptionBody, FromOptionForm, FromOptionQuery, FromParamField, FromParamValue, FromQuery, FromRoute, OptionalField, RequiredField,
 };

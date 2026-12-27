@@ -2,8 +2,11 @@
 
 ## 0.3.2
 
-Companion macro release for `asp_dot_rust` 0.3.3.
+Companion macro release for `asp_dot_rust` 0.3.3. The generated code needs that version.
 
+- `#[produces(status)]` and `#[produces(status, Type)]` document the responses of an action, or of every action when placed below `#[controller_route]`. A literal status outside 100 to 599, or declared twice on one item, is a compile error.
+- `#[controller_route]` documents the route, query, body and form binders of each action for the OpenAPI document. The calls record nothing unless `asp_dot_rust` has the `openapi` feature.
+- Action parameters are now parsed before the routes are registered. Diagnostics for invalid parameters are unchanged.
 - `#[controller]` and `#[controller_route]` refer to `async_trait` through `asp_dot_rust::third_party`, so the caller no longer imports it.
 
 ## 0.3.1
