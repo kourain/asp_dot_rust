@@ -21,6 +21,8 @@ async fn main() {
     LOGGER::info("Starting up");
     LOGGER::with_level(LogLevel::Warn);
     LOGGER::warn("Cache miss, falling back to DB");
+    // The console task runs in the background. Give it time before a short program ends.
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
 }
 ```
 
@@ -76,7 +78,10 @@ Requests that finish the middleware pipeline produce an Info access log with the
 [INF] 2026-10-04 12:00:00 127.0.0.1:51514 GET HTTP/1.1 200 OK /users/42 in 1.230 ms
 ```
 
-An unhandled `AspError` produces an error log with the request identifiers. Set
+An `AspError` that reaches the HTTP listener produces an error log with the request
+identifiers, unless it carries a response from `with_error_response` and the response
+has not started. Such an error is handled: the listener sends that response and
+does not log it. For an unhandled error, set
 `RUST_LIB_BACKTRACE=1` before starting the process to include the backtrace
 captured when the `AspError` was created. With `?` converting a different
 error type, this is the conversion point. Backtraces stay in the server log.
@@ -140,7 +145,9 @@ tokio::spawn(async move {
   there is no key/value or JSON output mode.
 - The console level applies process-wide. A custom receiver receives entries at all levels while publishing is enabled.
 - The built-in access-log line does not include `request_id`/`connection_id`
-  (see above) — only the panic line does.
+  (see above) — only the error and panic lines do.
+- The console task writes in the background, so entries logged just before the process
+  exits or panics can be missing. If startup fails, this can hide why a TOML file was skipped.
 - `disable_default_logger()` updates the console flag immediately. The console task checks it after waking to receive a command. A write already in progress can finish.
 - No file rotation or file output built in — plug in your own sink (see
   above) if you need that.
@@ -159,4 +166,4 @@ tokio::spawn(async move {
 | `LOGGER::enable_default_logger()` / `disable_default_logger()` | Turn the built-in console sink on/off without affecting `LOGGER::log`/`enable`/`disable`. |
 | `LOGGER::spawn_log_receiver()` | Get a `LogReceiver` (`broadcast::Receiver<LogCommand>`) to build a custom sink. |
 | `LOGGER::is_running()` | Check whether log publishing is enabled process-wide. |
-| `LOGGER::set_logger_capacity(n)` | Set the broadcast channel capacity before the first logger call creates it. The default is 4096. |
+| `LOGGER::set_logger_capacity(n)` | Set the broadcast channel capacity before the first logger call creates it. The default is 4096. Zero is raised to 1. |

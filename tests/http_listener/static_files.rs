@@ -83,3 +83,41 @@ async fn static_files_serve_single_byte_ranges_and_forward_other_methods() {
     assert_eq!(header_of(&preflight, "access-control-allow-origin").as_deref(), Some("https://example.test"));
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn static_files_content_type_ignores_extension_case() {
+    let root = std::env::temp_dir().join(format!("asp-static-type-{}", uuid::Uuid::now_v7()));
+    fs::create_dir(&root).unwrap();
+    let files = [
+        ("LOGO.PNG", Some("image/png")),
+        ("photo.Jpg", Some("image/jpeg")),
+        ("app.mjs", Some("application/javascript")),
+        ("icon.webp", Some("image/webp")),
+        ("favicon.ico", Some("image/x-icon")),
+        ("page.html", Some("text/html")),
+        ("data.unknown", Some("application/octet-stream")),
+        ("LICENSE", None),
+    ];
+    for (name, _) in files {
+        fs::write(root.join(name), b"x").unwrap();
+    }
+    let port = 18733;
+    start(
+        port,
+        |builder| {
+            builder
+                .configuration
+                .insert(|cfg: &mut StaticFileConfiguration| cfg.static_files_directory = root.to_str().unwrap().to_owned());
+        },
+        |app| {
+            app.use_static_files();
+        },
+    )
+    .await;
+    for (name, content_type) in files {
+        let response = raw_request(port, "GET", &format!("/{name}"), "").await;
+        assert_eq!(status_of(&response), 200, "{name}: {response}");
+        assert_eq!(header_of(&response, "content-type").as_deref(), content_type, "{name}");
+    }
+    fs::remove_dir_all(root).unwrap();
+}

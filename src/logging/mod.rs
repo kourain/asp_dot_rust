@@ -142,7 +142,8 @@ impl LOGGER {
     /// }
     /// ```
     pub fn set_logger_capacity(capacity: u64) {
-        LOG_CHANNEL_CAPACITY.store(capacity, Ordering::Release);
+        // The broadcast channel panics when its capacity is zero.
+        LOG_CHANNEL_CAPACITY.store(capacity.max(1), Ordering::Release);
     }
 
     fn use_default_logger(true_or_false: bool) {

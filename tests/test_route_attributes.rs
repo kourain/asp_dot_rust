@@ -1,6 +1,8 @@
 //! Route attributes: `#[attr(key = value, ...)]` on a controller impl (default for all its routes) and on an action (overrides the key).
 //! A value is stored as its own type and is read back as exactly that type: `5` is an `i32`, `5u8` a `u8`.
 
+mod ports;
+
 use std::time::Duration;
 
 use asp_dot_rust::{
@@ -115,10 +117,7 @@ mod plain {
 
 async fn start_server() -> u16 {
     LOGGER::disable();
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let port = ports::free_port();
     let mut builder = ApplicationBuilder::new("RouteAttributesTest");
     builder.with_loopback_ip().with_http_port(port);
     builder.add_controllers();

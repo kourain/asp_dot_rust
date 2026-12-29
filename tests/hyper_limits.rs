@@ -1,3 +1,5 @@
+mod ports;
+
 use asp_dot_rust::{ApplicationBuilder, configuration::HyperConfig};
 use http_body_util::{BodyExt, Empty};
 use hyper::{
@@ -6,7 +8,7 @@ use hyper::{
     client::conn::{http1, http2},
 };
 use hyper_util::rt::{TokioExecutor, TokioIo};
-use std::{net::TcpListener, sync::Arc, time::Duration};
+use std::{sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -36,8 +38,7 @@ impl Server {
     }
 
     async fn start_with(configure: impl Fn(&mut HyperConfig)) -> (Self, TcpStream) {
-        let listeners = [(); 2].map(|_| TcpListener::bind(("127.0.0.1", 0)).unwrap());
-        let ports = listeners.each_ref().map(|listener| listener.local_addr().unwrap().port());
+        let ports = [(); 2].map(|_| ports::free_port());
         let mut builder = ApplicationBuilder::new("hyper-limits");
         builder.with_loopback_ip().with_http_port(ports[0]).with_http_port(ports[1]);
         builder.configuration.insert::<HyperConfig>(|cfg| {
@@ -53,7 +54,6 @@ impl Server {
             gate.acquire().await.unwrap().forget();
             ctx.response.write_async("last").await.unwrap();
         });
-        drop(listeners);
         let task = tokio::spawn(app.run());
         let socket = loop {
             if let Ok(socket) = TcpStream::connect(("127.0.0.1", ports[0])).await {
@@ -76,6 +76,8 @@ fn hyper_settings_default_omitted_fields() {
     assert_eq!(empty.max_request_headers_size, 32 * 1024);
     assert_eq!(empty.header_read_timeout, 10);
     assert_eq!(empty.request_body_read_timeout, 30);
+    assert_eq!(empty.min_request_body_data_rate, 0);
+    assert_eq!(empty.min_request_body_data_rate_grace_period, 5);
     assert_eq!(empty.disconnect_timeout, 15);
     assert_eq!(empty.action_timeout, 0);
     assert_eq!(empty.http2_keep_alive_interval, 20);
@@ -233,8 +235,7 @@ async fn http2_limits_streams_and_pings_do_not_extend_idle_time() {
 #[tokio::test]
 async fn request_limit_is_shared_across_connections_and_released_after_the_body() {
     timeout(Duration::from_secs(10), async {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
+        let port = ports::free_port();
         let mut builder = ApplicationBuilder::new("request-limit");
         builder.with_loopback_ip().with_http_port(port);
         builder.configuration.insert::<HyperConfig>(|cfg| cfg.max_concurrent_requests = 1);
@@ -246,7 +247,6 @@ async fn request_limit_is_shared_across_connections_and_released_after_the_body(
             gate.acquire().await.unwrap().forget();
             ctx.response.write_async("last").await.unwrap();
         });
-        drop(listener);
         let task = tokio::spawn(app.run());
         let connect = || async {
             loop {
@@ -300,7 +300,7 @@ async fn upgraded_socket_stays_active_until_websocket_close() {
     use tokio_tungstenite::{client_async, tungstenite::Message};
 
     timeout(Duration::from_secs(8), async {
-        let port = TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+        let port = ports::free_port();
         let mut builder = ApplicationBuilder::new("upgraded-socket");
         builder.with_loopback_ip().with_http_port(port);
         builder.configuration.insert::<HyperConfig>(|cfg| {

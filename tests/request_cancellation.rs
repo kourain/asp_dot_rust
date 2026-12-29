@@ -1,3 +1,5 @@
+mod ports;
+
 use asp_dot_rust::{Application, ApplicationBuilder, configuration::HyperLimit};
 use http_body_util::{BodyExt, Empty};
 use hyper::{
@@ -19,7 +21,7 @@ async fn start(configure: impl FnOnce(&mut Application)) -> (JoinHandle<()>, Tcp
 }
 
 async fn start_with_builder(mut builder: ApplicationBuilder, configure: impl FnOnce(&mut Application)) -> (JoinHandle<()>, TcpStream, u16) {
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    let port = ports::free_port();
     builder.with_loopback_ip().with_http_port(port);
     let mut app = builder.build();
     app.use_request_timeout();

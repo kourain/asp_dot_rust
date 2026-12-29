@@ -1,6 +1,8 @@
 //! The request body limit of a route (`#[max_body_size]`), and the default limit (`max_request_body_size`) for the routes without it.
 //! The default limit of these tests is 100 bytes.
 
+mod ports;
+
 use std::time::Duration;
 
 use asp_dot_rust::{
@@ -224,10 +226,7 @@ async fn start_server_with_timeout(seconds: u64) -> u16 {
 
 async fn start_configured_server(configure: impl Fn(&mut HyperConfig)) -> u16 {
     LOGGER::disable();
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let port = ports::free_port();
     let mut builder = ApplicationBuilder::new("RouteBodyLimitTest");
     builder.with_loopback_ip().with_http_port(port);
     builder.configuration.insert(|config: &mut HyperConfig| {
@@ -320,6 +319,56 @@ async fn http2_stalled_upload_times_out_and_the_connection_accepts_another_reque
     assert_eq!(response.status(), 200);
     assert_eq!(response.into_body().collect().await.unwrap().to_bytes(), "ok");
     driver.abort();
+}
+
+/// Uploads 2 seconds of data in pieces of `size` bytes, 10 per second, and returns the status. It is `None` when a
+/// piece arrives while the server closes the connection, because that can discard the response.
+async fn upload(port: u16, size: usize) -> Option<u16> {
+    const PIECES: usize = 20;
+    let mut socket = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+    let head = format!("POST /read_default HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: {}\r\n\r\n", size * PIECES);
+    socket.write_all(head.as_bytes()).await.unwrap();
+    let (mut reader, mut writer) = socket.into_split();
+    let writing = tokio::spawn(async move {
+        for _ in 0..PIECES {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            if writer.write_all(&vec![b'a'; size]).await.is_err() {
+                break;
+            }
+        }
+        // Keep the connection open until the response has arrived.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+    });
+    let mut response = Vec::new();
+    let _ = tokio::time::timeout(Duration::from_secs(8), reader.read_to_end(&mut response)).await.unwrap();
+    writing.abort();
+    String::from_utf8_lossy(&response).split_whitespace().nth(1).map(|code| code.parse().unwrap())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn uploads_can_be_limited_by_total_time_by_rate_or_by_both() {
+    // 1000 bytes per second are fast enough, 100 are not.
+    let checks = [
+        ("total time", 1, 0, [(100, 408), (10, 408)]),
+        ("rate", 0, 500, [(100, 200), (10, 408)]),
+        ("both", 1, 500, [(100, 408), (10, 408)]),
+        ("both, with enough time", 30, 500, [(100, 200), (10, 408)]),
+        ("neither", 0, 0, [(100, 200), (10, 200)]),
+    ]
+    .map(|(name, timeout, rate, uploads)| async move {
+        let port = start_configured_server(|config| {
+            config.max_request_body_size = 100_000;
+            config.request_body_read_timeout = timeout;
+            config.min_request_body_data_rate = rate;
+            config.min_request_body_data_rate_grace_period = 1;
+        })
+        .await;
+        for (size, status) in uploads {
+            let answer = upload(port, size).await;
+            assert!(answer == Some(status) || (answer, status) == (None, 408), "{name}, {size} bytes: {answer:?}");
+        }
+    });
+    futures_util::future::join_all(checks).await;
 }
 
 /// Sends a request and returns (status, body of the response).

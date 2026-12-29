@@ -66,6 +66,39 @@ fn requested_range(headers: &HeaderMap, len: u64) -> FileRange {
     FileRange::Partial { start, end: end.min(len - 1) }
 }
 
+fn content_type_of(extension: &str) -> &'static str {
+    match extension.to_ascii_lowercase().as_str() {
+        "html" | "htm" => "text/html",
+        "css" => "text/css",
+        "csv" => "text/csv",
+        "js" | "mjs" => "application/javascript",
+        "json" | "map" => "application/json",
+        "webmanifest" => "application/manifest+json",
+        "xml" => "application/xml",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "avif" => "image/avif",
+        "gif" => "image/gif",
+        "ico" => "image/x-icon",
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "svg" => "image/svg+xml",
+        "webp" => "image/webp",
+        "mp3" => "audio/mpeg",
+        "opus" => "audio/opus",
+        "wav" => "audio/wav",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "txt" => "text/plain",
+        "wasm" => "application/wasm",
+        "otf" => "font/otf",
+        "ttf" => "font/ttf",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        _ => "application/octet-stream",
+    }
+}
+
 async fn send_file(file: &mut File, response: &mut HttpResponse, length: u64) -> io::Result<()> {
     let mut reader = file.take(length);
     let mut buffer = vec![0; length.min(FILE_CHUNK_SIZE) as usize];
@@ -139,25 +172,7 @@ impl StaticFileMiddleware {
                 && metadata.is_file()
             {
                 if let Some(extension) = canonical.extension().and_then(|e| e.to_str()) {
-                    let content_type = match extension {
-                        "html" => "text/html",
-                        "css" => "text/css",
-                        "js" => "application/javascript",
-                        "png" => "image/png",
-                        "jpg" | "jpeg" => "image/jpeg",
-                        "gif" => "image/gif",
-                        "json" => "application/json",
-                        "mp3" => "audio/mpeg",
-                        "mp4" => "video/mp4",
-                        "opus" => "audio/opus",
-                        "svg" => "image/svg+xml",
-                        "txt" => "text/plain",
-                        "wasm" => "application/wasm",
-                        "woff" => "font/woff",
-                        "woff2" => "font/woff2",
-                        _ => "application/octet-stream",
-                    };
-                    http_context.response.headers.set_content_type(content_type);
+                    http_context.response.headers.set_content_type(content_type_of(extension));
                 }
                 let context: &mut crate::http_context::HttpContextValue = http_context;
                 let response = &mut context.response;

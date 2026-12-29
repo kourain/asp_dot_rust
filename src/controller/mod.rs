@@ -5,7 +5,7 @@
 //! ```
 //! use asp_dot_rust::{
 //!     api_controller, controller::{attr, max_body_size, route},
-//!     prelude::*, third_party::async_trait,
+//!     prelude::*,
 //! };
 //!
 //! api_controller!(pub FilesController {});

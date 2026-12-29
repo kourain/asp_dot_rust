@@ -1,5 +1,34 @@
 # Change log
 
+## 0.3.3
+
+### 0.3.3 New
+
+- `HttpClientFactory` creates clients for requests to other servers, like `IHttpClientFactory` in ASP.NET Core. Register a client with `builder.add_named_http_client("github", ..)` or in the TOML section `[http_clients.github]`, and get it with `create_client("github")`. It needs the new `http_client` feature. [HTTP client](docs/http_client.md)
+- `HyperConfig.min_request_body_data_rate` ends uploads that are slower than a number of bytes per second. It works beside `request_body_read_timeout` or replaces it, and is off by default. [Upload timeouts](docs/hyper_server.md#upload-timeouts)
+
+### 0.3.3 Fix
+
+- `use_authorize_bearer()` rejects a JWT without `iss` or `aud`. Such a token used to skip the issuer and audience checks. A token whose `nbf` is in the future is rejected too.
+- A 401 from `use_authorize_basic()` or `use_authorize_bearer()` carries the `WWW-Authenticate` challenge required by RFC 9110, so browsers show the Basic login prompt.
+- With `"*"` in `allowed_headers`, `use_cors()` answers a preflight with the headers it requests. Browsers reject a literal `*` for credentialed requests and for `Authorization`. The default `allowed_methods` now include PATCH.
+- `use_static_files()` matches file extensions case-insensitively, so `LOGO.PNG` is sent as `image/png`. It also recognizes more types, including `mjs`, `webp`, `avif`, `ico`, `xml`, `pdf`, `webm` and `ttf`.
+- `Accept: application/json; charset=utf-8` selects JSON instead of returning 406. As in ASP.NET Core, content negotiation ignores the `charset` parameter. An empty parameter, as in `application/json;`, is ignored too.
+- `#[controller]` and `#[controller_route]` no longer need `async_trait` in scope. Remove `use asp_dot_rust::third_party::async_trait` where only these macros used it.
+- A route with non-ASCII characters, such as `/café`, matches the percent-encoded path sent by clients. It used to return 404. Registering both spellings of one path is now a duplicate route and panics at startup.
+- `tokio_when_all!` compiles. It takes one or more futures that return `Result` and stops at the first error. The caller no longer needs its own `tokio` dependency.
+- `LOGGER::set_logger_capacity(0)` no longer makes the first log call panic. The capacity is raised to 1.
+- The startup log names the address that the server listens on, such as `HTTP server listening on 127.0.0.1:8080`. It used to say `IPv4:8080`. With port 0 it shows the port that the system chose.
+
+### 0.3.3 Change
+
+| Old | New | Note |
+| --- | --- | --- |
+| `third_party::quick_xml` was 0.42 | It is 0.43 | Affects only code that uses this re-export directly. |
+| Every `AspError` reaching the HTTP listener was logged as `Unhandled request error` at error level | An error with a response from `with_error_response` is handled when the response has not started: the listener sends its response and does not log it | An error without an attached response, or one raised after the response started, is still logged as unhandled. [Logging](docs/logging.md) |
+| `HyperConfig` had no upload rate | It has `min_request_body_data_rate` and `min_request_body_data_rate_grace_period` | Affects only code that builds the struct with all its fields. Add `..Default::default()`. |
+| `AspError::with_response(response)` | `AspError::with_error_response(response)` | `with_response` is a deprecated alias and will be removed. |
+
 ## 0.3.2
 
 ### 0.3.2 New

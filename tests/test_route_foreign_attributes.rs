@@ -1,5 +1,7 @@
 //! A macro of another crate that is also named `get` (and is used as `#[get("value")]`) is not a route of this framework.
 
+mod ports;
+
 use std::time::Duration;
 
 use asp_dot_rust::{
@@ -35,12 +37,30 @@ impl ForeignController {
     }
 }
 
+/// `async_trait` resolves to an empty module here, so the macros must not depend on the caller's import.
+mod without_async_trait {
+    use super::*;
+
+    mod async_trait {}
+
+    api_controller!(pub NoImportController {});
+
+    #[asp_dot_rust::macros::controller("no-import")]
+    impl NoImportController {
+        fn new(http_context: HttpContext) -> Self {
+            Self { http_context }
+        }
+
+        #[asp_dot_rust::controller::get("/")]
+        pub async fn index(&self) -> impl ActionResult {
+            results::ok("no import")
+        }
+    }
+}
+
 async fn start_server() -> u16 {
     LOGGER::disable();
-    let port = {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.local_addr().unwrap().port()
-    };
+    let port = ports::free_port();
     let mut builder = ApplicationBuilder::new("RouteForeignAttributesTest");
     builder.with_loopback_ip().with_http_port(port);
     builder.add_controllers();

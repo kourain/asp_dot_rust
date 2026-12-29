@@ -1,3 +1,5 @@
+mod ports;
+
 use asp_dot_rust::{ApplicationBuilder, configuration::RateLimitConfiguration, logging::LOGGER};
 use std::{process::Command, time::{Duration, Instant}};
 use tokio::{io::{AsyncReadExt, AsyncWriteExt}, net::TcpStream};
@@ -48,7 +50,7 @@ fn rate_limit_child() {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async {
         LOGGER::disable();
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let port = ports::free_port();
         let mut builder = ApplicationBuilder::new("rate-limit-regression");
         builder.with_loopback_ip().with_http_port(port).add_controllers();
         builder.configuration.insert::<RateLimitConfiguration>(|c| {

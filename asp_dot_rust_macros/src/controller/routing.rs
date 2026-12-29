@@ -338,7 +338,7 @@ pub(crate) fn controller_route(args: TokenStream, item: TokenStream) -> TokenStr
     let action_route_registrations = route_registration.registrations;
     let expanded = quote! {
         #input_impl
-        #[async_trait::async_trait]
+        #[#main_crate_path::third_party::async_trait::async_trait]
         impl #main_crate_path::controller::Controller for #self_ty {
             async fn routing(&mut self, method_name: &'static str) -> ::core::result::Result<
                 ::core::option::Option<::std::boxed::Box<dyn #main_crate_path::controller::ActionResult>>,

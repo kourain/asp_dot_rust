@@ -52,11 +52,18 @@ impl CorsMiddleware {
                         Some(methods) if methods.is_empty() => policy.iter().map(|m| m.as_str()).collect(),
                         Some(methods) => policy.iter().filter(|m| methods.contains(*m)).map(|m| m.as_str()).collect(),
                     };
+                    // Browsers read "*" literally for credentialed requests and never let it cover Authorization,
+                    // so a wildcard policy answers a preflight with the headers it asks for.
+                    let requested_headers = http_context.request.headers.get(header::ACCESS_CONTROL_REQUEST_HEADERS).cloned();
+                    let requested_headers = requested_headers.filter(|_| is_preflight && self.configuration.allowed_headers.contains("*"));
                     let headers = &mut http_context.response.headers;
                     headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
                     // Method names are HTTP tokens, so the joined list is always a valid header value.
                     headers.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_str(&methods.join(", ")).expect("HTTP methods are valid header values"));
-                    headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, self.allow_headers.clone());
+                    if requested_headers.is_some() {
+                        append_vary(headers, "Access-Control-Request-Headers");
+                    }
+                    headers.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, requested_headers.unwrap_or_else(|| self.allow_headers.clone()));
                     if let Some(expose_headers) = &self.expose_headers {
                         headers.insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, expose_headers.clone());
                     }

@@ -2,6 +2,8 @@
 mod controller_guard;
 #[path = "http_listener/body_fields.rs"]
 mod body_fields;
+#[path = "http_listener/cors.rs"]
+mod cors;
 #[path = "http_listener/static_files.rs"]
 mod static_files;
 #[path = "http_listener/wrapper_types.rs"]
@@ -61,7 +63,7 @@ impl ReservationService {
         let mut response = HttpErrorResponse::new(http::StatusCode::TOO_MANY_REQUESTS, br#"{"error":"queue_full"}"#.to_vec());
         response.headers.insert_str("content-type", "application/json");
         response.headers.insert_str("retry-after", "30");
-        Err(AspError::new("private reservation queue details").with_response(response))
+        Err(AspError::new("private reservation queue details").with_error_response(response))
     }
 }
 
