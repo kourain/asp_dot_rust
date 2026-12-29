@@ -759,7 +759,7 @@ async fn shutdown_closes_upgraded_sockets() {
 #[cfg(all(feature = "websocket", panic = "unwind"))]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hosted_service_panic_stops_websocket_echo_and_pong() {
-    use asp_dot_rust::{hosted_service::BackGroundService, http_context::WebSocketMessage as Message, macros::DependencyInjectableService};
+    use asp_dot_rust::{hosted_service::{BackGroundService, CancellationToken}, http_context::WebSocketMessage as Message, macros::DependencyInjectableService};
     use futures_util::{SinkExt, StreamExt};
 
     static FAIL: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -769,7 +769,7 @@ async fn hosted_service_panic_stops_websocket_echo_and_pong() {
 
     #[async_trait::async_trait]
     impl BackGroundService for Worker {
-        async fn invoke_async(&mut self) {
+        async fn invoke_async(&mut self, _: CancellationToken) {
             FAIL.notified().await;
             panic!("intentional hosted service failure");
         }

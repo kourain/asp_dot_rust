@@ -11,7 +11,7 @@ use asp_dot_rust::{
     configuration::HostBuilder,
     controller::{ActionResult, get, results::ok},
     dependency_injection::{Cfg, CfgOption, CfgReload, CfgRequire, DependencyInjectableService, Serv},
-    hosted_service::BackGroundService,
+    hosted_service::{BackGroundService, CancellationToken},
     http_context::HttpContext,
     macros::{DependencyInjectableService, controller_inject, controller_route, inject, middleware},
     middleware::{Middleware, MiddlewareNext},
@@ -231,7 +231,7 @@ impl HostedWorker {
 
 #[async_trait::async_trait]
 impl BackGroundService for HostedWorker {
-    async fn invoke_async(&mut self) {
+    async fn invoke_async(&mut self, _: CancellationToken) {
         unreachable!("invalid applications must fail before spawning hosted services");
     }
 }
@@ -479,7 +479,7 @@ async fn disabling_validation_allows_scoped_dependencies_in_long_lived_construct
 
     #[async_trait::async_trait]
     impl BackGroundService for Worker {
-        async fn invoke_async(&mut self) {
+        async fn invoke_async(&mut self, _: CancellationToken) {
             STARTED.notify_one();
         }
     }

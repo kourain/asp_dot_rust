@@ -60,7 +60,7 @@ impl Application {
             let stopping = lifetime.web_host_stopped.child_token();
             let task = running.tasks.spawn(async move {
                 LOGGER::info(format!("Starting background service: {name}"));
-                service.invoke_with_token_async(stopping).await;
+                service.invoke_async(stopping).await;
             });
             running.names.insert(task.id(), name);
         }

@@ -11,7 +11,7 @@ use tokio::sync::mpsc;
 
 use crate::{
     dependency_injection::{DependencyInjectableService, Serv},
-    hosted_service::BackGroundService,
+    hosted_service::{BackGroundService, CancellationToken},
     logging::LOGGER,
     services::{configuration::ConfigurationService, service_provider::ServiceProviderScope},
 };
@@ -36,7 +36,7 @@ impl DependencyInjectableService for ConfigurationWatcherBackgroundService {
 
 #[async_trait]
 impl BackGroundService for ConfigurationWatcherBackgroundService {
-    async fn invoke_async(&mut self) {
+    async fn invoke_async(&mut self, stopping: CancellationToken) {
         let (tx, mut rx) = mpsc::channel(32);
 
         // batch event in 2s -> callback
@@ -65,7 +65,7 @@ impl BackGroundService for ConfigurationWatcherBackgroundService {
             }
         }
 
-        while let Some(result) = rx.recv().await {
+        while let Some(Some(result)) = stopping.run_until_cancelled(rx.recv()).await {
             match result {
                 Ok(events) => {
                     let mut changed_file = HashSet::new();

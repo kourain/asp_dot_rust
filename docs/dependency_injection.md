@@ -431,18 +431,11 @@ Calling `ServiceProviderScope::check_dependency_cycles()` explicitly checks the 
 
 Implement `BackGroundService` and register it with `builder.add_hosted_service::<T>()` before `build()`. The root provider supplies constructor dependencies. Create a child scope for each operation that needs scoped services.
 
-Implement one of its two methods:
-
-| Method | When the application stops |
-| --- | --- |
-| `invoke_async(&mut self)` | The service is dropped at its next `.await`. Use it for work that can end at any time. |
-| `invoke_with_token_async(&mut self, stopping: CancellationToken)` | The token is cancelled, and the service can finish its work and return. |
-
-A service that implements neither panics at startup.
+`invoke_async` gets a `CancellationToken` that is cancelled when the application stops, after the last request. The service then has to return. One that ignores the token holds up the shutdown until the [shutdown timeout](#stopping-the-application) and is dropped.
 
 ```rust
 use asp_dot_rust::{
-    ApplicationBuilder, hosted_service::BackGroundService,
+    ApplicationBuilder, hosted_service::{BackGroundService, CancellationToken},
     macros::DependencyInjectableService, third_party::async_trait,
 };
 
@@ -451,7 +444,7 @@ struct StartupMessage;
 
 #[async_trait::async_trait]
 impl BackGroundService for StartupMessage {
-    async fn invoke_async(&mut self) {
+    async fn invoke_async(&mut self, _: CancellationToken) {
         println!("Starting background work");
     }
 }
@@ -461,14 +454,14 @@ fn register(builder: &mut ApplicationBuilder) {
 }
 ```
 
-A service that writes its data before it ends takes the token.
+A service with a loop waits for the token beside its work, and can save its data before it returns.
 
 ```rust
 use asp_dot_rust::hosted_service::{BackGroundService, CancellationToken};
 
 #[async_trait::async_trait]
 impl BackGroundService for MailQueue {
-    async fn invoke_with_token_async(&mut self, stopping: CancellationToken) {
+    async fn invoke_async(&mut self, stopping: CancellationToken) {
         loop {
             tokio::select! {
                 mail = self.receiver.recv() => self.send(mail).await,
@@ -479,6 +472,8 @@ impl BackGroundService for MailQueue {
     }
 }
 ```
+
+Work that can end at any time needs only `stopping.run_until_cancelled(work).await`, which drops it at its next `.await`.
 
 The web host and configuration watcher run alongside user services. Their tasks can start in any order. A service that returns normally leaves the others running. With `panic = "unwind"`, a panic in a hosted task cancels the other services, closes the listeners and aborts their tracked connections before the application resumes the panic. [Request panics](./logging.md#built-in-request-logging) are handled separately.
 

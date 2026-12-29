@@ -427,7 +427,7 @@ async fn startup_fails_loudly_when_a_port_is_taken() {
 async fn hosted_service_failure_stops_workers_and_http() {
     use asp_dot_rust::{
         dependency_injection::Serv,
-        hosted_service::BackGroundService,
+        hosted_service::{BackGroundService, CancellationToken},
         macros::inject,
         services::service_provider::ServiceType,
     };
@@ -459,7 +459,7 @@ async fn hosted_service_failure_stops_workers_and_http() {
 
     #[async_trait::async_trait]
     impl BackGroundService for FailingWorker {
-        async fn invoke_async(&mut self) {
+        async fn invoke_async(&mut self, _: CancellationToken) {
             self.0.fail.notified().await;
             panic!("worker failed");
         }
@@ -476,7 +476,7 @@ async fn hosted_service_failure_stops_workers_and_http() {
 
     #[async_trait::async_trait]
     impl BackGroundService for PendingWorker {
-        async fn invoke_async(&mut self) {
+        async fn invoke_async(&mut self, _: CancellationToken) {
             self.0.started.notify_one();
             pending().await
         }

@@ -47,7 +47,7 @@ impl WebApplicationHostService {
 #[async_trait]
 impl BackGroundService for WebApplicationHostService {
     /// The token is cancelled when this service returns. The listeners stop with `ApplicationLifetime::stopping`.
-    async fn invoke_with_token_async(&mut self, _: CancellationToken) {
+    async fn invoke_async(&mut self, _: CancellationToken) {
         let _stopped = self.lifetime.web_host_stopped.clone().drop_guard();
         if let Err(error) = self.serve().await {
             panic!("{}: {error}", type_name::<Self>());

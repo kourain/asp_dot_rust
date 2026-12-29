@@ -96,7 +96,7 @@ async fn requests_finish_before_background_services_stop() {
 
     #[async_trait::async_trait]
     impl BackGroundService for Worker {
-        async fn invoke_with_token_async(&mut self, stopping: CancellationToken) {
+        async fn invoke_async(&mut self, stopping: CancellationToken) {
             stopping.cancelled().await;
             EVENTS.push("service told to stop");
             sleep(Duration::from_millis(50)).await;
@@ -147,18 +147,7 @@ async fn requests_finish_before_background_services_stop() {
 }
 
 #[tokio::test]
-async fn a_service_without_a_token_ends_at_its_next_await() {
-    #[derive(DependencyInjectableService)]
-    struct Forever;
-
-    #[async_trait::async_trait]
-    impl BackGroundService for Forever {
-        async fn invoke_async(&mut self) {
-            std::future::pending().await
-        }
-    }
-
-    /// Stops the application from inside.
+async fn a_service_can_stop_the_application() {
     #[derive(DependencyInjectableService)]
     struct Stopper {
         lifetime: Serv<ApplicationLifetime>,
@@ -166,31 +155,22 @@ async fn a_service_without_a_token_ends_at_its_next_await() {
 
     #[async_trait::async_trait]
     impl BackGroundService for Stopper {
-        async fn invoke_async(&mut self) {
+        async fn invoke_async(&mut self, stopping: CancellationToken) {
             // A clone of the token cannot stop the application.
             self.lifetime.stopping().cancel();
             assert!(!self.lifetime.stopping().is_cancelled());
             self.lifetime.stop();
+            stopping.cancelled().await;
         }
     }
 
     let mut builder = ApplicationBuilder::new("graceful-shutdown");
     builder.with_loopback_ip().with_http_port(ports::free_port());
-    builder.add_hosted_service::<Forever>().add_hosted_service::<Stopper>();
+    // These run the services of the framework, which must not wait for the shutdown timeout.
+    let file = std::env::temp_dir().join("asp-shutdown.toml");
+    builder.configuration.add_toml_file(file, true);
+    builder.add_memory_cache().add_hosted_service::<Stopper>();
     timeout(LIMIT, builder.build().run()).await.expect("run() did not return");
-}
-
-#[tokio::test]
-#[should_panic(expected = "Incomplete must implement invoke_async or invoke_with_token_async")]
-async fn a_service_without_an_implementation_fails_at_startup() {
-    #[derive(DependencyInjectableService)]
-    struct Incomplete;
-
-    impl BackGroundService for Incomplete {}
-
-    let mut builder = ApplicationBuilder::new("graceful-shutdown");
-    builder.with_loopback_ip().with_http_port(ports::free_port()).add_hosted_service::<Incomplete>();
-    let _ = timeout(LIMIT, builder.build().run()).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -200,7 +180,7 @@ async fn the_shutdown_timeout_ends_requests_and_services_that_go_on() {
 
     #[async_trait::async_trait]
     impl BackGroundService for Stubborn {
-        async fn invoke_with_token_async(&mut self, _: CancellationToken) {
+        async fn invoke_async(&mut self, _: CancellationToken) {
             std::future::pending().await
         }
     }

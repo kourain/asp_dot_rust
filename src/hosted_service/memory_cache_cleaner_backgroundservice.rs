@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use std::sync::atomic::AtomicU64;
 
 use crate::{
-    dependency_injection::{DependencyInjectableService, Serv}, hosted_service::BackGroundService, logging::LOGGER, services::{memory_cache::MemoryCacheService, service_provider::ServiceProviderScope},
+    dependency_injection::{DependencyInjectableService, Serv}, hosted_service::{BackGroundService, CancellationToken}, logging::LOGGER, services::{memory_cache::MemoryCacheService, service_provider::ServiceProviderScope},
 };
 #[derive(Default)]
 pub struct MemoryCacheCleanerBackgroundService {
@@ -11,11 +11,14 @@ pub struct MemoryCacheCleanerBackgroundService {
 }
 #[async_trait]
 impl BackGroundService for MemoryCacheCleanerBackgroundService {
-    async fn invoke_async(&mut self) {
+    async fn invoke_async(&mut self, stopping: CancellationToken) {
         loop {
             LOGGER::verbose("run memory cache release");
             self.memcache.release_expired_cache();
-            tokio::time::sleep(std::time::Duration::from_secs(self.release_after_seconds.load(std::sync::atomic::Ordering::Relaxed))).await;
+            let pause = std::time::Duration::from_secs(self.release_after_seconds.load(std::sync::atomic::Ordering::Relaxed));
+            if stopping.run_until_cancelled(tokio::time::sleep(pause)).await.is_none() {
+                return;
+            }
         }
     }
 }
