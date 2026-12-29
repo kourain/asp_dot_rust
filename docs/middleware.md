@@ -61,7 +61,7 @@ impl LogMiddleware {
 
 ## Request cancellation
 
-Like [ASP.NET Core's HttpContext.RequestAborted](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/use-http-context#requestaborted), `ctx.request_aborted` signals a client disconnect during an active request or a server abort. Clone the token before passing it to a long-running operation. Its type is `asp_dot_rust::http_context::CancellationToken`, re-exported from Tokio.
+Like [ASP.NET Core's HttpContext.RequestAborted](https://learn.microsoft.com/en-us/aspnet/core/fundamentals/use-http-context#requestaborted), `ctx.request_aborted` signals a client disconnect during an active request or a server abort. Unlike in ASP.NET Core, it also signals that the [application begins to stop](./dependency_injection.md#stopping-the-application). Clone the token before passing it to a long-running operation. Its type is `asp_dot_rust::http_context::CancellationToken`, re-exported from Tokio.
 
 When the server detects a disconnect it signals the token immediately. The handler and middleware can continue asynchronous work for up to [`disconnect_timeout`](./hyper_server.md#client-disconnects) seconds (15 by default). They can await `ctx.request_aborted.cancelled()` to start cleanup. A handler that ignores the token can also finish within this period.
 

@@ -3,7 +3,7 @@ mod ports;
 
 use asp_dot_rust::{
     Application, ApplicationBuilder,
-    configuration::HostBuilder,
+    configuration::{HostBuilder, HyperConfig},
     dependency_injection::{DependencyInjectableService, Serv},
     hosted_service::{ApplicationLifetime, BackGroundService, CancellationToken},
     macros::DependencyInjectableService,
@@ -185,7 +185,7 @@ async fn the_shutdown_timeout_ends_requests_and_services_that_go_on() {
         }
     }
 
-    let (tokens, mut aborted) = tokio::sync::mpsc::unbounded_channel();
+    let (requests, mut running) = tokio::sync::mpsc::unbounded_channel();
     let (app, mut socket) = App::start(
         |builder| {
             builder.configuration.update::<HostBuilder>(|host| host.shutdown_timeout = Duration::from_millis(300));
@@ -194,19 +194,89 @@ async fn the_shutdown_timeout_ends_requests_and_services_that_go_on() {
         |app| {
             app.map("/endless", async move |ctx| {
                 ctx.response.write_async("first").await.unwrap();
-                tokens.send(ctx.request_aborted.clone()).unwrap();
+                let (_dropped_with_the_request, dropped) = tokio::sync::oneshot::channel::<()>();
+                requests.send((ctx.request_aborted.clone(), dropped)).unwrap();
                 std::future::pending::<()>().await;
             });
         },
     )
     .await;
     send(&mut socket, "/endless").await;
-    let aborted = aborted.recv().await.unwrap();
+    let (token, mut dropped) = running.recv().await.unwrap();
     app.lifetime.stop();
+    timeout(LIMIT, token.cancelled()).await.expect("the request was not told");
     sleep(Duration::from_millis(100)).await;
-    assert!(!aborted.is_cancelled() && !app.run.is_finished());
+    assert!(dropped.try_recv() == Err(tokio::sync::oneshot::error::TryRecvError::Empty) && !app.run.is_finished());
     app.stopped().await;
-    timeout(LIMIT, aborted.cancelled()).await.expect("the request was not aborted");
+    assert!(timeout(LIMIT, dropped).await.expect("the request was not dropped").is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_can_answer_after_its_token_is_cancelled() {
+    let entered = Arc::new(Semaphore::new(0));
+    let (streaming, buffered, aborting) = (entered.clone(), entered.clone(), entered.clone());
+    let (app, mut stream) = App::start(
+        |_| {},
+        |app| {
+            app.map("/stream", async move |ctx| {
+                ctx.response.write_async("first,").await.unwrap();
+                streaming.add_permits(1);
+                ctx.request_aborted.cancelled().await;
+                // The listener runs in between and must leave the request alone.
+                sleep(Duration::from_millis(50)).await;
+                ctx.response.write_async("last").await.unwrap();
+            });
+            app.map("/buffered", async move |ctx| {
+                buffered.add_permits(1);
+                ctx.request_aborted.cancelled().await;
+                sleep(Duration::from_millis(50)).await;
+                ctx.response.write_async("saved").await.unwrap();
+            });
+            app.map("/abort", async move |ctx| {
+                aborting.add_permits(1);
+                ctx.request_aborted.cancelled().await;
+                ctx.abort();
+                std::future::pending::<()>().await;
+            });
+        },
+    )
+    .await;
+    let mut whole = TcpStream::connect(("127.0.0.1", app.port)).await.unwrap();
+    let mut aborted = TcpStream::connect(("127.0.0.1", app.port)).await.unwrap();
+    send(&mut stream, "/stream").await;
+    send(&mut whole, "/buffered").await;
+    send(&mut aborted, "/abort").await;
+    entered.acquire_many(3).await.unwrap().forget();
+    app.lifetime.stop();
+
+    let response = read_to_close(&mut stream).await;
+    assert!(response.contains("first,") && response.contains("last") && response.ends_with("0\r\n\r\n"), "{response}");
+    let response = read_to_close(&mut whole).await;
+    assert!(response.starts_with("HTTP/1.1 200") && response.contains("saved"), "{response}");
+    assert_eq!(read_to_close(&mut aborted).await, "");
+    app.stopped().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_client_that_leaves_during_the_shutdown_ends_its_request() {
+    let (tokens, mut running) = tokio::sync::mpsc::unbounded_channel();
+    let (app, mut socket) = App::start(
+        |builder| _ = builder.configuration.update::<HyperConfig>(|config| config.disconnect_timeout = 0),
+        |app| {
+            app.map("/", async move |ctx| {
+                tokens.send(ctx.request_aborted.clone()).unwrap();
+                std::future::pending::<()>().await;
+            });
+        },
+    )
+    .await;
+    send(&mut socket, "/").await;
+    let token = running.recv().await.unwrap();
+    app.lifetime.stop();
+    timeout(LIMIT, token.cancelled()).await.unwrap();
+    assert!(!app.run.is_finished());
+    drop(socket);
+    app.stopped().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -250,7 +320,7 @@ async fn a_web_socket_can_say_goodbye() {
         |app| {
             app.use_web_sockets();
             app.map("/ws", async |ctx| {
-                let stopping = Probe::inject(&ctx.service_provider).await.lifetime.stopping();
+                let stopping = ctx.request_aborted.clone();
                 let mut ws = ctx.web_sockets().accept_web_socket_async().await.unwrap();
                 ws.send_async(Message::text("ready")).await.unwrap();
                 stopping.cancelled().await;

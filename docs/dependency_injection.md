@@ -481,7 +481,7 @@ The web host and configuration watcher run alongside user services. Their tasks 
 
 Ctrl+C, SIGTERM on Unix, and Ctrl+Break, a closed console or a system shutdown on Windows stop the application in this order:
 
-1. `ApplicationLifetime::stopping()` is cancelled. The listeners close, and so do connections without a running request.
+1. `ApplicationLifetime::stopping()` and the `request_aborted` token of every running request are cancelled. The listeners close, and so do connections without a running request.
 2. Running requests finish, including event streams and WebSockets.
 3. The tokens of the background services are cancelled, and the services finish.
 4. `Application::run()` returns.
@@ -497,29 +497,30 @@ use std::time::Duration;
 builder.configuration.update::<HostBuilder>(|host| host.shutdown_timeout = Duration::from_secs(10));
 ```
 
-`build()` registers `ApplicationLifetime` as a singleton. Its `stop()` method stops the application from code. A request that would not end by itself has to watch `stopping()`, otherwise it holds up the shutdown until the timeout.
+`build()` registers `ApplicationLifetime` as a singleton. Its `stop()` method stops the application from code. A request that would not end by itself has to watch its `request_aborted` token, otherwise it holds up the shutdown until the timeout. The token leaves the request running, so it can still send its last data.
+
+The token is also cancelled when the client leaves. Work that must not stop halfway, such as a payment, should not watch it. Inject `Serv<ApplicationLifetime>` and use `stopping()` to react only to the shutdown.
 
 ```rust
-use asp_dot_rust::{api_controller, hosted_service::ApplicationLifetime, macros::controller, prelude::*};
+use asp_dot_rust::{api_controller, http_context::CancellationToken, macros::controller, prelude::*};
 
-api_controller!(pub TicksController { lifetime: Serv<ApplicationLifetime> });
+api_controller!(pub TicksController {});
 
 #[controller("ticks")]
 impl TicksController {
-    fn new(http_context: HttpContext, lifetime: Serv<ApplicationLifetime>) -> Self {
-        Self { http_context, lifetime }
+    fn new(http_context: HttpContext) -> Self {
+        Self { http_context }
     }
 
     #[get("/")]
-    async fn ticks(&mut self) {
-        let stopping = self.lifetime.stopping();
-        while !stopping.is_cancelled() {
+    async fn ticks(&mut self, token: CancellationToken) {
+        while !token.is_cancelled() {
             if self.http_context.response.write_async("tick\n").await.is_err() {
                 break;
             }
             tokio::select! {
                 () = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
-                () = stopping.cancelled() => {}
+                () = token.cancelled() => {}
             }
         }
     }

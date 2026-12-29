@@ -14,9 +14,8 @@ pub struct ApplicationLifetime {
 }
 
 impl ApplicationLifetime {
-    /// A token that is cancelled when the application begins to stop. Requests that would not end by
-    /// themselves, such as event streams and WebSockets, should end then. Cancelling the token has no effect
-    /// on the application.
+    /// A token that is cancelled when the application begins to stop. `HttpContext::request_aborted` is cancelled
+    /// at the same time, and also when the client leaves. Cancelling this token has no effect on the application.
     pub fn stopping(&self) -> CancellationToken {
         self.stopping.child_token()
     }

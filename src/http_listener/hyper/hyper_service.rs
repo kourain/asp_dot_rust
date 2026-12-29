@@ -84,7 +84,9 @@ where
     // The TLS handshake has its own timeout.
     activity.record_progress();
     let requests = activity.clone();
-    let stopping = shutdown.stopping.clone();
+    // The requests of this connection wait for its own token, not all of them for the one of the application.
+    let stopping = shutdown.stopping.child_token();
+    let shutdown = Shutdown { stopping: stopping.clone(), ..shutdown };
     let hyper_service = service_fn(move |req: http::Request<hyper::body::Incoming>| {
         let request_slots = request_slots.clone();
         let shutdown = shutdown.clone();

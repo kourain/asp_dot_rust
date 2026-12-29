@@ -22,7 +22,9 @@ pub(crate) struct RequestGuard {
     pub(super) disconnected: CancellationToken,
     disconnect_timeout: Duration,
     pub(super) request_aborted: CancellationToken,
-    action_timed_out: AtomicBool,
+    stopping: CancellationToken,
+    /// The listener signalled `request_aborted`, and the pipeline can still send its response.
+    signalled: AtomicBool,
     #[cfg(feature = "websocket")]
     upgraded: AtomicBool,
     /// The host waits for this request when it stops.
@@ -41,7 +43,8 @@ impl RequestGuard {
             request_aborted: disconnected.child_token(),
             disconnected,
             disconnect_timeout,
-            action_timed_out: AtomicBool::new(false),
+            stopping: shutdown.stopping.clone(),
+            signalled: AtomicBool::new(false),
             #[cfg(feature = "websocket")]
             upgraded: AtomicBool::new(false),
             _running: shutdown.requests.token(),
@@ -49,13 +52,19 @@ impl RequestGuard {
     }
 
     pub(crate) fn is_aborted(&self) -> bool {
-        // A timed-out action signals its token but still needs to send the 408.
-        self.disconnected.is_cancelled() || (self.request_aborted.is_cancelled() && !self.action_timed_out.load(Ordering::Acquire))
+        // After an action timeout the 408 has to be sent, and a stopping application lets its requests finish.
+        self.disconnected.is_cancelled() || (self.request_aborted.is_cancelled() && !self.signalled.load(Ordering::Acquire))
+    }
+
+    fn signal(&self) {
+        self.signalled.store(true, Ordering::Release);
+        self.request_aborted.cancel();
     }
 
     pub(crate) async fn wait_for_abort(&self, abort: &CancellationToken) {
         let mut watch_connection = true;
         let mut watch_request = true;
+        let mut watch_application = true;
         loop {
             tokio::select! {
                 biased;
@@ -79,6 +88,10 @@ impl RequestGuard {
                         return;
                     }
                     watch_request = false;
+                }
+                () = self.stopping.cancelled(), if watch_application => {
+                    self.signal();
+                    watch_application = false;
                 }
             }
         }
@@ -124,8 +137,7 @@ impl RequestLifetime {
 
     pub(crate) fn action_timed_out(&self) {
         if let Some(request) = self.0.upgrade() {
-            request.action_timed_out.store(true, Ordering::Release);
-            request.request_aborted.cancel();
+            request.signal();
         }
     }
 

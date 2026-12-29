@@ -35,6 +35,7 @@ pub struct HttpContextValue {
     pub request: HttpRequest,
     pub response: HttpResponse,
     /// ASP.NET Core's RequestAborted. Clone this token to observe a disconnect or abort.
+    /// It is also cancelled when the application begins to stop. The request can still finish then.
     /// Middleware can replace it for downstream code without changing the transport's lifetime.
     pub request_aborted: CancellationToken,
     pub(crate) action_timeout: std::time::Duration,
