@@ -1,7 +1,7 @@
 use crate::logging::LOGGER;
 use std::{
     collections::HashSet,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
 };
 use tokio::net::TcpListener;
 
@@ -21,12 +21,12 @@ pub(crate) async fn bind_listeners(ips: &HashSet<IpAddr>, ports: HashSet<u16>, s
             let port = *port;
             match TcpListener::bind((ip, port)).await {
                 Ok(listener) => {
-                    LOGGER::info(format!("{} server listening on {}:{}", scheme, if ip.is_ipv4() { "IPv4" } else { "IPv6" }, port));
+                    LOGGER::info(format!("{scheme} server listening on {}", listener.local_addr()?));
                     listeners.push(listener);
                 }
                 // `[::]` is optional when `0.0.0.0` is served: the host has no IPv6, or `[::]` is the same socket as `0.0.0.0`
                 Err(error) if ip == IpAddr::V6(Ipv6Addr::UNSPECIFIED) && ipv4_any_is_served => {
-                    LOGGER::warn(format!("Skip listening on {}:{}: {}", ip, port, error));
+                    LOGGER::warn(format!("Skip listening on {}: {error}", SocketAddr::new(ip, port)));
                 }
                 Err(error) => return Err(error),
             }

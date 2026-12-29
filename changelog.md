@@ -18,6 +18,7 @@
 - A route with non-ASCII characters, such as `/café`, matches the percent-encoded path sent by clients. It used to return 404. Registering both spellings of one path is now a duplicate route and panics at startup.
 - `tokio_when_all!` compiles. It takes one or more futures that return `Result` and stops at the first error. The caller no longer needs its own `tokio` dependency.
 - `LOGGER::set_logger_capacity(0)` no longer makes the first log call panic. The capacity is raised to 1.
+- The startup log names the address that the server listens on, such as `HTTP server listening on 127.0.0.1:8080`. It used to say `IPv4:8080`. With port 0 it shows the port that the system chose.
 
 ### 0.3.3 Change
 
