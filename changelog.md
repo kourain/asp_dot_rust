@@ -1,5 +1,11 @@
 # Change log
 
+## 0.3.4
+
+### 0.3.4 Fix
+
+- Backtraces in the log leave out runtime and listener frames on Linux when the application is built with `debug = "line-tables-only"`. Symbol names have no module path there, so the filter also checks the source file.
+
 ## 0.3.3
 
 ### 0.3.3 New
