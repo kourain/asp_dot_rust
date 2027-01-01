@@ -305,3 +305,22 @@ async fn keys_can_register_the_same_implementation_with_different_lifetimes() {
     assert_ne!(local, child.get_keyed_service::<dyn Identified>("local").await.identity());
     assert!(!root.contains_service::<CounterService>());
 }
+
+#[tokio::test]
+async fn an_optional_lookup_returns_none_for_a_missing_service() {
+    let mut builder = ApplicationBuilder::new("OptionalLookup");
+    builder.service.add_singleton::<CounterService>();
+    builder.service.add_keyed_singleton_as::<dyn Notifier, SmsNotifier>("sms", |service| service);
+    let services = &builder.service;
+
+    let optional = services.try_get_service::<CounterService>().await.expect("the service is registered");
+    let required = services.get_service::<CounterService>().await;
+    assert!(Arc::ptr_eq(&optional, &required));
+    assert!(services.try_get_keyed_service::<dyn Notifier>("sms").await.is_some());
+
+    assert!(services.try_get_service::<SmsNotifier>().await.is_none());
+    // A keyed registration is found only by its key.
+    assert!(services.try_get_service::<dyn Notifier>().await.is_none());
+    assert!(services.try_get_keyed_service::<dyn Notifier>("mail").await.is_none());
+    assert_eq!(services.get_services::<dyn Notifier>().await.len(), 0);
+}

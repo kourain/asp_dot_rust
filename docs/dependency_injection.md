@@ -45,6 +45,22 @@ builder.service.add_singleton::<ExService>();
 construction is lazy and happens the first time the service is resolved via
 `get_service::<T>()`.
 
+## Looking up a service
+
+Constructor parameters are the usual way to get a service. To look one up at run time, use `ctx.service_provider` in a request, or a scope of your own. The methods differ in how they treat a service that is not registered:
+
+| Method | Missing service |
+| --- | --- |
+| `try_get_service::<T>()`, `try_get_keyed_service::<T>(key)` | `None` |
+| `get_service::<T>()`, `get_keyed_service::<T>(key)` | Panics |
+| `get_services::<dyn Trait>()`, `get_keyed_services::<dyn Trait>(key)` | An empty list |
+
+```rust
+if let Some(audit) = ctx.service_provider.try_get_service::<AuditService>().await {
+    audit.record("order created");
+}
+```
+
 ## Service lifetimes
 
 - **Singleton** — one instance per registration. The first scope to resolve it
@@ -441,8 +457,6 @@ The web host and configuration watcher run alongside user services. Their tasks 
 ## Known limitations
 
 - Services using `#[inject]` may define `async fn new`. Resolution awaits the constructor. The `#[controller_inject]` and `#[middleware]` constructor macros require a synchronous `fn new`.
-- `get_service::<T>()` panics rather than returning `Option`/`Result` when
-  `T` was never registered.
 - `fn new` parameters must be one of `Serv<T>`, `Servs<dyn Trait>`, `CfgOption<T>`, `CfgRequire<T>`,
   `CfgReload<T>` (or `HttpContext` for controllers). Bare `Arc<T>` /
   `Option<Arc<T>>` parameters are **no longer recognized** as of 0.2.1 —
@@ -456,7 +470,8 @@ The web host and configuration watcher run alongside user services. Their tasks 
 | `add_scoped::<T>()` | `ServiceProviderScope` | Register `T` with `Scoped` lifetime. |
 | `add_transient::<T>()` | `ServiceProviderScope` | Register `T` with `Transient` lifetime. |
 | `add_instance::<T>(Arc<T>, ServiceType)` | `ServiceProviderScope` | Supply a local scoped instance or a singleton shared with future descendants. Panics for transient lifetimes and duplicate concrete types, including inherited registrations. |
-| `get_service::<T>()` | `ServiceProviderScope` | Resolve the last unkeyed trait registration, then fall back to the concrete registration. Panics if both are absent. |
+| `get_service::<T>()` | `ServiceProviderScope` | Resolve the last registration of the type or trait `T` as `Serv<T>`. Panics if there is none. |
+| `try_get_service::<T>()` | `ServiceProviderScope` | The same, but returns `Option<Serv<T>>`, `None` if there is none. |
 | `contains_service::<T>()` | `ServiceProviderScope` | Check whether `T` is registered. |
 | `create_scope()` | `ServiceProviderScope` | Create a new scope that shares Singletons but gets fresh Scoped/Transient instances. |
 | `update::<HostBuilder>(configure)` | `builder.configuration` | Configure `service_provider.validate_scopes` and `service_provider.validate_on_build` for the application provider. Both default to `true` in every environment. |
@@ -465,8 +480,8 @@ The web host and configuration watcher run alongside user services. Their tasks 
 | `add_singleton_as::<dyn Trait, T>(cast)` | `ServiceProviderScope` | Register an independent singleton for the trait. Use `add_scoped_as` or `add_transient_as` for other lifetimes. |
 | `add_keyed_singleton_as::<dyn Trait, T>(key, cast)` | `ServiceProviderScope` | Same as `add_singleton_as`, under a key. |
 | `add_keyed_scoped_as::<dyn Trait, T>(key, cast)` | `ServiceProviderScope` | Register a keyed trait binding with one instance per child scope. |
-| `get_service::<dyn Trait>()` | `ServiceProviderScope` | Resolve the last non-keyed binding as `Serv<dyn Trait>`. Panics if there is none. |
 | `get_keyed_service::<dyn Trait>(key)` | `ServiceProviderScope` | Resolve the last binding under `key`. Panics if there is none. |
+| `try_get_keyed_service::<dyn Trait>(key)` | `ServiceProviderScope` | The same, but returns `Option<Serv<dyn Trait>>`. |
 | `get_services::<dyn Trait>()` | `ServiceProviderScope` | Resolve all non-keyed bindings in registration order as `Servs<dyn Trait>`. |
 | `get_keyed_services::<dyn Trait>(key)` | `ServiceProviderScope` | Resolve all bindings under `key` in registration order. |
 | `contains_trait::<dyn Trait>()` / `contains_keyed_trait::<dyn Trait>(key)` | `ServiceProviderScope` | Check whether a binding exists. |
