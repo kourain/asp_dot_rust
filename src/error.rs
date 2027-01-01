@@ -7,6 +7,8 @@ use std::{
 
 use http::{HeaderMap, StatusCode};
 
+pub(crate) const SOURCE_FILE: &str = file!();
+
 /// A result with the framework's shared error type.
 pub type AspResult<T = ()> = Result<T, AspError>;
 

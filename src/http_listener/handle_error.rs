@@ -204,6 +204,21 @@ impl HandleError {
             Some(symbol)
         }
 
+        /// Returns the path of an `at <path>:<line>:<column>` line, with `/` as the separator.
+        fn frame_path(line: &str) -> Option<String> {
+            let mut path = line.trim_start().strip_prefix("at ")?;
+            while let Some((rest, number)) = path.rsplit_once(':')
+                && number.parse::<u32>().is_ok()
+            {
+                path = rest;
+            }
+            Some(path.replace('\\', "/"))
+        }
+
+        fn is_file(path: &str, file: &str) -> bool {
+            path.strip_suffix(file.replace('\\', "/").as_str()).is_some_and(|parent| parent.is_empty() || parent.ends_with('/'))
+        }
+
         let after_hook = backtrace
             .lines()
             .position(|line| frame_symbol(line).is_some_and(|symbol| symbol.starts_with("std::panicking::panic_with_hook")))
@@ -213,11 +228,17 @@ impl HandleError {
         let mut output = String::new();
         let mut frame_count = 0;
         let mut keep_location = false;
-        for line in backtrace.lines().skip(after_hook) {
+        let mut lines = backtrace.lines().skip(after_hook).peekable();
+        while let Some(line) = lines.next() {
             if let Some(symbol) = frame_symbol(line) {
+                // With `debug = "line-tables-only"`, DWARF names have no module path, such as `{async_block#0}` or `poll<..>`.
+                // The source file identifies those frames.
+                let path = lines.peek().and_then(|line| frame_path(line)).unwrap_or_default();
                 // The receiver can be an MSVC impl number, HandleError or <HandleError>.
                 let receiver = symbol.strip_prefix('<').unwrap_or(symbol);
-                if matches!(receiver.strip_prefix(handler_module).and_then(|symbol| symbol.split("::").nth(1)), Some("run" | "run_pipeline")) {
+                if matches!(receiver.strip_prefix(handler_module).and_then(|symbol| symbol.split("::").nth(1)), Some("run" | "run_pipeline"))
+                    || is_file(&path, file!())
+                {
                     break;
                 }
                 let runtime = [
@@ -230,14 +251,22 @@ impl HandleError {
                     "__rustc::rust_begin_unwind",
                 ]
                 .iter()
-                .any(|prefix| symbol.starts_with(prefix));
+                .any(|prefix| receiver.starts_with(prefix))
+                    || ["library/core/src/panicking.rs", "library/std/src/panicking.rs", "library/std/src/backtrace.rs"]
+                        .iter()
+                        .any(|file| is_file(&path, file));
                 let error_conversion = frame_count == 0
                     && (receiver.starts_with(error_module)
+                        || is_file(&path, crate::error::SOURCE_FILE)
+                        || path.contains("library/core/src/convert/")
                         || receiver.starts_with("core::convert::")
                         || symbol.contains(" as core::convert::Into<")
-                        || (receiver.starts_with("core::result::") && symbol.contains("::from_residual")));
+                        || (receiver.starts_with("core::result::") && symbol.contains("::from_residual"))
+                        || (is_file(&path, "library/core/src/result.rs") && symbol.starts_with("from_residual")));
                 let future_adapter = (symbol.starts_with("core::future::future::") && symbol.contains("::poll"))
-                    || ((symbol.starts_with("<alloc::boxed::Box<") || symbol.starts_with("<core::pin::Pin<")) && symbol.contains(" as core::future::future::Future>::poll"));
+                    || ((symbol.starts_with("<alloc::boxed::Box<") || symbol.starts_with("<core::pin::Pin<")) && symbol.contains(" as core::future::future::Future>::poll"))
+                    || (symbol.starts_with("poll<")
+                        && ["library/core/src/future/future.rs", "library/alloc/src/boxed.rs"].iter().any(|file| is_file(&path, file)));
                 keep_location = !runtime && !error_conversion && !future_adapter;
                 if keep_location {
                     let _ = writeln!(output, "{frame_count:>4}: {symbol}");

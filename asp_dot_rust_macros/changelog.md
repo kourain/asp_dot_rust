@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.3
+
+Companion macro release for `asp_dot_rust` 0.3.4.
+
+- `#[allow_anonymous]` on an action or a controller is short for `#[attr(anonymous = true)]`. Like the other attributes, `#[controller_route]` takes the name without a path as the macro of this crate.
+
 ## 0.3.2
 
 Companion macro release for `asp_dot_rust` 0.3.3.

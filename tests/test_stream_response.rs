@@ -976,10 +976,19 @@ async fn asp_error_backtrace_is_captured_and_logged_at_the_origin() {
 fn assert_request_backtrace(backtrace: &str, origin: &str) {
     assert!(!backtrace.trim().is_empty());
     if cfg!(debug_assertions) {
-        let first_frame = backtrace.lines().next().unwrap();
-        assert!(first_frame.trim_start().starts_with("0: ") && first_frame.contains(origin), "{backtrace}");
-        assert!(backtrace.contains("::middleware::compression::"), "{backtrace}");
-        assert!(backtrace.contains("::middleware::auto_route::"), "{backtrace}");
+        // With `debug = "line-tables-only"`, some names on Linux have no module path, so the source files identify the frames.
+        let mut lines = backtrace.lines();
+        let first_frame = lines.next().unwrap();
+        let first_location = lines.next().unwrap();
+        assert!(first_frame.trim_start().starts_with("0: "), "{backtrace}");
+        assert!(first_frame.contains(origin) || first_frame.ends_with(": {async_fn#0}"), "{backtrace}");
+        assert!(first_location.contains(file!()), "{backtrace}");
+        let paths = backtrace.replace('\\', "/");
+        assert!(paths.contains("src/middleware/compression.rs:"), "{backtrace}");
+        assert!(paths.contains("src/middleware/auto_route.rs:"), "{backtrace}");
+        assert!(!paths.contains("src/http_listener/"), "{backtrace}");
+        assert!(!paths.contains("src/error.rs:"), "{backtrace}");
+        assert!(!paths.contains("library/core/src/future/"), "{backtrace}");
         assert!(!backtrace.contains("install_request_panic_hook"), "{backtrace}");
         assert!(!backtrace.contains("core::panicking::"), "{backtrace}");
         assert!(!backtrace.contains("core::future::future::"), "{backtrace}");

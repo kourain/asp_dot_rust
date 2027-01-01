@@ -41,6 +41,7 @@ pub use action_params::{
 pub(crate) use action_result::write_result;
 pub use action_result::{ActionResult, results, write_borrowed_result};
 pub use routing::*;
+pub use crate::macros::allow_anonymous;
 pub use validation::{ControllerActionFieldValidate, Validate, ValidationError};
 
 #[async_trait::async_trait]
