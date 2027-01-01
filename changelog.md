@@ -2,6 +2,16 @@
 
 ## 0.3.4
 
+### 0.3.4 New
+
+- `#[allow_anonymous]` on a controller or one of its actions lets requests without valid credentials pass `use_authorize_basic()` and `use_authorize_bearer()`. It needs [asp_dot_rust_macros 0.3.3](asp_dot_rust_macros/changelog.md#033). [Public endpoints](docs/middleware.md#public-endpoints)
+
+### 0.3.4 Change
+
+| Old | New | Note |
+| --- | --- | --- |
+| `use_authorize_basic()` and `use_authorize_bearer()` ignored a route attribute named `anonymous` | `#[attr(anonymous = true)]` makes the route public | Rename the attribute if your application uses it for something else. |
+
 ### 0.3.4 Fix
 
 - Backtraces in the log leave out runtime and listener frames on Linux when the application is built with `debug = "line-tables-only"`. Symbol names have no module path there, so the filter also checks the source file.
