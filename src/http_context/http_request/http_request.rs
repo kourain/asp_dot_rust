@@ -1,4 +1,4 @@
-use crate::{AspResult, services::routing::{DecodableValue, ResolvedRoute}, utils::ReadOnlyInternal};
+use crate::{AspResult, http_context::TlsClientHello, services::routing::{DecodableValue, ResolvedRoute}, utils::ReadOnlyInternal};
 use http::{HeaderMap, Uri};
 use hyper::body::Incoming;
 use std::sync::Arc;
@@ -24,6 +24,7 @@ pub struct HttpRequest {
     pub client_socket_addr: std::net::SocketAddr,
     pub local_socket_addr: std::net::SocketAddr,
     pub routing_info: ResolvedRoute,
+    pub(crate) tls_client_hello: Option<Arc<TlsClientHello>>,
 }
 
 impl HttpRequest {
@@ -50,6 +51,7 @@ impl HttpRequest {
             client_socket_addr,
             local_socket_addr,
             routing_info: route,
+            tls_client_hello: None,
         }
     }
 
@@ -64,6 +66,12 @@ impl HttpRequest {
     pub fn seek_body(&mut self, pos: usize) -> AspResult {
         self.body.seek(std::io::SeekFrom::Start(pos as u64))?;
         Ok(())
+    }
+
+    /// What the client offered in the TLS handshake of this connection. `None` for plain HTTP.
+    /// Behind a proxy that terminates TLS over HTTPS, it describes the proxy.
+    pub fn tls_client_hello(&self) -> Option<&TlsClientHello> {
+        self.tls_client_hello.as_deref()
     }
 
     /// The matched endpoint

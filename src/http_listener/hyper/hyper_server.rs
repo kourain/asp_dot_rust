@@ -1,11 +1,10 @@
-use super::{ServerLimits, connection::ClientSocket};
+use super::{ServerLimits, connection::{ClientSocket, ClientStream}};
 use crate::{
     logging::LOGGER,
     middleware::MiddlewareNext,
     services::{configuration::ConfigurationService, routing::RoutingService, service_provider::ServiceProviderScope},
 };
 use std::{sync::Arc, time::Duration};
-use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
@@ -28,7 +27,7 @@ pub(crate) async fn serve_listeners<S, F>(
     prepare_stream: impl Fn(ClientSocket) -> F + Sync,
 ) -> std::io::Result<()>
 where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    S: ClientStream,
     F: Future<Output = std::io::Result<S>> + Send + 'static,
 {
     let routing_service = app_service_provider.get_service::<RoutingService>().await;

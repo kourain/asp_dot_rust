@@ -13,12 +13,12 @@ use hyper::{body::Body as _, service::service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::conn::auto as auto_conn;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
-use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use ulid::Ulid;
 
 use super::super::handle_error::HandleError;
+use super::connection::ClientStream;
 use super::http_context_wrapper::{RequestGuard, wait_for_idle};
 
 /// Size of the headers: name + value + 4 bytes (`: ` and CRLF) for each of them.
@@ -75,10 +75,11 @@ pub(crate) async fn hyper_service<S>(
     shutdown: CancellationToken,
 ) -> std::io::Result<()>
 where
-    S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    S: ClientStream,
 {
     let connection_id: Arc<Ulid> = Arc::new(Ulid::generate());
     let limits = hypercfg.clone();
+    let client_hello = io.client_hello();
     // Keep the sole receiver alive for the connection lifetime, even with the idle timer disabled.
     // A pipeline can still be running after Hyper has discarded its response body.
     let (busy, mut activity) = tokio::sync::watch::channel(0);
@@ -92,6 +93,7 @@ where
         let middleware_pipeline = middleware_pipeline.clone();
         let limits = limits.clone();
         let routing_service = routing_service.clone();
+        let client_hello = client_hello.clone();
         let connection_id = connection_id.clone();
         let scheme = scheme.clone();
         let routing_info = routing_service.resolve(req.uri(), req.method());
@@ -111,6 +113,7 @@ where
             }
             let mut custom_req = HttpRequest::from_http(req, routing_info, max_body_size, client_socket_addr, local_listen_socket_addr, connection_id);
             custom_req.scheme = scheme;
+            custom_req.tls_client_hello = client_hello;
             custom_req.body.set_read_timeout(Duration::from_secs(limits.request_body_read_timeout));
             custom_req.body.set_min_read_rate(limits.min_request_body_data_rate, Duration::from_secs(limits.min_request_body_data_rate_grace_period));
 

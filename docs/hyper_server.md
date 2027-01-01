@@ -167,3 +167,20 @@ Each value can also come from an environment variable: `ASP_RS_HTTPS_PORT`, `ASP
 ```bash
 ASP_RS_TLS_CERT=certs/fullchain.pem ASP_RS_TLS_KEY=certs/privkey.pem my_app --https-port 8443
 ```
+
+### TLS fingerprint
+
+`ctx.request.tls_client_hello()` returns what the client offered in the TLS handshake, or `None` for plain HTTP. `fingerprint()` combines the cipher suites, named groups, signature schemes and ALPN protocols into one text:
+
+```rust
+app.Use(async |ctx, next| -> asp_dot_rust::AspResult {
+    if let Some(hello) = ctx.request.tls_client_hello() {
+        asp_dot_rust::logging::LOGGER::info(format!("{:?} {}", hello.server_name, hello.fingerprint()));
+    }
+    next(ctx).await
+});
+```
+
+- The server must terminate TLS itself. Behind a proxy that does, the application sees the handshake of the proxy, or none.
+- The text is not a JA3 or JA4 fingerprint and cannot be looked up in their databases. Those also need the list of extensions, which rustls does not provide.
+- Different clients can share a fingerprint, and a client can imitate another one. Use it as a hint, not to authenticate.

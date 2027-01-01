@@ -1,6 +1,7 @@
 mod http_header;
 mod http_request;
 mod http_response;
+mod tls_client_hello;
 
 use std::ops::{Deref, DerefMut};
 use std::sync::{Arc, OnceLock};
@@ -16,6 +17,7 @@ pub(crate) use http_header::{BodyFormat, content_type_media};
 pub use http_request::HttpRequest;
 pub use http_response::HttpResponse;
 pub(crate) use http_response::ResponseHead;
+pub use tls_client_hello::TlsClientHello;
 
 /// Compatibility alias for controller constructors.
 #[deprecated(note = "Use HttpContext instead")]
