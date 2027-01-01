@@ -1,10 +1,31 @@
 # Change log
 
+## 0.3.5
+
+### 0.3.5 New
+
+- An application can create the response to invalid parameters itself, with all invalid fields at once, for example `{"code":"INVALID","errors":{"age":["is not plausible"]}}`. Register an `InvalidModelStateResponseFactory`, as in ASP.NET Core. Without one, the response is the text of the first error as before. It needs [asp_dot_rust_macros 0.4.0](asp_dot_rust_macros/changelog.md#040). [Your own error response](docs/model_binding.md#your-own-error-response)
+- `BindError` names the field of a JSON, XML or form body that does not fit its type, such as `address.zip` or `items[1].price`.
+- `Validate::validate` can report several errors with `ModelState`. [DTO validation](docs/model_binding.md#dto-validation)
+
+### 0.3.5 Breaking Change
+
+| Old | New | Note |
+| --- | --- | --- |
+| `BindError::Deserialize(message)` | `BindError::Deserialize { name, field, message }` | Affects only code that builds or matches this variant. |
+| `ValidationError { field, message }` could be written as a literal | Use `ValidationError::new(field, message)` | The error can now contain further errors. |
+| `RoutingError` had three variants | It also has `InvalidModel(ModelState)` | Add an arm where you match all variants. |
+
+### 0.3.5 Fix
+
+- `Body` and `FromBody` read `application/*+json` and `application/*+xml` bodies, such as `application/cloudevents+json`. They used to answer 422.
+
 ## 0.3.4
 
 ### 0.3.4 New
 
 - `#[allow_anonymous]` on a controller or one of its actions lets requests without valid credentials pass `use_authorize_basic()` and `use_authorize_bearer()`. It needs [asp_dot_rust_macros 0.3.3](asp_dot_rust_macros/changelog.md#033). [Public endpoints](docs/middleware.md#public-endpoints)
+- `try_get_service::<T>()` and `try_get_keyed_service::<T>(key)` return `Option<Serv<T>>`, `None` when the service is not registered. `get_service` and `get_keyed_service` still return `Serv<T>` and panic in that case. [Looking up a service](docs/dependency_injection.md#looking-up-a-service)
 
 ### 0.3.4 Change
 

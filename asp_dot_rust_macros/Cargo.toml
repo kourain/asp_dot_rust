@@ -1,6 +1,6 @@
 [package]
 name = "asp_dot_rust_macros"
-version = "0.3.3"
+version = "0.4.0"
 edition = "2024"
 authors = ["kourain <maiquyen16503@gmail.com>"]
 license = "MIT"
@@ -13,7 +13,7 @@ proc-macro = true
 
 [dependencies]
 proc-macro-crate = "3.5.0"
-proc-macro2 = "1.0.107"
+proc-macro2 = "1.0.113"
 quote = "1.0.47"
-syn = { version = "3.0.10", features = ["full"] }
-bitflags = "2.13.2"
+syn = { version = "3.0.15", features = ["full"] }
+bitflags = "2.13.4"

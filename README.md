@@ -11,7 +11,7 @@ Use a Rust 2024 project and add the framework and Tokio.
 ```sh
 cargo new hello
 cd hello
-cargo add asp_dot_rust@0.3.4
+cargo add asp_dot_rust@0.3.5
 cargo add tokio@1 --features macros,rt-multi-thread
 ```
 
