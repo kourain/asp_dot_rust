@@ -82,7 +82,7 @@ ulid = "3.0.0"
 url = { version = "2.5.9", optional = true }
 urlencoding = "2.1.3"
 
-asp_dot_rust_macros = { version = "0.3.2", path = "asp_dot_rust_macros" }
+asp_dot_rust_macros = { version = "0.3.3", path = "asp_dot_rust_macros" }
 
 [[test]]
 name = "test_web_sockets"

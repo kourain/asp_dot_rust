@@ -29,6 +29,8 @@ pub mod prelude {
     #[allow(deprecated)]
     pub use crate::dependency_injection::Cfg;
     pub use crate::dependency_injection::{CfgOption, CfgReload, CfgRequire, Serv, Servs};
+    #[cfg(feature = "controller")]
+    pub use crate::controller::allow_anonymous;
     pub use crate::http_context::HttpContext;
     #[allow(deprecated)]
     pub use crate::http_context::HttpContextRef;

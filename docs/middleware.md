@@ -103,6 +103,8 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | `use_authorize_bearer()` | Validates a bearer JWT using HS256 and the configured issuer and audience, then stores the user in the request context. | Enable `jwt_auth` and supply `JwtAuthConfiguration`. |
 | `use_swagger()` | Serves the UI and generated API document. | Call `builder.add_swagger_gen()` before `build()` to register `OpenApiService`. [Swagger endpoints](./swagger.md#endpoints) |
 
+Both authorization middlewares let requests without credentials reach [public endpoints](#public-endpoints).
+
 ### CORS with credentials
 
 The default policy allows any origin and disables credentials. For credentialed requests, list each allowed origin explicitly. The middleware panics during pipeline construction if `allow_credentials` is true and `allowed_origins` contains `"*"`.
@@ -137,6 +139,23 @@ The middleware checks the [decoded path](./routing.md#request-paths) and serves 
 The token must carry `exp`, `iss` and `aud`, and the last two must match the configured issuer and audience. A token whose `nbf` is in the future is rejected. A 401 carries `WWW-Authenticate: Bearer`, with `error="invalid_token"` when a token was sent.
 
 Always set `secret_key`. The default is a public placeholder, so anyone can sign a token the server accepts. It stays in effect when `insert` leaves the field unset, or when `update` runs for a section that the TOML files do not contain.
+
+### Public endpoints
+
+`use_authorize_basic()` and `use_authorize_bearer()` check every request. Put `#[allow_anonymous]` on a controller action, or on the `impl` for all its actions, to let requests without valid credentials reach it:
+
+```rust
+#[post("/login")]
+#[allow_anonymous]
+async fn login(&self, login: Body<Login>) -> impl ActionResult { /* ... */ }
+```
+
+It is short for `#[attr(anonymous = true)]`. When it is on the `impl`, `#[attr(anonymous = false)]` makes a single action private again.
+
+- Valid credentials still store the `AuthUser`. Without them, the endpoint runs and there is no user in the request context.
+- The attribute counts only for the path and the HTTP method of the endpoint. A request that matches no endpoint needs credentials.
+- Handlers registered with `app.map()` have no attributes and always need credentials.
+- Static files and Swagger answer before the endpoint does. When you register them after the authorization middleware, a public route such as `/{*path}` makes them public too.
 
 ## Limits
 

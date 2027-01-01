@@ -4,7 +4,7 @@
 
 ```toml
 [dependencies]
-asp_dot_rust = { version = "0.3.3", features = ["http_client"] }
+asp_dot_rust = { version = "0.3.4", features = ["http_client"] }
 ```
 
 ## Named clients

@@ -6,11 +6,29 @@ use syn::{Attribute, Expr, ItemImpl, LitStr, Token, punctuated::Punctuated};
 
 use crate::utils::compiler_error::{create_compiler_error, create_compiler_error_from_token_stream};
 
-/// A built-in attribute macro: `#[name(value)]` is `#[attr(name = value)]`, with the value typed as `ty`.
+/// A built-in attribute macro that is short for `#[attr(key = value)]`.
 /// They are all declared in one place, `for_each_attr_alias!` in `extra_attribute.rs`.
 pub(crate) struct AttrAlias {
     pub name: &'static str,
-    pub ty: &'static str,
+    pub key: &'static str,
+    pub value: AliasValue,
+}
+
+pub(crate) enum AliasValue {
+    /// `#[name(value)]`, with the value typed as this type.
+    Argument(&'static str),
+    /// `#[name]` sets this value and takes no argument.
+    Fixed(&'static str),
+}
+
+impl AttrAlias {
+    /// The attribute as it is written, for messages.
+    fn usage(&self) -> String {
+        match self.value {
+            AliasValue::Argument(_) => format!("{}(...)", self.name),
+            AliasValue::Fixed(_) => self.name.to_owned(),
+        }
+    }
 }
 
 /// The name of an attribute macro of this crate: the last segment of its path.
@@ -48,46 +66,67 @@ fn alias_of(attr: &Attribute) -> Option<&'static AttrAlias> {
     crate::controller::extra_attribute::ATTR_ALIASES.iter().find(|alias| attr_named(attr, alias.name))
 }
 
-/// `name = { let value: ty = <value>; value }`: the value is of the type of the alias, a value of another type is a compile error.
-fn alias_pair(alias: &AttrAlias, name_span: proc_macro2::Span, value: &proc_macro2::TokenStream) -> proc_macro2::TokenStream {
-    let name = syn::Ident::new(alias.name, name_span);
-    let ty: syn::Type = syn::parse_str(alias.ty).expect("the type of an attribute alias is a valid type");
-    quote! { #name = { let value: #ty = #value; value } }
+/// The `key = value` that the alias stands for, or what is wrong with its arguments.
+fn alias_pair(alias: &AttrAlias, key_span: proc_macro2::Span, args: &proc_macro2::TokenStream) -> Result<proc_macro2::TokenStream, String> {
+    let key = syn::Ident::new(alias.key, key_span);
+    match alias.value {
+        AliasValue::Argument(ty) => {
+            if syn::parse2::<Expr>(args.clone()).is_err() {
+                return Err(format!("expected a value of type {ty}"));
+            }
+            let ty: syn::Type = syn::parse_str(ty).expect("the type of an attribute alias is a valid type");
+            // a value of another type is a compile error
+            Ok(quote! { #key = { let value: #ty = #args; value } })
+        }
+        AliasValue::Fixed(value) => {
+            if !args.is_empty() {
+                return Err(format!("it takes no value. For another value, use #[attr({} = ...)]", alias.key));
+            }
+            let value: Expr = syn::parse_str(value).expect("the value of an attribute alias is a valid expression");
+            Ok(quote! { #key = #value })
+        }
+    }
 }
 
-/// Body of the built-in attribute macros: puts `#[attr(name = value)]` on the item.
+/// Body of the built-in attribute macros: puts `#[attr(key = value)]` on the item.
 /// `#[controller_route]` expands first and reads the alias itself with `alias_to_attr` (it can not see what this macro generates),
 /// the result is the same attribute.
 pub(crate) fn create_attr(args: TokenStream, item: TokenStream, name: &str) -> TokenStream {
-    let item = attr(&args, item, name);
     let Some(alias) = crate::controller::extra_attribute::ATTR_ALIASES.iter().find(|alias| alias.name == name) else {
         return create_compiler_error(&proc_macro2::TokenStream::new(), format!("#[{}] is not declared in attr_aliases!", name));
     };
+    let item = attr(&args, item, &alias.usage());
     let args = proc_macro2::TokenStream::from(args);
-    if syn::parse2::<Expr>(args.clone()).is_err() {
-        return create_compiler_error(&args, format!("Invalid #[{}(...)], expected a value of type {}", name, alias.ty));
-    }
-    let pair = alias_pair(alias, proc_macro2::Span::call_site(), &args);
+    let pair = match alias_pair(alias, proc_macro2::Span::call_site(), &args) {
+        Ok(pair) => pair,
+        Err(error) => return create_compiler_error(&args, format!("Invalid #[{}(...)], {}", name, error)),
+    };
     let item = proc_macro2::TokenStream::from(item);
     // the full path, so the user does not need to import `attr` to use a built-in attribute macro
     let main_crate_path = crate::utils::find_crate::asp_dot_rust_crate_path();
     quote! { #[#main_crate_path::controller::attr(#pair)] #item }.into()
 }
 
-/// `#[name(value)]` as the attribute `#[attr(name = value)]`.
+/// The alias as the attribute `#[attr(key = value)]`.
 fn alias_to_attr(attr: &Attribute, alias: &AttrAlias, owner: &str) -> Result<Attribute, TokenStream> {
-    let value: Expr = attr
-        .parse_args()
-        .map_err(|_| create_compiler_error(attr, format!("Invalid #[{}(...)] on {}, expected a value of type {}", alias.name, owner, alias.ty)))?;
-    let pair = alias_pair(alias, attr.span(), &quote! { #value });
+    let args = match &attr.meta {
+        syn::Meta::Path(_) => proc_macro2::TokenStream::new(),
+        syn::Meta::List(list) => list.tokens.clone(),
+        // No alias accepts `#[name = value]`, and with the `=` this is never a valid argument.
+        syn::Meta::NameValue(pair) => {
+            let (eq, value) = (&pair.eq_token, &pair.value);
+            quote! { #eq #value }
+        }
+    };
+    let pair = alias_pair(alias, attr.span(), &args).map_err(|error| create_compiler_error(attr, format!("Invalid #[{}(...)] on {}, {}", alias.name, owner, error)))?;
     Ok(syn::parse_quote!(#[attr(#pair)]))
 }
 
 /// `#[attr(...)]` and `#[max_body_size(...)]` are read by `#[controller_route]`, which removes the ones on the impl. One that reaches this macro
 /// on an impl was written above `#[controller_route]`, which would have expanded first and dropped it, so it is an error.
-pub(crate) fn attr(args: &TokenStream, item: TokenStream, name: &str) -> TokenStream {
+pub(crate) fn attr(args: &TokenStream, item: TokenStream, usage: &str) -> TokenStream {
     if let Ok(_) = syn::parse::<ItemImpl>(item.clone()) {
-        return create_compiler_error_from_token_stream(args, format!("#[{}(...)] on a controller impl must be written below #[controller_route], not above it", name));
+        return create_compiler_error_from_token_stream(args, format!("#[{}] on a controller impl must be written below #[controller_route], not above it", usage));
     }
     item
 }
