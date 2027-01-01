@@ -5,6 +5,7 @@
 ### 0.3.4 Fix
 
 - Backtraces in the log leave out runtime and listener frames on Linux when the application is built with `debug = "line-tables-only"`. Symbol names have no module path there, so the filter also checks the source file.
+- Connections that the client ends or leaves silent, such as TCP health checks of a proxy, are logged at DEBUG. They used to appear as `Error occurred: read header from client timeout` at ERROR, or as a failed TLS handshake at WARN. Other TLS handshake failures are still warnings.
 
 ## 0.3.3
 
