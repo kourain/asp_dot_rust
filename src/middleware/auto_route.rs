@@ -1,6 +1,6 @@
 #[cfg(feature = "controller")]
 use crate::{
-    controller::{BindError, RoutingError},
+    controller::{InvalidModelStateResponseFactory, RoutingError},
     http_context::content_type_media,
 };
 #[cfg(feature = "controller")]
@@ -62,12 +62,18 @@ impl Middleware for RoutingMiddleware {
                                 let context: &mut crate::http_context::HttpContextValue = http_context;
                                 crate::controller::write_result(&context.request.headers, &mut context.response, result).await;
                             }
+                            Err(RoutingError::InvalidModel(model_state)) => {
+                                // The last registration counts, as for any other service.
+                                let factories = http_context.service_provider.get_services::<dyn InvalidModelStateResponseFactory>().await;
+                                let factory = factories.last().expect("only a factory makes the binders collect errors");
+                                let result = factory.create(http_context, model_state);
+                                let context: &mut crate::http_context::HttpContextValue = http_context;
+                                crate::controller::write_result(&context.request.headers, &mut context.response, result).await;
+                            }
                             Err(RoutingError::Bind(error)) => {
+                                let status = error.status_code_for(&http_context.request.method);
                                 let response = &mut http_context.response;
-                                response.status_code = match &error {
-                                    BindError::UnsupportedMediaType(_) if is_query => StatusCode::UNSUPPORTED_MEDIA_TYPE,
-                                    _ => error.status_code(),
-                                };
+                                response.status_code = status;
                                 response.body = error.to_string().into_bytes();
                                 response.headers.set_content_type("text/plain");
                                 response.headers.set_content_length(response.body.len());

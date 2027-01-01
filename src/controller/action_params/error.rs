@@ -1,5 +1,5 @@
-use http::StatusCode;
-use std::fmt;
+use http::{Method, StatusCode};
+use std::{borrow::Cow, fmt};
 use crate::controller::ValidationError;
 
 /// Error returned when binding a request parameter fails.
@@ -28,7 +28,14 @@ pub enum BindError {
     /// Body bytes could not be decoded as UTF-8.
     InvalidUtf8,
     /// Deserialization failed (JSON, XML, or form).
-    Deserialize(String),
+    Deserialize {
+        /// The body field that `FromBody<T>` reads. `None` for the whole body.
+        name: Option<String>,
+        /// The field that does not fit its type, such as `address.zip` or `items[1].price`.
+        /// Empty when the body itself is malformed, or when the type hides its fields from serde.
+        field: String,
+        message: String,
+    },
     /// A bound DTO failed its validator.
     Validation(ValidationError),
 }
@@ -45,11 +52,53 @@ impl BindError {
             | Self::ParseField { .. }
             | Self::UnsupportedMediaType(_)
             | Self::InvalidUtf8
-            | Self::Deserialize(_)
+            | Self::Deserialize { .. }
             | Self::Validation(_) => StatusCode::UNPROCESSABLE_ENTITY,
             Self::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
             Self::BodyRead(_) => StatusCode::BAD_REQUEST,
+        }
+    }
+
+    /// QUERY always describes its operation in the body, so the media type has a status of its own.
+    pub(crate) fn status_code_for(&self, method: &Method) -> StatusCode {
+        match self {
+            Self::UnsupportedMediaType(_) if method == Method::QUERY => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            _ => self.status_code(),
+        }
+    }
+
+    /// The name of the invalid value. Empty for an error of the whole body.
+    pub fn field(&self) -> &str {
+        match self {
+            Self::MissingRouteParam(name) | Self::MissingQueryParam(name) | Self::MissingField(name) => name,
+            Self::ParseRouteParam { name, .. } | Self::ParseQueryParam { name, .. } | Self::ParseField { name, .. } => name,
+            Self::Deserialize { field, .. } => field,
+            Self::Validation(error) => &error.field,
+            Self::BodyRead(_) | Self::RequestTimeout | Self::PayloadTooLarge | Self::UnsupportedMediaType(_) | Self::InvalidUtf8 => "",
+        }
+    }
+
+    /// The reason, for a reader who already knows the name of the field.
+    pub fn message(&self) -> Cow<'_, str> {
+        match self {
+            Self::Deserialize { message, .. } => message.into(),
+            Self::Validation(error) => error.message.as_str().into(),
+            error => error.to_string().into(),
+        }
+    }
+
+    /// Tells if the request failed, rather than one of its values.
+    pub(crate) fn is_request_failure(&self) -> bool {
+        matches!(self, Self::BodyRead(_) | Self::RequestTimeout | Self::PayloadTooLarge)
+    }
+
+    /// Tells if no value can be read from the body.
+    pub(crate) fn is_unusable_body(&self) -> bool {
+        match self {
+            Self::UnsupportedMediaType(_) | Self::InvalidUtf8 => true,
+            Self::Deserialize { field, .. } => field.is_empty(),
+            _ => false,
         }
     }
 }
@@ -72,7 +121,8 @@ impl fmt::Display for BindError {
             Self::BodyRead(msg) => write!(f, "failed to read request body: {msg}"),
             Self::UnsupportedMediaType(ct) => write!(f, "unsupported Content-Type: {ct}"),
             Self::InvalidUtf8 => write!(f, "request body is not valid UTF-8"),
-            Self::Deserialize(msg) => write!(f, "failed to deserialize body: {msg}"),
+            Self::Deserialize { name: Some(name), message, .. } => write!(f, "failed to deserialize body: field `{name}`: {message}"),
+            Self::Deserialize { message, .. } => write!(f, "failed to deserialize body: {message}"),
             Self::Validation(error) => error.fmt(f),
         }
     }
