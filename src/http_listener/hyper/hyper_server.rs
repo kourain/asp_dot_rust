@@ -13,9 +13,15 @@ use tokio_util::sync::CancellationToken;
 /// Pause after a failed accept, so an exhausted resource does not spin the loop.
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
+/// The client left or stayed silent, like a TCP health check of a proxy does.
+fn is_disconnect(kind: std::io::ErrorKind) -> bool {
+    use std::io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, TimedOut, UnexpectedEof};
+    matches!(kind, BrokenPipe | ConnectionAborted | ConnectionReset | TimedOut | UnexpectedEof)
+}
+
 pub(crate) async fn serve_listeners<S, F>(
     listeners: Vec<TcpListener>,
-    scheme: &str,
+    scheme: &'static str,
     app_service_provider: Arc<ServiceProviderScope>,
     middleware_pipeline: MiddlewareNext,
     limits: &ServerLimits,
@@ -81,14 +87,20 @@ where
                             let stream = match prepared {
                                 Ok(stream) => stream,
                                 Err(error) => {
-                                    LOGGER::warn(format!("TLS handshake failed with {client_addr}: {error}"));
+                                    let message = format!("TLS handshake failed with {client_addr}: {error}");
+                                    if is_disconnect(error.kind()) {
+                                        LOGGER::debug(message);
+                                    } else {
+                                        LOGGER::warn(message);
+                                    }
                                     return;
                                 }
                             };
                             if let Err(e) =
                                 super::hyper_service::hyper_service(stream, client_addr, local_addr, app_service_provider, middleware_pipeline, routing_service, hypercfg, request_slots, shutdown).await
                             {
-                                LOGGER::error(format!("Error occurred: {}", e));
+                                // The client disconnected, broke the protocol or was too slow.
+                                LOGGER::debug(format!("{scheme} connection from {client_addr} failed: {e}"));
                             }
                         });
                     }
