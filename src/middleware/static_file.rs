@@ -66,6 +66,28 @@ fn requested_range(headers: &HeaderMap, len: u64) -> FileRange {
     FileRange::Partial { start, end: end.min(len - 1) }
 }
 
+/// Names that are not served: `.env`, `.git/config` and the like. `/.well-known/` is public by RFC 8615.
+fn has_private_name(path: &Path) -> bool {
+    path.strip_prefix(".well-known").unwrap_or(path).iter().any(|name| {
+        let name = name.as_encoded_bytes();
+        // Windows opens `a.txt` for `a.txt.` and `a.txt `, and one of its data streams for `a.txt:name`.
+        name.starts_with(b".") || cfg!(windows) && (name.ends_with(b".") || name.ends_with(b" ") || name.contains(&b':'))
+    })
+}
+
+/// Tells if Windows marks the file as hidden or as a system file.
+#[cfg(windows)]
+fn is_hidden(metadata: &std::fs::Metadata) -> bool {
+    const HIDDEN: u32 = 0x2;
+    const SYSTEM: u32 = 0x4;
+    std::os::windows::fs::MetadataExt::file_attributes(metadata) & (HIDDEN | SYSTEM) != 0
+}
+
+#[cfg(not(windows))]
+fn is_hidden(_: &std::fs::Metadata) -> bool {
+    false
+}
+
 fn content_type_of(extension: &str) -> &'static str {
     match extension.to_ascii_lowercase().as_str() {
         "html" | "htm" => "text/html",
@@ -165,11 +187,15 @@ impl StaticFileMiddleware {
                 && !request_path.is_empty()
                 && !request_path.split(['/', '\\']).any(|segment| segment == ".." || segment == ".")
                 && Path::new(request_path).components().all(|part| matches!(part, std::path::Component::Normal(_)))
+                && !has_private_name(Path::new(request_path))
                 && let Ok(canonical) = self.static_dir_path.join(request_path).canonicalize()
                 && let Ok(root) = self.static_dir_path.canonicalize()
                 && let Ok(metadata) = tokio::fs::metadata(&canonical).await
-                && canonical.starts_with(&root)
+                && let Ok(file_path) = canonical.strip_prefix(&root)
+                // Windows also finds `.env` by its short name `ENV~1`.
+                && !(cfg!(windows) && request_path.contains('~') && has_private_name(file_path))
                 && metadata.is_file()
+                && !is_hidden(&metadata)
             {
                 if let Some(extension) = canonical.extension().and_then(|e| e.to_str()) {
                     http_context.response.headers.set_content_type(content_type_of(extension));

@@ -1,5 +1,5 @@
-use super::{CfgEntry, ConfigurationServiceBuilder, entry::get_entry};
-use crate::{dependency_injection::CfgReload, logging::LOGGER};
+use super::{CfgEntry, ConfigurationServiceBuilder, entry::get_entry, toml_error::describe_syntax_error};
+use crate::{dependency_injection::CfgReload, logging::{LOGGER, LogLevel}};
 use asp_dot_rust_macros::inject;
 use std::{
     any::TypeId,
@@ -81,9 +81,13 @@ impl ConfigurationService {
                         entry.update_from_toml(priority, &toml_value, file_path.to_str().unwrap_or_default(), is_firsttime);
                     }
                 }
-                Err(e) => LOGGER::error(format!("Skipped {}: failed to parse ({})", file_path.display(), e)),
+                Err(e) => LOGGER::error(format!("Skipped {}: failed to parse ({})", file_path.display(), describe_syntax_error(&e, &toml_content))),
             },
-            Err(e) if e.kind() == ErrorKind::NotFound => LOGGER::error(format!("Configuration file {} does not exist, skipped", file_path.display())),
+            Err(e) if e.kind() == ErrorKind::NotFound => {
+                // The builder adds the optional `appsettings.toml` first.
+                let level = if priority == 0 { LogLevel::Info } else { LogLevel::Error };
+                LOGGER::log(level, format!("Configuration file {} does not exist, skipped", file_path.display()));
+            }
             Err(e) => LOGGER::error(format!("Skipped {}: failed to read ({})", file_path.display(), e)),
         }
     }

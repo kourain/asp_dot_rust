@@ -78,6 +78,8 @@ Requests that finish the middleware pipeline produce an Info access log with the
 [INF] 2026-10-04 12:00:00 127.0.0.1:51514 GET HTTP/1.1 200 OK /users/42 in 1.230 ms
 ```
 
+A connection that fails because its client disconnects, breaks the protocol or reads too slowly is logged at the Debug level with the client address.
+
 An `AspError` that reaches the HTTP listener produces an error log with the request
 identifiers, unless it carries a response from `with_error_response` and the response
 has not started. Such an error is handled: the listener sends that response and

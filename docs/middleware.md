@@ -126,7 +126,7 @@ Register middleware on the `Application` returned by `build()`. The first one re
 | `use_compression()` | Compresses eligible buffered responses after the inner middleware returns. | Optional `CompressionConfiguration`. [Compression](./compression.md) |
 | `use_web_sockets()` | Lets mapped endpoints, middleware and controllers accept HTTP/1.1 and HTTP/2 WebSockets. | Enable `websocket`. Pass options directly with `use_web_sockets_with_options(options)`, or configure defaults with `builder.configuration.add_web_sockets(\|options\| { ... })`. [Echo endpoint example](./web_sockets.md) |
 | `use_cors()` | Adds CORS headers for allowed origins and answers preflight requests with 204. A disallowed origin gets no CORS headers, and the request continues. | Register `CorsConfiguration`. An empty entry uses its default. [CORS with credentials](#cors-with-credentials) |
-| `use_rate_limit()` | Counts requests per client socket IP and returns 429 when the limit is exceeded. | Requires a populated `RateLimitConfiguration`. Set `block_duration_seconds` to at least `limit_seconds`, because a client gets a new quota when its block ends. |
+| `use_rate_limit()` | Counts requests per client socket IP and returns 429 when the limit is exceeded. | Requires a populated `RateLimitConfiguration`. A block can be shorter than the window: requests from before the block still count until `limit_seconds` have passed. |
 | `use_request_timeout()` | Applies the [action timeout](./hyper_server.md#action-timeouts) to the middleware registered after it and the endpoint. On timeout it returns 408 or aborts a response that has already started. | Set `HyperConfig.action_timeout` or `#[action_timeout(seconds)]`. Zero disables the limit. |
 | `use_static_files()` | GET serves a full file or one byte range. HEAD returns the full file headers without a body. Other methods continue down the pipeline. | Register `StaticFileConfiguration`. The configured directory must exist. |
 | `use_authorize_basic()` | Parses Basic credentials into an `AuthUser` under `USER_CONTEXT_KEY`. The application is responsible for verifying the username and password. Missing or malformed credentials get 401 with a `WWW-Authenticate: Basic` challenge. | Enable `basic_auth`. |
@@ -162,13 +162,20 @@ The file extension selects `Content-Type`, ignoring case. An unknown extension i
 
 A full GET returns 200. Files up to 64 KiB are buffered for response compression. Larger files stream in chunks of up to 64 KiB and bypass buffered compression. A satisfiable single byte range such as `Range: bytes=0-99` streams a 206 response with `Content-Range`. A range starting beyond the file returns 416. Malformed ranges, multiple ranges and requests with `If-Range` fall back to a full GET.
 
-The middleware checks the [decoded path](./routing.md#request-paths) and serves only regular files whose canonical path is inside the configured directory. Unmatched requests continue down the pipeline. Names that start with a dot, such as `.env`, are served too, so keep private files outside the directory.
+### Static file paths
+
+The middleware checks the [decoded path](./routing.md#request-paths) and serves only regular files whose canonical path is inside the configured directory. Unmatched requests continue down the pipeline.
+
+Private names are not served and continue down the pipeline too:
+
+- Files and folders whose name starts with a dot, such as `.env` or `.git`. The folder `/.well-known/` at the root of the directory is public.
+- On Windows, files marked as hidden or system, alternate data streams such as `page.txt:note`, and names that end in a dot or a space.
 
 ### Bearer tokens
 
 The token must carry `exp`, `iss` and `aud`, and the last two must match the configured issuer and audience. A token whose `nbf` is in the future is rejected. A 401 carries `WWW-Authenticate: Bearer`, with `error="invalid_token"` when a token was sent.
 
-Always set `secret_key`. The default is a public placeholder, so anyone can sign a token the server accepts. It stays in effect when `insert` leaves the field unset, or when `update` runs for a section that the TOML files do not contain.
+Always set `secret_key`. Building the pipeline panics when it is empty or still the public default, for example because `insert` leaves the field unset, or `update` runs for a section that the TOML files do not contain. Use a random key of at least 32 bytes.
 
 ### Public endpoints
 
