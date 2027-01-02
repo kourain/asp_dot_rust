@@ -75,6 +75,34 @@ curl http://127.0.0.1:8080/hello/Rust
 
 Stop the server with Ctrl+C. To use another port, call `builder.with_http_port(3000)` before `builder.build()`.
 
+## GraphQL
+
+Enable the `graphql` Cargo feature and register an async-graphql schema with
+`app.map_graphql("/graphql", schema)`. The endpoint accepts JSON POST requests
+with a query or mutation, variables and an optional operation name.
+
+Run the [example schema](examples/graphql.rs) with
+`cargo run --example graphql --features graphql`, then POST the following
+body to `/graphql` with `Content-Type: application/json`.
+
+```json
+{"query":"query Greet($name: String!) { hello(name: $name) }","variables":{"name":"Rust"}}
+```
+
+The example returns `{"data":{"hello":"Hello, Rust!"}}`.
+
+With the `controller` and `graphql` features, a `#[post]` action can accept
+`Body<async_graphql::Request>` and return `async_graphql::Response` directly.
+Call `builder.add_controllers()` to register the route. The controller can
+attach request-specific values with `request.into_inner().data(value)` before
+executing the schema. Resolvers read those values through their GraphQL context.
+The response uses JSON and carries headers set by resolvers.
+
+Run `cargo run --features graphql --example graphql_controller` and send
+`{"query":"{ path }"}` to `POST /graphql` as JSON. The
+[controller example](examples/graphql_controller.rs) returns
+`{"data":{"path":"/graphql"}}`.
+
 ## Guides
 
 - [Routing](docs/routing.md), [model binding](docs/model_binding.md) and [Swagger](docs/swagger.md)
