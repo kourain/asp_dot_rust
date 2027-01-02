@@ -7,6 +7,8 @@
 - An application can create the response to invalid parameters itself, with all invalid fields at once, for example `{"code":"INVALID","errors":{"age":["is not plausible"]}}`. Register an `InvalidModelStateResponseFactory`, as in ASP.NET Core. Without one, the response is the text of the first error as before. It needs [asp_dot_rust_macros 0.4.0](asp_dot_rust_macros/changelog.md#040). [Your own error response](docs/model_binding.md#your-own-error-response)
 - `BindError` names the field of a JSON, XML or form body that does not fit its type, such as `address.zip` or `items[1].price`.
 - `Validate::validate` can report several errors with `ModelState`. [DTO validation](docs/model_binding.md#dto-validation)
+- `#[derive(Validate)]` implements `Validate` from `#[validate(...)]` on the fields of a DTO, with `nested` for models inside it and `custom` for rules that compare fields. The errors use the names of `#[serde(rename)]`. [DTO validation](docs/model_binding.md#dto-validation)
+- `ModelState::check_nested(path, result)` puts the path of a nested model in front of its errors.
 - `ctx.request.scheme` tells whether a request came over HTTP or HTTPS. Middleware behind a proxy can replace it. [Request scheme](docs/middleware.md#request-scheme)
 - `app.map_get()`, `map_post()`, `map_put()`, `map_patch()`, `map_delete()` and `map_methods()` register a handler for certain HTTP methods. They can share a path with each other and with controller actions. [Endpoints for one HTTP method](docs/routing.md#endpoints-for-one-http-method)
 - `with_metadata(key, value)` after `app.map()` or `map_get()` attaches a value that middleware can read, like `#[attr]` on a controller action. The keys `max_body_size` and `action_timeout` set the limits of the endpoint.

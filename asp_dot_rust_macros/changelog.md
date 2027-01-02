@@ -5,6 +5,7 @@
 Companion macro release for `asp_dot_rust` 0.3.5. It does not work with older versions of the framework.
 
 - `#[controller_route]` binds and checks all parameters of an action before it returns, when the application has an `InvalidModelStateResponseFactory`.
+- `#[derive(Validate)]` implements `Validate` from `#[validate(...)]` on the fields of a struct.
 
 ## 0.3.3
 
