@@ -114,6 +114,18 @@ impl HandleError {
             if token.is_cancelled() || request.is_aborted() {
                 return;
             }
+            #[cfg(feature = "controller")]
+            let result = match result {
+                Err(mut error) if !http_context.response.has_started() && error.action_result().is_some() => {
+                    let action_result = error.take_action_result().expect("checked above");
+                    let context: &mut crate::http_context::HttpContextValue = &mut http_context;
+                    context.response.reset_error(action_result.status_code());
+                    context.response.headers.remove(header::CONTENT_TYPE);
+                    crate::controller::write_result(&context.request.headers, &mut context.response, action_result).await;
+                    Ok(())
+                }
+                result => result,
+            };
             if let Err(error) = result {
                 // An error that carries its response was answered on purpose, unless the response has started.
                 let handled = error.response().is_some() && !http_context.response.has_started();

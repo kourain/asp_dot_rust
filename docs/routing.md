@@ -196,7 +196,18 @@ fn look_up(id: u32) -> Box<dyn ActionResult> {
 }
 ```
 
-An action can also return `Result<T, E>` where `E` is itself an action result, such as `Result<impl ActionResult, impl ActionResult>` or `Result<impl ActionResult, RouteResult<Problem>>`. The router writes either side with content negotiation. The error does not propagate through middleware and is not logged. `Result<(), E>` sends 204 No Content on success. Implement `From<YourError> for RouteResult<Body>` so that `?` maps a domain error to a response. Use `AspResult` instead when an error should reach middleware and the HTTP listener.
+### Error results
+
+An action has two ways to turn an error into a response. Choose by whether middleware should see the error.
+
+| Return type | Who writes the error result | Middleware sees an error |
+| --- | --- | --- |
+| `Result<T, E>` where `E: ActionResult` | The router, at once | No, `next_async` returns `Ok` |
+| `AspResult<T>` with an `AspError` that carries a result | The HTTP listener, if no middleware handles the error | Yes, `next_async` returns `Err` |
+
+#### Typed results
+
+As with `Results<Ok<T>, NotFound>` in ASP.NET Core, an action can return `Result<T, E>` where `E` is itself an action result, such as `Result<impl ActionResult, impl ActionResult>` or `Result<impl ActionResult, RouteResult<Problem>>`. The router writes either side with content negotiation. The error is not logged. `Result<(), E>` sends 204 No Content on success. A `RouteResult` stores its status at run time, so one `RouteResult<Problem>` covers 400, 404 and 409. Implement `From<YourError> for RouteResult<Body>` so that `?` maps a domain error to a response.
 
 ```rust
 use asp_dot_rust::prelude::*;
@@ -229,6 +240,36 @@ async fn name(&self, id: FromRoute<u32>) -> Result<impl ActionResult, impl Actio
     Ok(results::ok(item))
 }
 ```
+
+#### Errors that carry a result
+
+An `AspError` can carry an action result. `?` converts a `RouteResult` into such an error, and `AspError::from_result(result)` wraps any `ActionResult`. The error propagates through middleware like any other `AspError`, and `error.action_result()` returns the attached result, so middleware can log it, replace it or recover from it. If the error reaches the HTTP listener before the response has started, the listener writes the result with content negotiation instead of a 500 and does not log it as unhandled. `error.with_result(result)` attaches a result to an error that keeps its source. The result takes precedence over `with_response`. If the response has already started, the listener aborts the stream.
+
+```rust
+use asp_dot_rust::prelude::*;
+
+#[derive(serde::Serialize)]
+struct Problem {
+    error: &'static str,
+}
+
+fn reserve(id: u32) -> AspResult<u32> {
+    if id == 7 {
+        return Err(AspError::from_result(results::conflict(Problem { error: "reserved" })));
+    }
+    Ok(id)
+}
+
+// Inside a controller impl.
+#[get("/items/{id}")]
+async fn find(&self, id: FromRoute<u32>) -> AspResult<impl ActionResult> {
+    let item = self.repository.find(*id).ok_or_else(|| results::not_found("item not found"))?;
+    let id = reserve(*id)?;
+    Ok(results::ok(format!("{item} reserved as {id}")))
+}
+```
+
+A middleware can return `Err(results::unauthorized("token required"))?` to answer 401 without a custom response.
 
 ## Path parameter conflicts are caught at startup
 

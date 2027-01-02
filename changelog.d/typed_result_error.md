@@ -2,4 +2,4 @@
 
 ## New
 
-- Controller actions can return `Result<T, E>` where `E` is an action result, such as `Result<impl ActionResult, impl ActionResult>`. The router writes the `Err` side as the response with content negotiation, so `?` with `From<YourError> for RouteResult<Body>` maps domain errors to responses. `Result<(), E>` sends 204 on success. [Routing guide](../docs/routing.md)
+- Controller actions can return `Result<T, E>` where `E` is an action result, such as `Result<impl ActionResult, impl ActionResult>`, as with `Results<Ok<T>, NotFound>` in ASP.NET Core. The router writes the `Err` side with content negotiation, so `?` with `From<YourError> for RouteResult<Body>` maps domain errors to responses without involving middleware. `Result<(), E>` sends 204 on success. [Routing guide](../docs/routing.md#error-results)
