@@ -4,36 +4,25 @@ use syn::{Attribute, Expr, Ident, MetaList, Token, punctuated::Punctuated};
 
 use crate::utils::find_crate::asp_dot_rust_crate_path;
 
+/// `#[validate(...)]` on an action parameter.
 pub(super) struct ControllerActionValidation {
     attribute: Ident,
-    method: Ident,
-    arguments: TokenStream,
+    rule: FieldRule,
 }
 
 impl ControllerActionValidation {
     pub(super) fn parse(attr: &Attribute) -> syn::Result<Self> {
-        let list: MetaList = attr.parse_args()?;
-        let method = list.path.require_ident()?.clone();
-        let args = list.parse_args_with(Punctuated::<Expr, Token![,]>::parse_terminated)?;
-        let arguments = if args.iter().any(|expr| matches!(expr, Expr::Assign(_))) {
-            Self::named_bounds(&args)?
-        } else {
-            // One expression stays a scalar. Multiple expressions form a tuple.
-            let args = args.iter();
-            quote!((#(#args),*))
-        };
+        let rule = FieldRule::parse(&attr.parse_args()?)?;
         let attribute = crate::controller::attribute::attr_name(attr).cloned().ok_or_else(|| syn::Error::new_spanned(attr, "expected #[validate(...)]"))?;
-        Ok(Self { attribute, method, arguments })
+        Ok(Self { attribute, rule })
     }
 
     pub(super) fn check(&self, binder: &Ident, field: &str) -> TokenStream {
         let main = asp_dot_rust_crate_path();
-        let Self { attribute, method, arguments } = self;
+        let attribute = &self.attribute;
         let value = Ident::new("__asp_query_value", proc_macro2::Span::mixed_site());
         let validate = quote_spanned! { attribute.span()=> #main::controller::validation::validate };
-        let rule = quote_spanned! { method.span()=>
-            #main::controller::ControllerActionFieldValidate::#method(#value, #field, #arguments)
-        };
+        let rule = self.rule.call(&value, field);
         quote! {
             // One import per annotated parameter: hovering `validate` in
             // #[validate(length(2))] resolves to the attribute macro's docs.
@@ -46,6 +35,37 @@ impl ControllerActionValidation {
             }
         }
     }
+}
+
+/// A rule such as `length(1, 80)` in `#[validate(...)]`.
+pub(super) struct FieldRule {
+    method: Ident,
+    arguments: TokenStream,
+}
+
+impl FieldRule {
+    pub(super) fn parse(list: &MetaList) -> syn::Result<Self> {
+        let method = list.path.require_ident()?.clone();
+        let args = list.parse_args_with(Punctuated::<Expr, Token![,]>::parse_terminated)?;
+        let arguments = if args.iter().any(|expr| matches!(expr, Expr::Assign(_))) {
+            Self::named_bounds(&args)?
+        } else {
+            // One expression stays a scalar. Multiple expressions form a tuple.
+            let args = args.iter();
+            quote!((#(#args),*))
+        };
+        Ok(Self { method, arguments })
+    }
+
+    /// Calls the rule for a reference to the value of `field`.
+    pub(super) fn call(&self, value: &Ident, field: &str) -> TokenStream {
+        let main = asp_dot_rust_crate_path();
+        let Self { method, arguments } = self;
+        quote_spanned! { method.span()=>
+            #main::controller::ControllerActionFieldValidate::#method(#value, #field, #arguments)
+        }
+    }
+
     fn named_bounds(args: &Punctuated<Expr, Token![,]>) -> syn::Result<TokenStream> {
         let mut min = None;
         let mut max = None;
@@ -76,4 +96,3 @@ impl ControllerActionValidation {
         })
     }
 }
-

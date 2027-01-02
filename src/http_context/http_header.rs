@@ -12,6 +12,28 @@ pub(crate) fn content_type_media(headers: &HeaderMap) -> Option<&str> {
     header.split(';').next().map(str::trim).filter(|media| !media.is_empty())
 }
 
+/// The format of a JSON or XML media type, including `application/*+json` and `application/*+xml`.
+#[cfg(feature = "controller")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyFormat {
+    Json,
+    Xml,
+}
+
+#[cfg(feature = "controller")]
+impl BodyFormat {
+    pub(crate) fn of(media: &str) -> Option<Self> {
+        let media = media.to_ascii_lowercase();
+        let (kind, subtype) = media.split_once('/')?;
+        let suffix = if kind == "application" { subtype.rsplit_once('+').map(|(_, suffix)| suffix) } else { None };
+        match (kind, suffix.unwrap_or(subtype)) {
+            ("application" | "text", "json") => Some(Self::Json),
+            ("application" | "text", "xml") => Some(Self::Xml),
+            _ => None,
+        }
+    }
+}
+
 pub(crate) fn append_vary(headers: &mut HeaderMap, field: &'static str) {
     let present = headers
         .get_all(http::header::VARY)

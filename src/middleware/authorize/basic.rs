@@ -62,7 +62,7 @@ fn write_unauthorized(http_context: &mut HttpContext) {
 }
 impl Application {
     /// Require HTTP Basic authentication. On success, stores `AuthUser` under `"user"`.
-    /// A controller action with the attribute `anonymous = true` is also reached without credentials, and then has no user.
+    /// An endpoint with the metadata `anonymous = true` is also reached without credentials, and then has no user.
     pub fn use_authorize_basic(&mut self) -> &mut Self {
         self.use_factory(|next| BasicAuthorizeMiddleware { next });
         self

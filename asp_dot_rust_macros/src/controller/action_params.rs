@@ -114,14 +114,19 @@ pub fn parse_action_params(inputs: &mut syn::punctuated::Punctuated<FnArg, syn::
 }
 
 /// Generate let-bindings and argument list for the action invoke.
-/// Fallible binders return their error to the routing middleware.
+/// `ModelState::accept` returns the first error to the routing middleware at once. When the application has an
+/// `InvalidModelStateResponseFactory`, it keeps the errors instead, and they return together at the end.
 pub fn generate_bind_code(params: &[ActionParam]) -> (TokenStream2, Vec<TokenStream2>) {
     let main = asp_dot_rust_crate_path();
+    let model_state = syn::Ident::new("__asp_model_state", proc_macro2::Span::mixed_site());
     let mut lets = Vec::new();
     let mut args = Vec::new();
+    // The parameters whose value is an `Option` until all of them are bound.
+    let mut bound = Vec::new();
 
     for param in params {
         let name = &param.name;
+        args.push(quote! { #name });
         let name_lit = param.bind.name.as_ref().map_or_else(|| name.unraw().to_string(), syn::LitStr::value);
         let wrapper = &param.wrapper;
         // Put the generated binder call on the parameter type, so a rejected type is reported there and not on `#[controller_route]`.
@@ -135,38 +140,52 @@ pub fn generate_bind_code(params: &[ActionParam]) -> (TokenStream2, Vec<TokenStr
             ),
             None => (quote!(#name), quote_spanned!(span=> bind), TokenStream2::new()),
         };
+        let mut check = param.validation.as_ref().map(|rule| rule.check(name, &name_lit));
+        if param.bind.default.is_some() && param.bind.validate_default.as_ref().is_some_and(|flag| !flag.value) {
+            check = check.map(|check| quote! { if !#defaulted { #check } });
+        }
         let bind_expr = match param.kind {
-            BinderKind::CancellationToken => quote_spanned! { span=> self.http_context.request_aborted.clone() },
+            BinderKind::CancellationToken => {
+                lets.push(quote_spanned! { span=> let #name = self.http_context.request_aborted.clone(); });
+                continue;
+            }
             BinderKind::FromRoute | BinderKind::FromQuery => {
-                quote_spanned! { span=> <#wrapper>::#call(#name_lit, &self.http_context #default_arg)? }
+                quote_spanned! { span=> <#wrapper>::#call(#name_lit, &self.http_context #default_arg) }
             }
             BinderKind::FromBody | BinderKind::FromForm => {
-                quote_spanned! { span=> <#wrapper>::#call(#name_lit, &mut self.http_context #default_arg).await? }
+                quote_spanned! { span=> <#wrapper>::#call(#name_lit, &mut self.http_context #default_arg).await }
             }
             BinderKind::Body | BinderKind::Form => {
-                quote_spanned! { span=> {
+                check = Some(quote_spanned! { span=>
                     #[allow(unused_imports)]
-                    use #main::controller::{action_params::BindSerdeBody as _, validation::SkipValidation as _};
-                    let bound = <#wrapper>::bind(&mut self.http_context).await?;
-                    #main::controller::validation::ValidationCheck(&bound.0)
+                    use #main::controller::validation::SkipValidation as _;
+                    #main::controller::validation::ValidationCheck(&#name.0)
                         .check()
                         .map_err(#main::controller::BindError::Validation)?;
-                    bound
+                });
+                quote_spanned! { span=> {
+                    #[allow(unused_imports)]
+                    use #main::controller::action_params::BindSerdeBody as _;
+                    <#wrapper>::bind(&mut self.http_context).await
                 }}
             }
         };
-
-        lets.push(quote! { let #binding = #bind_expr; });
-        if let Some(rule) = &param.validation {
-            let check = rule.check(name, &name_lit);
-            if param.bind.default.is_some() && param.bind.validate_default.as_ref().is_some_and(|flag| !flag.value) {
-                lets.push(quote! { if !#defaulted { #check } });
-            } else {
-                lets.push(check);
-            }
-        }
-        args.push(quote! { #name });
+        bound.push(name);
+        lets.push(quote! {
+            let #name = #bind_expr;
+            let #name = #model_state.accept(#name.and_then(|#binding| { #check ::core::result::Result::Ok(#name) }), &self.http_context)?;
+        });
     }
 
-    (quote! { #(#lets)* }, args)
+    if bound.is_empty() {
+        return (quote! { #(#lets)* }, args);
+    }
+    let lets = quote! {
+        let mut #model_state = #main::controller::ModelState::default();
+        #(#lets)*
+        let (true, #(::core::option::Option::Some(#bound)),*) = (#model_state.is_valid(), #(#bound),*) else {
+            return ::core::result::Result::Err(#main::controller::RoutingError::InvalidModel(#model_state));
+        };
+    };
+    (lets, args)
 }

@@ -56,8 +56,7 @@ impl RoutingService {
         };
         let route = match matched.value {
             RouteType::MappedEnpoint(route) => route,
-            #[cfg(feature = "controller")]
-            RouteType::ControllerEndpoint(methods) => {
+            RouteType::MethodEndpoints(methods) => {
                 let route = match *_method {
                     http::Method::HEAD => methods.get(_method).or_else(|| methods.get(&http::Method::GET)),
                     _ => methods.get(_method),
@@ -87,8 +86,7 @@ impl RoutingService {
     /// explicitly registered methods and omits implicit HEAD-to-GET fallback.
     pub fn get_allowed_methods(&self, path: &str) -> Option<HashSet<http::Method>> {
         match self._router.at(&Self::normalize_path(path)).map(|matched| matched.value) {
-            #[cfg(feature = "controller")]
-            Ok(RouteType::ControllerEndpoint(methods)) => Some(methods.keys().cloned().collect()),
+            Ok(RouteType::MethodEndpoints(methods)) => Some(methods.keys().cloned().collect()),
             Ok(RouteType::MappedEnpoint(_)) => Some(HashSet::new()),
             Err(_) => None,
         }

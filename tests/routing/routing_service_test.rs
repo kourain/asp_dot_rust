@@ -18,10 +18,23 @@ impl Controller for TestController {
     }
 }
 
+/// Routes with text beside a parameter or with braces. Each accepts GET and DELETE and matches the path next to it.
+const MIXED_ROUTES: [(&str, &str); 4] = [
+    ("reports/report-{id}.pdf", "/reports/report-7.pdf"),
+    ("tệp/tệp-{id}.pdf", "/tệp/tệp-7.pdf"),
+    ("archives/{id}.json/{*rest}", "/archives/7.json/a/b"),
+    ("braces/{{x}}/{id}", "/braces/{x}/7"),
+];
+
 /// `/home` accepts GET and POST, `/home/{id}` and `/home/files/{*path}` accept GET only.
 /// `/café` accepts GET and POST, the routes below it accept GET only.
 fn build_test_service() -> RoutingService {
     let mut builder = RoutingServiceBuilder::default();
+    for method in ["get", "delete"] {
+        for (route, _) in MIXED_ROUTES {
+            builder.add_controller_route::<TestController>("", ActionRoute::new(method, vec![method], route));
+        }
+    }
     for (action, method, route) in [("index", "get", ""), ("create", "post", ""), ("by_name", "get", "{tên}/sửa"), ("brace", "get", "{{é}}")] {
         builder.add_controller_route::<TestController>("café", ActionRoute::new(action, vec![method], route));
     }
@@ -104,6 +117,14 @@ fn get_allowed_methods_returns_registered_methods_for_a_path() {
     assert_eq!(service.get_allowed_methods("/home/"), Some(HashSet::from([http::Method::GET, http::Method::POST])));
     assert_eq!(service.get_allowed_methods("/home/42///"), Some(HashSet::from([http::Method::GET])));
     assert_eq!(service.get_allowed_methods("/does-not-exist"), None);
+}
+
+#[test]
+fn a_route_of_any_shape_can_have_several_methods() {
+    let service = build_test_service();
+    for (route, path) in MIXED_ROUTES {
+        assert_eq!(service.get_allowed_methods(path), Some(HashSet::from([http::Method::GET, http::Method::DELETE])), "{route}");
+    }
 }
 
 #[test]

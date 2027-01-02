@@ -1,10 +1,39 @@
 # Change log
 
+## 0.3.5
+
+### 0.3.5 New
+
+- An application can create the response to invalid parameters itself, with all invalid fields at once, for example `{"code":"INVALID","errors":{"age":["is not plausible"]}}`. Register an `InvalidModelStateResponseFactory`, as in ASP.NET Core. Without one, the response is the text of the first error as before. It needs [asp_dot_rust_macros 0.4.0](asp_dot_rust_macros/changelog.md#040). [Your own error response](docs/model_binding.md#your-own-error-response)
+- `BindError` names the field of a JSON, XML or form body that does not fit its type, such as `address.zip` or `items[1].price`.
+- `Validate::validate` can report several errors with `ModelState`. [DTO validation](docs/model_binding.md#dto-validation)
+- `#[derive(Validate)]` implements `Validate` from `#[validate(...)]` on the fields of a DTO, with `nested` for models inside it and `custom` for rules that compare fields. The errors use the names of `#[serde(rename)]`. [DTO validation](docs/model_binding.md#dto-validation)
+- `ModelState::check_nested(path, result)` puts the path of a nested model in front of its errors.
+- `ctx.request.scheme` tells whether a request came over HTTP or HTTPS. Middleware behind a proxy can replace it. [Request scheme](docs/middleware.md#request-scheme)
+- `app.map_get()`, `map_post()`, `map_put()`, `map_patch()`, `map_delete()` and `map_methods()` register a handler for certain HTTP methods. They can share a path with each other and with controller actions. [Endpoints for one HTTP method](docs/routing.md#endpoints-for-one-http-method)
+- `with_metadata(key, value)` after `app.map()` or `map_get()` attaches a value that middleware can read, like `#[attr]` on a controller action. The keys `max_body_size` and `action_timeout` set the limits of the endpoint.
+- `use_authorize_basic()` and `use_authorize_bearer()` let requests without valid credentials reach a mapped endpoint with the metadata `anonymous = true`, such as `app.map_get("/health", health).with_metadata("anonymous", true)`. [Public endpoints](docs/middleware.md#public-endpoints)
+
+### 0.3.5 Breaking Change
+
+| Old | New | Note |
+| --- | --- | --- |
+| `BindError::Deserialize(message)` | `BindError::Deserialize { name, field, message }` | Affects only code that builds or matches this variant. |
+| `ValidationError { field, message }` could be written as a literal | Use `ValidationError::new(field, message)` | The error can now contain further errors. |
+| `RoutingError` had three variants | It also has `InvalidModel(ModelState)` | Add an arm where you match all variants. |
+| `app.map()` returned `&mut Application` | It returns a `RouteHandlerBuilder` | Chains such as `app.map(..).map(..)` still work. Affects only code that stores or returns the result. |
+
+### 0.3.5 Fix
+
+- `Body` and `FromBody` read `application/*+json` and `application/*+xml` bodies, such as `application/cloudevents+json`. They used to answer 422.
+- Several HTTP methods can share a path that has text on both sides of a parameter, such as `/report-{id}.pdf`. Startup could panic with a conflict between routes that did not conflict.
+
 ## 0.3.4
 
 ### 0.3.4 New
 
 - `#[allow_anonymous]` on a controller or one of its actions lets requests without valid credentials pass `use_authorize_basic()` and `use_authorize_bearer()`. It needs [asp_dot_rust_macros 0.3.3](asp_dot_rust_macros/changelog.md#033). [Public endpoints](docs/middleware.md#public-endpoints)
+- `try_get_service::<T>()` and `try_get_keyed_service::<T>(key)` return `Option<Serv<T>>`, `None` when the service is not registered. `get_service` and `get_keyed_service` still return `Serv<T>` and panic in that case. [Looking up a service](docs/dependency_injection.md#looking-up-a-service)
 
 ### 0.3.4 Change
 

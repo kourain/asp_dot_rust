@@ -67,8 +67,77 @@ impl<T> RequiredFieldValue for FieldValue<'_, T> {
 }
 
 /// Implement on a request DTO to validate it after a controller action binds its body or form.
+///
+/// `#[derive(Validate)]` writes the implementation from `#[validate(...)]` on the fields. To write it yourself,
+/// return the first error with `?`, or collect all of them in a [`ModelState`](super::ModelState):
+///
+/// ```
+/// use asp_dot_rust::controller::{ControllerActionFieldValidate as Rule, ModelState, Validate, ValidationError};
+///
+/// struct NewUser { name: String, age: u32 }
+///
+/// impl Validate for NewUser {
+///     fn validate(&self) -> Result<(), ValidationError> {
+///         let mut model_state = ModelState::default();
+///         model_state.check(Rule::length(&self.name, "name", (1, 80)));
+///         if self.age > 150 {
+///             model_state.add_model_error("age", "is not plausible");
+///         }
+///         model_state.into_result()
+///     }
+/// }
+///
+/// let user = NewUser { name: String::new(), age: 200 };
+/// assert_eq!(user.validate().unwrap_err().to_string(), "name: length must be between 1 and 80");
+/// ```
 pub trait Validate {
     fn validate(&self) -> Result<(), ValidationError>;
+}
+
+impl<T: Validate + ?Sized> Validate for Box<T> {
+    fn validate(&self) -> Result<(), ValidationError> {
+        (**self).validate()
+    }
+}
+
+/// `#[validate(custom = function)]` on a struct calls `fn(&Self) -> Result<(), ValidationError>`, for rules that
+/// compare fields, such as a repeated password.
+#[doc(hidden)]
+pub fn custom(result: Result<(), ValidationError>) -> Result<(), ValidationError> {
+    result
+}
+
+/// A field with `#[validate(nested)]` in `#[derive(Validate)]`.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(message = "`#[validate(nested)]` needs a type that implements `Validate`", label = "`{Self}` does not implement `Validate`")]
+pub trait ValidateNested {
+    /// Checks a field whose type implements [`Validate`], also in an `Option`, `Vec` or `Box`.
+    ///
+    /// The errors have the path of the field in front, such as `address.zip` or `items[1].price`.
+    /// `None` skips the check. A field without `#[validate(nested)]` is not checked.
+    fn nested(&self, path: &str, model_state: &mut super::ModelState);
+}
+
+impl<T: Validate> ValidateNested for T {
+    fn nested(&self, path: &str, model_state: &mut super::ModelState) {
+        model_state.check_nested(path, self.validate());
+    }
+}
+
+impl<T: ValidateNested> ValidateNested for Option<T> {
+    fn nested(&self, path: &str, model_state: &mut super::ModelState) {
+        if let Some(model) = self {
+            model.nested(path, model_state);
+        }
+    }
+}
+
+impl<T: ValidateNested> ValidateNested for Vec<T> {
+    fn nested(&self, path: &str, model_state: &mut super::ModelState) {
+        for (index, model) in self.iter().enumerate() {
+            model.nested(&format!("{path}[{index}]"), model_state);
+        }
+    }
 }
 
 /// A validation failure reported to the client as HTTP 422.
@@ -76,6 +145,8 @@ pub trait Validate {
 pub struct ValidationError {
     pub field: String,
     pub message: String,
+    /// The errors after this one, from `ModelState::into_result`.
+    others: Vec<ValidationError>,
 }
 
 impl ValidationError {
@@ -83,7 +154,18 @@ impl ValidationError {
         Self {
             field: field.into(),
             message: message.into(),
+            others: Vec::new(),
         }
+    }
+
+    pub(super) fn with_others(self, others: Vec<ValidationError>) -> Self {
+        Self { others, ..self }
+    }
+
+    /// This error and the ones after it, each on its own.
+    pub(super) fn into_list(mut self) -> impl Iterator<Item = ValidationError> {
+        let others = std::mem::take(&mut self.others);
+        std::iter::once(self).chain(others)
     }
 }
 

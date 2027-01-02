@@ -73,6 +73,36 @@ Before headers are sent, `ctx.abort()` closes the HTTP/1 connection or resets th
 
 Middleware can assign `ctx.request_aborted = ctx.request_aborted.child_token();` to give downstream operations a separate cancellation scope. The child inherits disconnects and aborts. Cancelling only the child leaves the HTTP pipeline running. See [request cancellation](./hyper_server.md#request-cancellation) for when the listener stops the pipeline after cancellation of the original token.
 
+## Request scheme
+
+`ctx.request.scheme` is `http` or `https`, depending on the listener that accepted the connection. Its type is `http::uri::Scheme`. The scheme that a client writes into the request line has no effect.
+
+Behind a proxy that ends TLS, every request arrives as `http`. Let a middleware take the scheme from the proxy, and register it first. Clients can send the same header, so check that the request comes from the proxy.
+
+```rust
+use asp_dot_rust::{AspError, third_party::http::{HeaderValue, StatusCode, header, uri::Scheme}};
+
+app.Use(async |ctx, next| {
+    if ctx.request.client_socket_addr.ip().is_loopback()
+        && let Some(scheme) = ctx.request.headers.get("X-Forwarded-Proto").and_then(|value| Scheme::try_from(value.as_bytes()).ok())
+    {
+        ctx.request.scheme = scheme;
+    }
+    next(ctx).await
+});
+
+app.Use(async |ctx, next| {
+    if ctx.request.scheme == Scheme::HTTP {
+        let target = ctx.request.uri.path_and_query().map_or("/", |target| target.as_str());
+        let location = HeaderValue::from_str(&format!("https://www.example.com{target}")).map_err(AspError::new)?;
+        ctx.response.status_code = StatusCode::PERMANENT_REDIRECT;
+        ctx.response.headers.insert(header::LOCATION, location);
+        return Ok(());
+    }
+    next(ctx).await
+});
+```
+
 ## Dependency injection
 
 - `#[derive(DependencyInjectableMiddleware)]` fills one `MiddlewareNext` field and resolves fields typed `Serv<T>`, `CfgOption<T>`, `CfgRequire<T>`, and `CfgReload<T>` when the pipeline is built. Mark fields that use `Default::default()` with `#[di(default)]`.
@@ -142,7 +172,14 @@ Always set `secret_key`. The default is a public placeholder, so anyone can sign
 
 ### Public endpoints
 
-`use_authorize_basic()` and `use_authorize_bearer()` check every request. Put `#[allow_anonymous]` on a controller action, or on the `impl` for all its actions, to let requests without valid credentials reach it:
+`use_authorize_basic()` and `use_authorize_bearer()` check every request. The metadata `anonymous = true` lets requests without valid credentials reach an endpoint, for example a login or a health check:
+
+```rust
+app.use_authorize_bearer();
+app.map_get("/health", health).with_metadata("anonymous", true);
+```
+
+On a controller, put `#[allow_anonymous]` on an action, or on the `impl` for all its actions:
 
 ```rust
 #[post("/login")]
@@ -153,8 +190,7 @@ async fn login(&self, login: Body<Login>) -> impl ActionResult { /* ... */ }
 It is short for `#[attr(anonymous = true)]`. When it is on the `impl`, `#[attr(anonymous = false)]` makes a single action private again.
 
 - Valid credentials still store the `AuthUser`. Without them, the endpoint runs and there is no user in the request context.
-- The attribute counts only for the path and the HTTP method of the endpoint. A request that matches no endpoint needs credentials.
-- Handlers registered with `app.map()` have no attributes and always need credentials.
+- The metadata counts only for the path and the HTTP method of the endpoint. A request that matches no endpoint needs credentials.
 - Static files and Swagger answer before the endpoint does. When you register them after the authorization middleware, a public route such as `/{*path}` makes them public too.
 
 ## Limits

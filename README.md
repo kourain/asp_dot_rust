@@ -11,7 +11,7 @@ Use a Rust 2024 project and add the framework and Tokio.
 ```sh
 cargo new hello
 cd hello
-cargo add asp_dot_rust@0.3.4
+cargo add asp_dot_rust@0.3.5
 cargo add tokio@1 --features macros,rt-multi-thread
 ```
 
@@ -46,7 +46,7 @@ async fn main() {
     builder.add_controllers();
     let mut app = builder.build();
 
-    app.map("/health", async |ctx| {
+    app.map_get("/health", async |ctx| {
         ctx.response.status_code = StatusCode::OK;
         ctx.response.body = b"ok".to_vec();
     });
