@@ -172,7 +172,14 @@ Always set `secret_key`. The default is a public placeholder, so anyone can sign
 
 ### Public endpoints
 
-`use_authorize_basic()` and `use_authorize_bearer()` check every request. Put `#[allow_anonymous]` on a controller action, or on the `impl` for all its actions, to let requests without valid credentials reach it:
+`use_authorize_basic()` and `use_authorize_bearer()` check every request. The metadata `anonymous = true` lets requests without valid credentials reach an endpoint, for example a login or a health check:
+
+```rust
+app.use_authorize_bearer();
+app.map_get("/health", health).with_metadata("anonymous", true);
+```
+
+On a controller, put `#[allow_anonymous]` on an action, or on the `impl` for all its actions:
 
 ```rust
 #[post("/login")]
@@ -183,8 +190,7 @@ async fn login(&self, login: Body<Login>) -> impl ActionResult { /* ... */ }
 It is short for `#[attr(anonymous = true)]`. When it is on the `impl`, `#[attr(anonymous = false)]` makes a single action private again.
 
 - Valid credentials still store the `AuthUser`. Without them, the endpoint runs and there is no user in the request context.
-- The attribute counts only for the path and the HTTP method of the endpoint. A request that matches no endpoint needs credentials.
-- Handlers registered with `app.map()` have no attributes and always need credentials.
+- The metadata counts only for the path and the HTTP method of the endpoint. A request that matches no endpoint needs credentials.
 - Static files and Swagger answer before the endpoint does. When you register them after the authorization middleware, a public route such as `/{*path}` makes them public too.
 
 ## Limits

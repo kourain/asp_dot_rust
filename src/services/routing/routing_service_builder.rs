@@ -16,7 +16,10 @@ use std::{
 
 #[derive(Default)]
 pub struct RoutingServiceBuilder {
-    _router: Router<RouteType>,
+    /// In the order of registration. `matchit` cannot look up a pattern, and removing one can leave a part of it behind.
+    _routes: Vec<(String, RouteType)>,
+    /// Finds conflicts between patterns when they are registered.
+    _patterns: Router<()>,
     #[cfg(feature = "controller")]
     pub(crate) _registered_controllers: HashSet<TypeId>,
     pub(crate) dependencies: HashMap<&'static str, fn() -> Vec<crate::dependency_injection::DependencyEdge>>,
@@ -25,22 +28,70 @@ pub struct RoutingServiceBuilder {
 }
 
 impl RoutingServiceBuilder {
+    /// Registers a mapped endpoint for `methods`, or for every method when there are none. Returns its pattern.
     #[track_caller]
-    pub(crate) fn add_endpoint<F>(&mut self, path: String, handler: F)
+    pub(crate) fn add_endpoint<F>(&mut self, path: String, methods: &[http::Method], handler: F) -> String
     where
         F: for<'a> SendEndpointCall<'a> + Clone + Send + Sync + 'static,
     {
         let path = Self::join_route("", &path);
-        let endpoint = RouteType::MappedEnpoint(Arc::new(Endpoint {
-            controller_name: "",
-            controller_type_name: "",
-            action_name: std::any::type_name::<F>(),
-            metadata: EndpointMetadata::new(HashMap::new()),
-            activator: EndpointActivator::ApplicationRoute(Box::new(move |ctx| Box::pin(handler.clone().call(ctx)))),
-        }));
-        self._router
-            .insert(encode_non_ascii(&path, true), endpoint)
-            .unwrap_or_else(|error| panic!("Failed to insert mapped endpoint {path}: {error}"));
+        let pattern = encode_non_ascii(&path, true).into_owned();
+        let endpoint = |handler: F| {
+            Arc::new(Endpoint {
+                controller_name: "",
+                controller_type_name: "",
+                action_name: std::any::type_name::<F>(),
+                metadata: EndpointMetadata::new(HashMap::new()),
+                activator: EndpointActivator::ApplicationRoute(Box::new(move |ctx| Box::pin(handler.clone().call(ctx)))),
+            })
+        };
+        if methods.is_empty() {
+            if let Err(error) = self._patterns.insert(pattern.as_str(), ()) {
+                panic!("Failed to insert mapped endpoint {path}: {error}");
+            }
+            self._routes.push((pattern.clone(), RouteType::MappedEnpoint(endpoint(handler))));
+            return pattern;
+        }
+        let method_map = match self.methods_of(&pattern) {
+            Ok(methods) => methods,
+            Err(error) => panic!("Failed to insert mapped endpoint {path}: {error}"),
+        };
+        for method in methods {
+            if let Some(old) = method_map.insert(method.clone(), endpoint(handler.clone())) {
+                let old = format!("{}::{}", old.controller_type_name, old.action_name);
+                panic!("Duplicate route \"{path}\", method {method} at \"{}\" and \"{}\"", old.trim_start_matches("::"), std::any::type_name::<F>());
+            }
+        }
+        pattern
+    }
+
+    /// Adds metadata to the endpoint that `add_endpoint` registered for this pattern and these methods.
+    pub(crate) fn add_metadata<V: Clone + Send + Sync + 'static>(&mut self, pattern: &str, methods: &[http::Method], key: &'static str, value: V) {
+        let route = self._routes.iter_mut().find(|(known, _)| known == pattern).map(|(_, route)| route);
+        let endpoints = match route.expect("the endpoint is registered") {
+            RouteType::MappedEnpoint(endpoint) => vec![endpoint],
+            RouteType::MethodEndpoints(map) => map.iter_mut().filter(|(method, _)| methods.contains(method)).map(|(_, endpoint)| endpoint).collect(),
+        };
+        for endpoint in endpoints {
+            Arc::get_mut(endpoint).expect("only the running application shares endpoints").metadata.insert(key, value.clone());
+        }
+    }
+
+    /// The endpoints of exactly this pattern by method: matching a URL here could confuse static
+    /// routes with parameters or silently merge different parameter names.
+    fn methods_of(&mut self, pattern: &str) -> Result<&mut HashMap<http::Method, Arc<Endpoint>>, String> {
+        let position = match self._routes.iter().position(|(known, _)| known == pattern) {
+            Some(position) => position,
+            None => {
+                self._patterns.insert(pattern, ()).map_err(|error| error.to_string())?;
+                self._routes.push((pattern.to_owned(), RouteType::MethodEndpoints(HashMap::new())));
+                self._routes.len() - 1
+            }
+        };
+        match &mut self._routes[position].1 {
+            RouteType::MethodEndpoints(methods) => Ok(methods),
+            RouteType::MappedEnpoint(_) => Err("an Application::map endpoint already handles every method".into()),
+        }
     }
 
     #[cfg(feature = "controller")]
@@ -98,21 +149,14 @@ impl RoutingServiceBuilder {
             activator: EndpointActivator::Controller(activator_async),
         });
 
-        // Remove by the exact pattern: matching a URL here could confuse static
-        // routes with parameters or silently merge different parameter names.
-        let pattern = encode_non_ascii(&route, true);
-        let mut method_map = match self._router.remove(pattern.as_ref()) {
-            None => HashMap::new(),
-            Some(RouteType::ControllerEndpoint(methods)) => methods,
-            Some(endpoint @ RouteType::MappedEnpoint(_)) => {
-                self._router.insert(pattern.as_ref(), endpoint).expect("restore existing mapped endpoint");
-                panic!("Cannot register controller route {route}: an Application::map endpoint already handles");
-            }
-        };
         for method in action.method {
             let http_method = match http::Method::from_str(&method.to_uppercase()) {
                 Ok(method) => method,
                 Err(error) => panic!("Invalid HTTP method {method} for route {route} at {}::{action_name}: {error}", std::any::type_name::<T>()),
+            };
+            let method_map = match self.methods_of(&encode_non_ascii(&route, true)) {
+                Ok(methods) => methods,
+                Err(error) => panic!("Failed to insert route {route} at {}::{action_name}: {error}", std::any::type_name::<T>()),
             };
             if let Some(old) = method_map.get(&http_method) {
                 panic!(
@@ -128,11 +172,12 @@ impl RoutingServiceBuilder {
                 action_name,
             });
         }
-        if let Err(error) = self._router.insert(pattern.as_ref(), RouteType::ControllerEndpoint(method_map)) {
-            panic!("Failed to insert route {route} at {}::{action_name}: {error}", std::any::type_name::<T>());
-        }
     }
     pub fn build(self) -> (RoutingService, OpenApiService) {
-        (RoutingService { _router: self._router }, OpenApiService { _operations: self._operations })
+        let mut router = Router::new();
+        for (pattern, route) in self._routes {
+            router.insert(pattern, route).expect("the pattern was checked when it was registered");
+        }
+        (RoutingService { _router: router }, OpenApiService { _operations: self._operations })
     }
 }

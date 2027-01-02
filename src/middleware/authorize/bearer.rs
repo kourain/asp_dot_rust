@@ -84,7 +84,7 @@ fn write_unauthorized(http_context: &mut HttpContext, challenge: &str) {
 
 impl Application {
     /// Require a JWT that matches `JwtAuthConfiguration`. On success, stores `AuthUser` under `"user"`.
-    /// A controller action with the attribute `anonymous = true` is also reached without a valid token, and then has no user.
+    /// An endpoint with the metadata `anonymous = true` is also reached without a valid token, and then has no user.
     pub fn use_authorize_bearer(&mut self) -> &mut Self {
         self.use_middleware::<JwtAuthorizeMiddleware>();
         self
