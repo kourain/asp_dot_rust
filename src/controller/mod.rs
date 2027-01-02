@@ -44,6 +44,7 @@ pub use action_result::{ActionResult, results, write_borrowed_result};
 pub use model_state::{InvalidModelStateResponseFactory, ModelState};
 pub use routing::*;
 pub use crate::macros::allow_anonymous;
+pub use crate::macros::Validate;
 pub use validation::{ControllerActionFieldValidate, Validate, ValidationError};
 
 #[async_trait::async_trait]

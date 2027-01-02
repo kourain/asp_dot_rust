@@ -72,6 +72,15 @@ impl ModelState {
         }
     }
 
+    /// Adds the errors of a nested model below its field: `zip` in the model `address` becomes `address.zip`.
+    pub fn check_nested(&mut self, path: &str, model: Result<(), ValidationError>) {
+        let Err(error) = model else { return };
+        for error in error.into_list() {
+            let separator = if path.is_empty() || error.field.is_empty() || error.field.starts_with('[') { "" } else { "." };
+            self.add_model_error(format!("{path}{separator}{}", error.field), error.message);
+        }
+    }
+
     /// Ends [`Validate::validate`](super::Validate::validate) with all errors at once.
     pub fn into_result(self) -> Result<(), ValidationError> {
         let mut errors = self.errors.iter().map(|error| ValidationError::new(error.field(), error.message()));

@@ -125,7 +125,49 @@ For `Body<T>`, the serde path accepts `application/json`, `text/json`, `applicat
 
 ## DTO validation
 
-Implement `Validate` on a DTO to run its rules in every controller action that accepts it through `Body<T>` or `Form<T>`. The router calls `validate()` after deserialization and before invoking the action. A DTO with only `Deserialize` proceeds directly to the action. Calling `bind_serde` directly performs deserialization alone.
+Derive or implement `Validate` on a DTO to run its rules in every controller action that accepts it through `Body<T>` or `Form<T>`. The router calls `validate()` after deserialization and before invoking the action. A DTO with only `Deserialize` proceeds directly to the action. Calling `bind_serde` directly performs deserialization alone.
+
+```rust
+use asp_dot_rust::prelude::*;
+
+#[derive(serde::Deserialize, Validate)]
+#[serde(rename_all = "camelCase")]
+#[validate(custom = passwords_match)]
+struct SignUp {
+    #[validate(length(1, 80))]
+    user_name: String,
+    #[validate(range(min = 18, max = 150))]
+    age: Option<u32>,
+    password: String,
+    repeat_password: String,
+    #[validate(nested)]
+    addresses: Vec<Address>,
+}
+
+#[derive(serde::Deserialize, Validate)]
+struct Address {
+    #[validate(length(5))]
+    zip: String,
+}
+
+fn passwords_match(sign_up: &SignUp) -> Result<(), ValidationError> {
+    if sign_up.password == sign_up.repeat_password {
+        Ok(())
+    } else {
+        Err(ValidationError::new("repeatPassword", "must match the password"))
+    }
+}
+```
+
+| Attribute | Meaning |
+| --- | --- |
+| `#[validate(length(1, 80))]` on a field | A [rule of an action field](#action-field-validation), built in or your own. Separate several with a comma. `None` skips them. |
+| `#[validate(nested)]` on a field | Runs the `Validate` of its type, also in an `Option`, `Vec` or `Box`. |
+| `#[validate(custom = function)]` on the struct | Calls `fn(&Self) -> Result<(), ValidationError>`, for rules that compare fields. |
+
+The derive checks every rule and names a field as the client does, such as `userName` or `addresses[1].zip`. It reads `rename`, `rename_all` and `flatten` of `#[serde(...)]` for that. It supports structs with named fields.
+
+### Implementing `Validate` yourself
 
 `validate()` can return the first error with `?`, or collect all of them in a `ModelState`. The [response of your application](#your-own-error-response) then contains every broken rule. The text response shows only the first one.
 
@@ -144,7 +186,7 @@ impl Validate for CreateUser {
 }
 ```
 
-Name the field of a nested model with its path, such as `address.zip`. Pass the result of its own `validate()` to `check`. An empty name stands for the whole model.
+For a nested model, `model_state.check_nested("address", self.address.validate())` puts the path in front of its errors, as in `address.zip`. An empty name stands for the whole model.
 
 ## Example
 
